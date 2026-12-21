@@ -1,21 +1,24 @@
 package cc.guyimaple.project.agent.chat;
 
 
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import cc.guyimaple.project.babata.common.domain.entity.agent.ModelProviderEntity;
+import cc.guyimaple.project.babata.common.domain.repository.agent.ModelProviderRepository;
+import lombok.AllArgsConstructor;
 
+import java.util.HashMap;
+import java.util.Map;
+
+@AllArgsConstructor
 public class DefaultChatProviderFactory implements ChatProviderFactory {
 
+    private final ModelProviderRepository repository;
     private final Map<String, ChatProvider> providers = new HashMap<>();
-    public DefaultChatProviderFactory(List<ChatProvider> providers) {
-        providers.forEach(provider -> this.providers.put(provider.getCode(), provider));
-    }
 
     public ChatProvider get(String code) {
-        return Optional.ofNullable(this.providers.get(code))
-                .orElseThrow(() -> new RuntimeException(String.format("model provider [%s] not found", code)));
+        return providers.computeIfAbsent(code, c -> {
+            ModelProviderEntity provider = repository.findByCode(c);
+            return new OpenAiChatProvider(provider.getCode(), provider.getUrl(), provider.getApiKey(), provider.getModel());
+        });
     }
 
 }

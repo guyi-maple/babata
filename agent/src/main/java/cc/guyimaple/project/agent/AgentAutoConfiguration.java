@@ -1,8 +1,9 @@
 package cc.guyimaple.project.agent;
 
 import cc.guyimaple.project.agent.chat.DefaultChatProviderFactory;
-import cc.guyimaple.project.agent.chat.ChatProvider;
 import cc.guyimaple.project.agent.chat.ChatProviderFactory;
+import cc.guyimaple.project.babata.common.domain.repository.agent.AgentRepository;
+import cc.guyimaple.project.babata.common.domain.repository.agent.ModelProviderRepository;
 import cc.guyimaple.project.agent.trigger.AgentTriggerExecutor;
 import cc.guyimaple.project.agent.trigger.DefaultAgentTriggerExecutor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -16,14 +17,14 @@ public class AgentAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    AgentFactory agentFactory(List<Agent> agents) {
-        return new DefaultAgentFactory(agents);
+    AgentFactory agentFactory(AgentRepository repository, ChatProviderFactory factory) {
+        return new DefaultAgentFactory(repository, factory);
     }
 
     @Bean
     @ConditionalOnMissingBean
-    ChatProviderFactory modelProviderFactory(List<ChatProvider> providers) {
-        return new DefaultChatProviderFactory(providers);
+    ChatProviderFactory modelProviderFactory(ModelProviderRepository repository) {
+        return new DefaultChatProviderFactory(repository);
     }
 
     @Bean

@@ -11,6 +11,7 @@
         <module>application</module>
         <module>agent</module>
         <module>collector</module>
+        <module>common</module>
     </modules>
 
     <properties>

@@ -1,5 +1,9 @@
-model:
-  factory:
-    test:
-      base-url: https://api.deepseek.com
-      model: deepseek-flash
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/babata
+    username: root
+    password: root
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate

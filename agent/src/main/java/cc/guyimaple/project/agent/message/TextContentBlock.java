@@ -1,5 +1,7 @@
 package cc.guyimaple.project.agent.message;
 
+import org.jspecify.annotations.NonNull;
+
 public record TextContentBlock(String text) implements ContentBlock {
 
     @Override
@@ -7,4 +9,8 @@ public record TextContentBlock(String text) implements ContentBlock {
         return "text/plan";
     }
 
+    @Override
+    public @NonNull String toString() {
+        return this.text;
+    }
 }

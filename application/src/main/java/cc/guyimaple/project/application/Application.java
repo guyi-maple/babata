@@ -18,49 +18,22 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.Bean;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.util.Scanner;
 import java.util.UUID;
 
 @SpringBootApplication
+@EntityScan(basePackages = "cc.guyimaple.project.babata.common.domain.entity")
+@EnableJpaRepositories(basePackages = "cc.guyimaple.project.babata.common.domain.repository")
 public class Application {
 
     static void main(String[] args) {
         SpringApplication.run(Application.class, args);
-    }
-
-    // 测试数据
-    @Bean
-    public ChatProvider testModelProvider(@Value("${model.factory.test.base-url}") String baseUrl,
-                                          @Value("${model.factory.test.api-key}") String apiKey,
-                                          @Value("${model.factory.test.model}") String model) {
-        return new OpenAiChatProvider("test", baseUrl, apiKey, model);
-    }
-    @Bean
-    public Agent testAgent(ChatProviderFactory factory) {
-        return new Agent() {
-            @Override
-            public String getCode() {
-                return "test";
-            }
-
-            @Override
-            public AgentResponse call(AgentRequest message) {
-                ChatClient client = factory.get(message.model()).get();
-                ChatResponse response = client.prompt()
-                        .advisors(SessionAdvisors.session(message.conversationId()))
-                        .user(((TextContentBlock) message.messages().getFirst()).text())
-                        .call()
-                        .chatResponse();
-                return new AgentResponse(
-                        List.of(new TextContentBlock(response.getResult().getOutput().getText())),
-                        response.hasFinishReasonCategory(FinishReasonCategory.COMPLETED) ? FinishReasonCategory.COMPLETED : null,
-                        response.getMetadata().getUsage()
-                );
-            }
-        };
     }
 
     @Bean
@@ -69,11 +42,11 @@ public class Application {
             String id = UUID.randomUUID().toString();
             Scanner scanner = new Scanner(System.in);
             while (scanner.hasNextLine()) {
-                TextContentBlock block = (TextContentBlock) executor.execute(new AgentTrigger(
+                Flux<ContentBlock> executed = executor.execute(new AgentTrigger(
                         "test",
-                        new AgentRequest("test", List.of(new TextContentBlock(scanner.nextLine())), id)
-                )).messages().getFirst();
-                System.out.println(block.text());
+                        new AgentRequest("deepseek", List.of(new TextContentBlock(scanner.nextLine())), id)
+                ));
+                executed.doOnNext(System.out::print).blockLast();
             }
         };
     }
