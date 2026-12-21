@@ -1,0 +1,5 @@
+model:
+  factory:
+    test:
+      base-url: https://api.deepseek.com
+      model: deepseek-flash
