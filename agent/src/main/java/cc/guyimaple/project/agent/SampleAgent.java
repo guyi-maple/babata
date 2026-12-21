@@ -1,21 +1,15 @@
 package cc.guyimaple.project.agent;
 
-import cc.guyimaple.project.agent.chat.ChatProviderFactory;
+import cc.guyimaple.project.agent.chat.ChatModelFactory;
 import cc.guyimaple.project.agent.message.*;
 import io.spring.streamsource.flow.FlowSourceAdapter;
 import org.springframework.ai.agent.AgentRun;
-import org.springframework.ai.agent.RunEvent;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
-import org.springframework.ai.agent.model.ModelEvent;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.metadata.FinishReasonCategory;
-import org.springframework.ai.chat.model.frame.ChatModelFrame;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
-import org.springframework.ai.session.advisor.SessionAdvisors;
-import org.springframework.util.CollectionUtils;
 import org.springframework.util.MimeType;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -24,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-public record SampleAgent(String code, List<String> system, Map<String, String> params, ChatProviderFactory factory) implements Agent {
+public record SampleAgent(String code, List<String> system, Map<String, String> params, ChatModelFactory factory) implements Agent {
 
     @Override
     public String getCode() {
@@ -33,17 +27,7 @@ public record SampleAgent(String code, List<String> system, Map<String, String> 
 
     @Override
     public Flux<ContentBlock> stream(AgentRequest request) {
-        ChatClient.Builder builder = factory.get(request.model()).get().mutate()
-                .defaultAdvisors(SessionAdvisors.session(request.conversationId()));
-        if (!CollectionUtils.isEmpty(this.system)) {
-            builder.defaultSystem(sys -> {
-                sys.text(String.join("\n", this.system));
-                if (!CollectionUtils.isEmpty(this.params)) {
-                    this.params.forEach(sys::param);
-                }
-            });
-        }
-
+        ChatClient client = factory.get(request.model(), request.conversationId(), system, params);
 
         String text = request.messages()
                 .stream()
@@ -57,7 +41,7 @@ public record SampleAgent(String code, List<String> system, Map<String, String> 
                 .toList();
 
         Prompt prompt = new Prompt(UserMessage.builder().text(text).media(medias).build());
-        var agent = ChatClientAgent.builder(builder.build())
+        var agent = ChatClientAgent.builder(client)
                 .promptInput()
                 .build();
         return Flux.defer(() -> {

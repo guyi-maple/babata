@@ -1,7 +1,7 @@
 package cc.guyimaple.project.agent;
 
 
-import cc.guyimaple.project.agent.chat.ChatProviderFactory;
+import cc.guyimaple.project.agent.chat.ChatModelFactory;
 import cc.guyimaple.project.agent.message.AgentRequest;
 import cc.guyimaple.project.agent.message.ContentBlock;
 import cc.guyimaple.project.babata.common.domain.entity.agent.AgentEntity;
@@ -27,7 +27,7 @@ public class DefaultAgentFactory implements AgentFactory {
     };
 
     private final AgentRepository repository;
-    private final ChatProviderFactory factory;
+    private final ChatModelFactory factory;
     private final Map<String, Agent> agents = new ConcurrentHashMap<>();
 
     @Override
