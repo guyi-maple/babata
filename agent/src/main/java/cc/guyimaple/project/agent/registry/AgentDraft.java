@@ -1,10 +1,14 @@
 package cc.guyimaple.project.agent.registry;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 import java.util.List;
-import java.util.UUID;
 
 /** 保存待发布的模型、指令和经过去重校验的能力引用。 */
-public record AgentDraft(UUID modelProfileId, String instructions, List<String> capabilityRefs) {
+public record AgentDraft(
+        @JsonFormat(shape = JsonFormat.Shape.STRING) Long modelProfileId,
+        String instructions,
+        List<String> capabilityRefs) {
     public AgentDraft {
         if (modelProfileId == null || instructions == null || instructions.isBlank() || instructions.length() > 32000) {
             throw new IllegalArgumentException("Invalid draft");

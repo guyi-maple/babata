@@ -1,10 +1,15 @@
 package cc.guyimaple.project.agent.registry;
 
 import cc.guyimaple.project.babata.domain.AgentKind;
+import com.fasterxml.jackson.annotation.JsonFormat;
 
 import java.time.Instant;
-import java.util.UUID;
 
 /** 对外展示不可变版本快照及其发布时间。 */
-public record PublishedAgent(UUID id, UUID agentId, int versionNo, AgentKind kind,
-                             AgentDraft configuration, Instant publishedAt) {}
+public record PublishedAgent(
+        @JsonFormat(shape = JsonFormat.Shape.STRING) Long id,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) Long agentId,
+        int versionNo,
+        AgentKind kind,
+        AgentDraft configuration,
+        Instant publishedAt) {}

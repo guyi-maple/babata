@@ -8,7 +8,6 @@ import cc.guyimaple.project.babata.domain.AgentHandle;
 import cc.guyimaple.project.babata.domain.AgentVersionRef;
 
 import java.util.List;
-import java.util.UUID;
 
 /** 约定账户内智能体编辑、发布和运行解析操作。 */
 public interface AgentRegistry {
@@ -17,28 +16,28 @@ public interface AgentRegistry {
     List<AgentDefinition> list(int limit, int offset);
 
     /** 查询当前账户下的智能体详情。 */
-    AgentDefinition get(UUID id);
+    AgentDefinition get(Long id);
 
     /** 校验种类与基本信息后建立定义。 */
     AgentDefinition create(NewAgent input);
 
     /** 读取指定智能体尚未发布的配置。 */
-    AgentDraft draft(UUID id);
+    AgentDraft draft(Long id);
 
     /** 按预期修订号写入草稿并推进修订号。 */
-    AgentDefinition save(UUID id, long expected, AgentDraft draft);
+    AgentDefinition save(Long id, long expected, AgentDraft draft);
 
     /** 将匹配修订号的草稿发布为当前版本。 */
-    PublishedAgent publish(UUID id, long expected);
+    PublishedAgent publish(Long id, long expected);
 
     /** 校验修订号后切换到指定历史版本。 */
-    AgentDefinition activate(UUID id, UUID version, long expected);
+    AgentDefinition activate(Long id, Long version, long expected);
 
     /** 按版本号从新到旧分页列出快照。 */
-    List<PublishedAgent> versions(UUID id, int limit, int offset);
+    List<PublishedAgent> versions(Long id, int limit, int offset);
 
     /** 在指定智能体内查询目标版本。 */
-    PublishedAgent version(UUID id, UUID version);
+    PublishedAgent version(Long id, Long version);
 
     /** 验证版本归属与资源权限后取得运行句柄。 */
     AgentHandle resolve(AgentVersionRef ref);

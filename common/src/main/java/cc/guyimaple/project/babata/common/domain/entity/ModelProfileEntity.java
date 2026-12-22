@@ -1,27 +1,19 @@
 package cc.guyimaple.project.babata.common.domain.entity;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
-
-import java.time.Instant;
-import java.util.UUID;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 /** 映射 model_profile 表，保存模型参数和提供方引用。 */
-@Getter
-@Setter
+@Data
+@EqualsAndHashCode(callSuper = true)
 @Entity
+@EntityListeners(AuditListener.class)
 @Table(name = "model_profile")
-public class ModelProfileEntity {
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+public class ModelProfileEntity extends SuperEntity {
+    private Long ownerId;
 
-    private UUID ownerId;
-
-    private UUID providerId;
+    private Long providerId;
 
     private String name;
 
@@ -36,10 +28,4 @@ public class ModelProfileEntity {
     private boolean enabled = true;
 
     private long version;
-
-    @CreationTimestamp
-    private Instant createdAt;
-
-    @UpdateTimestamp
-    private Instant updatedAt;
 }

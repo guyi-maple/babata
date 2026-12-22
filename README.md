@@ -10,19 +10,17 @@
 
 ## 本地基础设施
 
-从项目根目录执行以下命令。首次运行生成本地密码，重复启动保留原文件。
+从项目根目录执行以下命令。本地测试凭据直接配置在 `deploy/compose/compose.yaml` 中，启动和检查服务均无需 `.env` 文件。
 
 ```bash
 cd deploy/compose
-umask 077
-grep -qs '^MINIO_ROOT_PASSWORD=' .env || printf 'MINIO_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
 docker compose up -d --wait
 ./check.sh
 ```
 
 检查脚本需要 Bash、curl（支持 AWS SigV4）、OpenSSL 和 Python 3。当前 Compose 发布 PostgreSQL 5432、MinIO 9000、Keycloak 18080 到所有网卡，开发配置仅适合受信任的本机环境。首次启动导入 babata 认证域。使用 `docker compose down` 停止服务并保留数据。
 
-IDEA 运行 Application 时使用 JDK 21、application 模块，按需在 Environment variables 选择 deploy/compose/.env。默认使用 application.yml 中的本地数据库配置。cli profile 单独使用 BABATA_MODEL_URL、BABATA_MODEL_NAME 和 BABATA_MODEL_KEY，仍需 test Agent 记录。
+IDEA 运行 Application 时使用 JDK 21、application 模块，默认使用 application.yml 中的本地数据库配置。cli profile 单独使用 BABATA_MODEL_URL、BABATA_MODEL_NAME 和 BABATA_MODEL_KEY，仍需 test Agent 记录。
 
 ## Web 工作台
 
@@ -38,7 +36,7 @@ pnpm dev
 
 - 登录使用 `babata-web` 授权码与 PKCE。令牌保存在内存中。刷新时按当前标签页的登录标记重新检查单点登录。
 - Vite 将 `/api` 代理给 `http://127.0.0.1:8080`。如需调整，在前端运行配置中设置 `BABATA_API_URL`。认证地址可通过 `web-studio/.env.local` 中的 `VITE_OIDC_ISSUER` 修改，需与后端 issuer 一致。生产部署需将 `/api` 反向代理到后端，并关闭 SSE 响应缓冲。
-- 在「模型管理」添加提供商，复制页面生成的变量名，在后端 IDEA 运行配置或后端加载的 .env 中为它设置 API Key，重启后端。前端只填写别名，切勿把密钥放入 VITE_ 变量。在模型配置中填写模型 ID 后测试连接，调用真实模型可能计费。
+- 在「模型管理」添加提供商，复制页面生成的变量名，在后端 IDEA 运行配置的环境变量中为它设置 API Key，重启后端。前端只填写别名，切勿把密钥放入 VITE_ 变量。在模型配置中填写模型 ID 后测试连接，调用真实模型可能计费。
 - 可在「工具与授权」开启模拟天气并试运行。进入「Agent 工作室」创建助手，选择模型、填写系统指令、按需勾选工具并发布。在「调试」中测试版本，或开始对话。会话顶部的 Token 按钮展示输入、输出和完成轮次，切换版本只影响新会话。
 
 在 `web-studio` 下执行 `pnpm test` 运行事件流测试，`pnpm build` 执行类型检查并构建到 `dist/`。
@@ -57,8 +55,8 @@ pnpm dev
 
 - 前端客户端 babata-web 使用授权码与 PKCE S256，开发回调位于 http://127.0.0.1:5173/。API 只接受 Bearer 访问令牌，默认 audience 为 babata-api。
 - 可通过 BABATA_OIDC_ISSUER、BABATA_OIDC_JWKS、BABATA_OIDC_AUDIENCE 修改配置。默认 issuer 为 http://127.0.0.1:18080/realms/babata。改变端口时需要同步调整 issuer。
-- GET /api/v1/me 返回当前账户的 ownerId。未登录返回 401。服务端按 issuer 与 sub 绑定 UUID，不接受请求指定账户。
-- 环境密钥名称由 BABATA_SECRET_、去掉连字符的大写账户 UUID、下划线和大写别名拼成。解析器仅查当前账户的命名空间。
+- GET /api/v1/me 返回当前账户的 ownerId。未登录返回 401。服务端按 issuer 与 sub 绑定 Long 类型的账户 ID，不接受请求指定账户。
+- 环境密钥名称由 BABATA_SECRET_、十进制账户 ID、下划线和大写别名拼成。解析器仅查当前账户的命名空间。
 - 只读授权按账户、作用域、资源、来源和数据范围精确匹配。默认需要审批，当前只允许显式 READ_ONLY 且未过期、未撤销、有余额的授权。工具实际接入见 CAP-01。
 
 ## HTTP 接口约定
@@ -81,11 +79,11 @@ pnpm dev
 
 ## 模型和工具 API
 
-以下接口均以 `/api/v1` 开头，使用当前账户的 Bearer 访问令牌。首次启动按空项目建表，不导入旧模型或明文凭据。005 变更若发现非空旧表会停止，避免误删。
+以下接口均以 `/api/v1` 开头，使用当前账户的 Bearer 访问令牌。首次启动由 Liquibase 在空库中建表。实体主键由 Yitter 生成，数据库使用 BIGINT，接口用十进制字符串传递 ID，以免浏览器丢失精度。运行标识 runId 仍使用 UUID。
 
 1. 使用 `GET /me` 查看 ownerId。按上述规则设置 CHAT 别名对应的环境变量，重启应用让新变量生效。
 2. `POST /model-providers` 提交 `{"name":"openai","baseUrl":"https://api.openai.com/v1","secretRef":"CHAT"}`。默认允许 OpenAI 和 DeepSeek，BABATA_MODEL_BASE_URLS 可覆盖为逗号分隔的完整地址。只允许 HTTPS，回环地址可用 HTTP。
-3. `POST /model-profiles` 提交 `{"providerId":"提供商UUID","name":"assistant","modelName":"模型名称","timeoutSeconds":30}`。temperature 和 maxTokens 可省略。两个资源均可用 GET 列表查询，page 从 1 开始，size 默认 20，最大 100。
+3. `POST /model-profiles` 提交 `{"providerId":"101","name":"assistant","modelName":"模型名称","timeoutSeconds":30}`。temperature 和 maxTokens 可省略。两个资源均可用 GET 列表查询，page 从 1 开始，size 默认 20，最大 100。
 4. `POST /model-profiles/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
 5. `POST /capabilities/mock-weather/enable` 仅启用本人的模拟天气，授权一小时内最多 20 次。用 `GET /capabilities` 查询可用授权。
 6. `POST /capabilities/{id}/invoke?grantId={grantId}` 携带请求头 `Idempotency-Key: weather-001` 和 JSON `{"city":"上海"}`。同一账户重复相同请求会返回原结果，换参数复用键返回 409。只读模拟工具在数据库事务中执行，输入输出会保存在调用记录中，请勿提交敏感数据。
@@ -98,7 +96,7 @@ pnpm dev
 |---|---|---|
 | 创建 | POST /agents | `{"name":"天气助手","kind":"CHAT_CLIENT","description":"模拟天气演示"}` |
 | 列表与详情 | GET /agents、GET /agents/{id} | 列表支持 page 和 size，详情返回当前修订号 version、currentVersionId、hasDraft |
-| 保存草稿 | PUT /agents/{id}/draft | `{"modelProfileId":"模型配置UUID","instructions":"使用工具查询模拟天气","capabilityRefs":["mock.weather@1"]}` |
+| 保存草稿 | PUT /agents/{id}/draft | `{"modelProfileId":"102","instructions":"使用工具查询模拟天气","capabilityRefs":["mock.weather@1"]}` |
 | 查看草稿 | GET /agents/{id}/draft | 草稿不存在时返回 404 |
 | 发布 | POST /agents/{id}/publish | 无请求体。返回不可变版本，清除已发布草稿 |
 | 查看版本 | GET /agents/{id}/versions、GET /agents/{id}/versions/{versionId} | 列表按发布序号倒序，支持 page 和 size |
@@ -135,7 +133,7 @@ curl -i -X POST "http://127.0.0.1:8080/api/v1/runs/$RUN_ID/cancel" \
 
 | 请求 | 用途 |
 |---|---|
-| POST /api/v1/conversations | 请求体 `{"agentId":"UUID","title":"天气咨询"}`。title 可选，也可传 agentVersionId 指定历史版本 |
+| POST /api/v1/conversations | 请求体 `{"agentId":"103","title":"天气咨询"}`。title 可选，也可传 agentVersionId 指定历史版本 |
 | GET /api/v1/conversations | 按最近发送时间倒序列出自己的会话 |
 | GET /api/v1/conversations/{id} | 读取标题、Agent 和绑定的版本 |
 | POST /api/v1/conversations/{id}/messages | 发送 `{"text":"上海天气如何？"}`，返回本轮终态事件 |

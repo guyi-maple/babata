@@ -1,37 +1,23 @@
 package cc.guyimaple.project.babata.common.domain.entity;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
-
-import java.time.Instant;
-import java.util.UUID;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 /** 映射 conversation 表，保存会话绑定的智能体版本和轮次计数。 */
-@Getter
-@Setter
+@Data
+@EqualsAndHashCode(callSuper = true)
 @Entity
+@EntityListeners(AuditListener.class)
 @Table(name = "conversation")
-public class ConversationEntity {
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+public class ConversationEntity extends SuperEntity {
+    private Long ownerId;
 
-    private UUID ownerId;
+    private Long agentId;
 
-    private UUID agentId;
-
-    private UUID agentVersionId;
+    private Long agentVersionId;
 
     private String title;
 
     private long version;
-
-    @CreationTimestamp
-    private Instant createdAt;
-
-    @UpdateTimestamp
-    private Instant updatedAt;
 }

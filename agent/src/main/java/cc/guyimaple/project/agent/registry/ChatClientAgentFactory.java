@@ -3,24 +3,20 @@ package cc.guyimaple.project.agent.registry;
 import cc.guyimaple.project.babata.domain.AgentFactory;
 import cc.guyimaple.project.babata.domain.AgentKind;
 import cc.guyimaple.project.babata.domain.ResolvedAgentDefinition;
+import lombok.RequiredArgsConstructor;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.tool.ToolCallback;
 
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Function;
 
 /** 按已发布的配置装配模型和授权工具。 */
+@RequiredArgsConstructor
 public final class ChatClientAgentFactory implements AgentFactory {
-    private final Function<UUID, ChatModel> models;
+    private final Function<Long, ChatModel> models;
     private final Function<List<String>, List<ToolCallback>> tools;
-
-    public ChatClientAgentFactory(Function<UUID, ChatModel> models, Function<List<String>, List<ToolCallback>> tools) {
-        this.models = models;
-        this.tools = tools;
-    }
 
     /** 仅接受聊天客户端类型的智能体。 */
     @Override

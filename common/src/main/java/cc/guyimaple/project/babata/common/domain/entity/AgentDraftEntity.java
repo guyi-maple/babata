@@ -1,35 +1,30 @@
 package cc.guyimaple.project.babata.common.domain.entity;
 
-import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
+import jakarta.persistence.Table;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
-import java.time.Instant;
-import java.util.UUID;
+import java.util.List;
 
 /** 映射 agent_draft 表，保存待发布的智能体配置。 */
-@Getter
-@Setter
+@Data
+@EqualsAndHashCode(callSuper = true)
 @Entity
+@EntityListeners(AuditListener.class)
 @Table(name = "agent_draft")
-public class AgentDraftEntity {
-    @Id
-    private UUID agentId;
+public class AgentDraftEntity extends SuperEntity {
+    private Long agentId;
 
-    private UUID ownerId;
+    private Long ownerId;
 
-    private UUID modelProfileId;
+    private Long modelProfileId;
 
     private String instructions;
 
-    @Column(columnDefinition = "text[]")
-    private String[] capabilityRefs;
-
-    @CreationTimestamp
-    private Instant createdAt;
-
-    @UpdateTimestamp
-    private Instant updatedAt;
+    @JdbcTypeCode(SqlTypes.JSON)
+    private List<String> capabilityRefs;
 }

@@ -28,6 +28,14 @@ description: 在 Babata 项目生成、修改、重构或审查 Java 后端代�
 
 例如使用 `agent.domain.entity`，禁止使用 `domain.entity.agent`。新增或移动类型时核对源码路径、导入和 Spring 组件、实体及仓库扫描范围。
 
+## 实体映射与 Lombok
+
+- 所有 Entity 类必须继承 `cc.guyimaple.project.babata.common.domain.entity.SuperEntity`。
+- 所有 Entity 类必须使用 Lombok 的 `@Data` 注解，并确保保留 JPA 所需的 public 或 protected 无参构造器。
+- Entity 字段禁止使用数组类型。集合字段只能声明为 `Set`、`List` 或 `Map`。
+- Entity 的每个集合字段都必须标注 `@JdbcTypeCode(SqlTypes.JSON)`，明确指定 Hibernate 按 JSON 格式读写。Liquibase 中对应的列必须使用 `json`、`jsonb` 或其他与 JSON 映射兼容的类型。
+- 构造器仅将参数直接赋给字段时，必须使用 Lombok 的 `@RequiredArgsConstructor` 替换手写构造器。替换时核对生成的参数列表和顺序，确保赋值行为不变。包含校验、转换或其他逻辑的构造器保留手写实现。
+
 ## 查询决策
 
 所有数据库查询必须通过 JPA，禁止拼接 SQL 或使用 JDBC、JdbcTemplate 等直接查询。每个查询结果必须有对应的 JPA Entity。返回实体或包装实体的类型，如 `Optional<AgentEntity>`、`List<AgentEntity>`、`Page<AgentEntity>`。禁止直接返回 DTO、接口投影、标量、Map 或 Object[]。需要其他业务结构时在 Service 中转换。
@@ -41,4 +49,6 @@ description: 在 Babata 项目生成、修改、重构或审查 Java 后端代�
 
 ## 交付检查
 
-逐个检查变更类型的包名、调用方向、类型和方法 Javadoc 及关键步骤注释。沿查询调用链核对实体返回类型、关联加载次数和原生 SQL 的必要性。开发任务中修正本次引入的违规项并运行相关测试。审查任务中列出具体文件、位置和修正建议。
+逐个检查 Entity 字段，确认没有数组，集合字段仅使用 `Set`、`List` 或 `Map`。确认每个集合字段都标注了 `@JdbcTypeCode(SqlTypes.JSON)`，并核对 Liquibase 中对应的列类型是否与 JSON 映射兼容。
+
+逐个检查变更类型的包名、调用方向、类型和方法 Javadoc 及关键步骤注释。确认所有 Entity 均继承 `SuperEntity`、使用 `@Data` 并保留 JPA 所需的无参构造器。确认纯赋值构造器已用 `@RequiredArgsConstructor` 替换。沿查询调用链核对实体返回类型、关联加载次数和原生 SQL 的必要性。开发任务中修正本次引入的违规项并运行相关测试。审查任务中列出具体文件、位置和修正建议。

@@ -11,8 +11,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.UUID;
-
 /** 将通过验证的令牌身份映射为唯一的本地账户。 */
 public class OwnerContextImpl implements OwnerContext {
     private final AccountRepository accounts;
@@ -27,7 +25,7 @@ public class OwnerContextImpl implements OwnerContext {
 
     /** 读取认证上下文并按联合键查询，首次注册冲突时复用已提交的账户。 */
     @Override
-    public UUID currentId() {
+    public Long currentId() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         if (!(auth instanceof JwtAuthenticationToken token) || !token.isAuthenticated()) {
             throw new AccessDeniedException("Authenticated account required");

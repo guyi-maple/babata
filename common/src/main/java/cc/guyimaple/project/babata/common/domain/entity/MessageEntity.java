@@ -1,26 +1,21 @@
 package cc.guyimaple.project.babata.common.domain.entity;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-import org.hibernate.annotations.CreationTimestamp;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
 
-import java.time.Instant;
 import java.util.UUID;
 
 /** 映射 message 表，保存会话中按序排列的用户或助手消息。 */
-@Getter
-@Setter
+@Data
+@EqualsAndHashCode(callSuper = true)
 @Entity
+@EntityListeners(AuditListener.class)
 @Table(name = "message")
-public class MessageEntity {
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+public class MessageEntity extends SuperEntity {
+    private Long ownerId;
 
-    private UUID ownerId;
-
-    private UUID conversationId;
+    private Long conversationId;
 
     private UUID runId;
 
@@ -29,7 +24,4 @@ public class MessageEntity {
     private String role;
 
     private String body;
-
-    @CreationTimestamp
-    private Instant createdAt;
 }

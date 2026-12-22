@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ -f .env ]]; then source .env; fi
+minio_credentials=$(docker compose config --format json | python3 -c '
+import json, sys
+env = json.load(sys.stdin)["services"]["minio"]["environment"]
+print(env["MINIO_ROOT_USER"] + ":" + env["MINIO_ROOT_PASSWORD"])
+')
 docker compose exec -T postgres psql -U root -d babata -c 'SELECT 1'
 bucket="http://127.0.0.1:${S3_PORT:-9000}/babata-check-$(openssl rand -hex 8)"
 s3() {
-  curl -fsS --aws-sigv4 aws:amz:us-east-1:s3 --config - "$@" <<< "user = \"babata:${MINIO_ROOT_PASSWORD:?}\""
+  curl -fsS --aws-sigv4 aws:amz:us-east-1:s3 --config - "$@" <<< "user = \"$minio_credentials\""
 }
 s3 -X PUT "$bucket"
 trap 's3 -X DELETE "$bucket/check"; s3 -X DELETE "$bucket"' EXIT

@@ -1,7 +1,7 @@
-package cc.guyimaple.project.babata.common.agent.domain.entity;
+package cc.guyimaple.project.babata.common.domain.entity;
 
-import cc.guyimaple.project.babata.common.domain.entity.SuperEntity;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -12,6 +12,7 @@ import java.util.Map;
 
 /** 映射示例智能体的代码、类型、系统提示列表和 JSON 参数。 */
 @Data
+@EntityListeners(AuditListener.class)
 @Entity(name = "agent")
 @EqualsAndHashCode(callSuper = true)
 public class AgentEntity extends SuperEntity {

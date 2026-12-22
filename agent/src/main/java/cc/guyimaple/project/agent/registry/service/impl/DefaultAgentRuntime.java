@@ -30,11 +30,11 @@ import java.util.function.Supplier;
 /** 管理账户隔离的活跃运行、超时终止和调试生命周期。 */
 public final class DefaultAgentRuntime implements RunService, AutoCloseable {
     private final AgentRegistry registry;
-    private final Supplier<UUID> owner;
+    private final Supplier<Long> owner;
     private final ConcurrentHashMap<RunIdentificationRef, SpringRunHandle> active = new ConcurrentHashMap<>();
     private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1, Thread.ofVirtual().factory());
 
-    public DefaultAgentRuntime(AgentRegistry registry, Supplier<UUID> owner) {
+    public DefaultAgentRuntime(AgentRegistry registry, Supplier<Long> owner) {
         this.registry = registry;
         this.owner = owner;
         deadlines.setRemoveOnCancelPolicy(true);
@@ -82,32 +82,32 @@ public final class DefaultAgentRuntime implements RunService, AutoCloseable {
 
     /** 启动流式调试并返回可取消的事件序列。 */
     @Override
-    public Flux<RunEvent> stream(UUID agentId, AgentTestInput input) {
+    public Flux<RunEvent> stream(Long agentId, AgentTestInput input) {
         return testRun(agentId, input, true).flux();
     }
 
     /** 等待非流式运行完成，失败时隐藏模型异常。 */
     @Override
-    public AgentTestResult debug(UUID agentId, AgentTestInput input) {
+    public AgentTestResult debug(Long agentId, AgentTestInput input) {
         var run = testRun(agentId, input, false);
         var last = run.flux().blockLast();
         if (last == null || !"run.completed".equals(last.type())) throw new AgentTestFailure();
         return new AgentTestResult(run.versionId(), last.payload(), run.identification().runId(), last.usage());
     }
 
-    private SpringRunHandle testRun(UUID agentId, AgentTestInput input, boolean streaming) {
+    private SpringRunHandle testRun(Long agentId, AgentTestInput input, boolean streaming) {
         if (input.text() == null || input.text().isBlank() || input.text().length() > 16000) {
             throw new IllegalArgumentException("Invalid input");
         }
         var versionId = input.versionId() == null ? registry.get(agentId).currentVersionId() : input.versionId();
         if (versionId == null) throw new AgentConflict();
-        UUID account = owner.get();
+        Long account = owner.get();
         UUID runId = UUID.randomUUID();
         var context = new RunContext(account, UUID.randomUUID(), runId, UUID.randomUUID(), "debug",
                 UUID.randomUUID().toString(), Instant.now().plusSeconds(120), runId.toString());
         try {
             var handle = resolve(new AgentVersionRef(account, agentId, versionId));
-            return launch(handle, new AgentInput(UUID.randomUUID(), input.text()), context, streaming);
+            return launch(handle, new AgentInput(runId.toString(), input.text()), context, streaming);
         } catch (NoSuchElementException missing) {
             throw missing;
         } catch (RuntimeException failure) {

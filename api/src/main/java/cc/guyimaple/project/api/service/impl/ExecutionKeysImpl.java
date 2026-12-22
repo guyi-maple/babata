@@ -7,6 +7,7 @@ import cc.guyimaple.project.babata.domain.RunEvent;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -17,24 +18,19 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 /** 缓存短期调试请求的结果，持久化调用由各业务服务处理。 */
 @Component
+@RequiredArgsConstructor
 final class ExecutionKeysImpl implements ExecutionKeys {
     private final OwnerContext owners;
     private final ObjectMapper json;
     private final Cache<ExecutionKey, ExecutionEntry> requests = Caffeine.newBuilder()
             .maximumSize(1024).expireAfterWrite(Duration.ofMinutes(10)).build();
 
-    public ExecutionKeysImpl(OwnerContext owners, ObjectMapper json) {
-        this.owners = owners;
-        this.json = json;
-    }
-
-    private ExecutionKey key(String operation, UUID resource, String value) {
+    private ExecutionKey key(String operation, String resource, String value) {
         if (value.isBlank() || value.length() > 128) throw new IllegalArgumentException("Invalid Idempotency-Key");
         return new ExecutionKey(owners.currentId(), operation, resource, value);
     }
@@ -59,7 +55,7 @@ final class ExecutionKeysImpl implements ExecutionKeys {
 
     /** 原子占用幂等键，完成后缓存结果并清理被拒绝的请求。 */
     @Override
-    public <T> T execute(String operation, UUID resource, String value, Object input, Class<T> type, Supplier<T> action) {
+    public <T> T execute(String operation, String resource, String value, Object input, Class<T> type, Supplier<T> action) {
         if (value == null) return action.get();
         var key = key(operation, resource, value);
         var entry = claim(key, input);
@@ -79,7 +75,7 @@ final class ExecutionKeysImpl implements ExecutionKeys {
 
     /** 首次请求转发事件并记录终态，同键重试仅返回终态。 */
     @Override
-    public Flux<RunEvent> stream(UUID resource, String value, AgentTestInput input, Supplier<Flux<RunEvent>> action) {
+    public Flux<RunEvent> stream(String resource, String value, AgentTestInput input, Supplier<Flux<RunEvent>> action) {
         if (value == null) return action.get();
         var key = key("agent-stream", resource, value);
         var entry = claim(key, input);

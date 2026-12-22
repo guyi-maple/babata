@@ -4,6 +4,8 @@ import cc.guyimaple.project.babata.domain.RunEvent;
 import cc.guyimaple.project.babata.domain.RunHandle;
 import cc.guyimaple.project.babata.domain.RunIdentificationRef;
 import cc.guyimaple.project.babata.domain.TokenUsage;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.ai.agent.AgentEvent;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.RunEvent.*;
@@ -14,15 +16,15 @@ import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
-import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Flow;
 
 /** 将 Spring AI 事件转换为有序、单终态的领域事件流。 */
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 final class SpringRunHandle implements RunHandle {
     private static final System.Logger LOG = System.getLogger(SpringRunHandle.class.getName());
     private final RunIdentificationRef id;
-    private final UUID versionId;
+    private final Long versionId;
 
     // 为终态保留一个队列位置，避免慢订阅者错过结束信号。
     private final ArrayBlockingQueue<RunEvent> pending = new ArrayBlockingQueue<>(1025);
@@ -32,14 +34,7 @@ final class SpringRunHandle implements RunHandle {
     private long sequence;
     private boolean terminal;
 
-    SpringRunHandle(RunIdentificationRef id, UUID versionId, AgentRun<String> run, Runnable cleanup) {
-        this.id = id;
-        this.versionId = versionId;
-        this.run = run;
-        this.cleanup = cleanup;
-    }
-
-    UUID versionId() {
+    Long versionId() {
         return versionId;
     }
 

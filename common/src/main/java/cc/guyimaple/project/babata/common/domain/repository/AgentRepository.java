@@ -1,6 +1,6 @@
-package cc.guyimaple.project.babata.common.agent.domain.repository;
+package cc.guyimaple.project.babata.common.domain.repository;
 
-import cc.guyimaple.project.babata.common.agent.domain.entity.AgentEntity;
+import cc.guyimaple.project.babata.common.domain.entity.AgentEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 

@@ -175,7 +175,7 @@ erDiagram
 
 ### 4.2 标识和版本
 
-- 所有主键使用 UUID（或统一 ULID 方案），API 采用字符串；时间以 UTC 保存，显示用户时区。
+- 实体主键统一使用 SuperEntity 的 Long id，API 采用十进制字符串；时间以 UTC 保存，显示用户时区。
 - Agent/Team/Workflow 已发布版本不可修改，新编辑产生草稿并发布新版本。
 - Run 开始时记录完整配置版本集合及模型策略快照；恢复时不得隐式切换新版本。
 - capability_id 为稳定命名空间（如 device.audio.record.start），version 为兼容性版本。
@@ -254,7 +254,7 @@ public interface AgentFactory {
 }
 
 public record RunContext(
-    UUID ownerId, UUID taskId, UUID runId, UUID stepId,
+    Long ownerId, UUID taskId, UUID runId, UUID stepId,
     String policySnapshotId, String traceId,
     Instant deadline, String idempotencyKey) {}
 ```
@@ -404,7 +404,7 @@ Trigger: MANUAL、CRON、WEBHOOK、DEVICE_EVENT、EXTERNAL_MESSAGE、TASK_COMPLE
 {
   "eventId":"uuid",
   "type":"device.recording.completed.v1",
-  "ownerId":"uuid",
+  "ownerId":"101",
   "taskId":"uuid",
   "runId":"uuid",
   "correlationId":"recording-session-01",
@@ -521,7 +521,7 @@ Command 示例：
   "sentAt":"2026-12-22T05:00:00Z",
   "payload":{
     "commandId":"uuid",
-    "invocationId":"uuid",
+    "invocationId":"102",
     "runId":"uuid",
     "capability":"browser.navigate",
     "capabilityVersion":1,
@@ -615,7 +615,7 @@ Web/API 使用 OIDC 登录，服务端验证 issuer、audience、过期时间和
 
 ### 12.1 记忆模型
 
-MemoryRecord：id、owner_id、scope（PROFILE/DOMAIN/TASK/SESSION）、domain、type（FACT/PREFERENCE/EPISODE/PROCEDURE）、content、source_ref、confidence、created_at、updated_at、expires_at、verification_state、visibility、embedding_ref。
+MemoryRecord：id、owner_id、scope（PROFILE/DOMAIN/TASK/SESSION）、domain、type（FACT/PREFERENCE/EPISODE/PROCEDURE）、content、source_ref、confidence、create_at、update_at、expires_at、verification_state、visibility、embedding_ref。
 
 - 个人简历与用户确认的偏好属于权威资料；模型推断需标为未确认，不能直接覆盖。
 - 招聘 Agent 仅能读取求职域记忆；会议 Agent 只能读取对应会议与授权的知识。
@@ -626,13 +626,13 @@ MemoryRecord：id、owner_id、scope（PROFILE/DOMAIN/TASK/SESSION）、domain�
 
 ### 12.2 对象存储
 
-Artifact：id、owner_id、run_id、type、mime_type、filename、object_key、size_bytes、sha256、status（UPLOADING/READY/FAILED/DELETED）、metadata_json、parent_artifact_id/version、created_at、retention_until。
+Artifact：id、owner_id、run_id、type、mime_type、filename、object_key、size_bytes、sha256、status（UPLOADING/READY/FAILED/DELETED）、metadata_json、parent_artifact_id/version、create_at、retention_until。
 
 支持音频、转写文本、Markdown/文档、图片、视频、GLB、OBJ/MTL/texture、STL、ZIP、QA report。通过 artifact_refs 传递，不把 Base64 大文件写到任务事件或模型 Prompt。上传流程：申请上传 → 短期 URL/multipart → 客户端上传 → 完成校验对象存在、长度、checksum → 标记 READY 并发事件；失败/过期清理未完成对象。下载需检查 owner 权限，按用户授权范围发短期 URL。
 
 ## 13. 数据库逻辑设计
 
-MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状态契约应在迁移文件中固定。所有业务表默认含 created_at, updated_at；可变实体含 version（乐观锁）。大 payload 使用 artifact_ref。
+MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状态契约应在迁移文件中固定。所有业务表默认含 create_at, update_at；可变实体含 version（乐观锁）。大 payload 使用 artifact_ref。
 
 |表|核心字段|关键索引/约束|
 |---|---|---|
@@ -663,7 +663,7 @@ MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状�
 |grant|id, owner_id, subject_ref, scopes, constraints, expiry, revoked_at|owner_id,subject_ref|
 |artifact|见第 12 章|owner_id,run_id,status|
 |memory_record|见第 12 章|owner_id,scope,domain|
-|audit_event|id, owner_id, actor, action, object_ref, result, trace_id|owner_id,created_at|
+|audit_event|id, owner_id, actor, action, object_ref, result, trace_id|owner_id,create_at|
 |usage_reservation|id, run_id, invocation_id, dimension, reserved, actual, status|unique(invocation_id,dimension)|
 
 外键遵循 aggregate 边界；任务、Run、Step、审批、命令与资产记录不可随意物理删除。归档和清理通过任务执行，避免破坏审计；对个人数据删除的合法请求按隐私策略处理（审计可保留最小非正文元数据，具体期限可配置）。迁移需要全新建库和上一版本升级两套测试。

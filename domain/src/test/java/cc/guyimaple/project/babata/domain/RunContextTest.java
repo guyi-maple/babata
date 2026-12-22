@@ -11,15 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class RunContextTest {
     @Test
     void rejectsForeignVersionsAndUnrelatedRuns() {
-        var owner = randomUUID();
+        var owner = 1L;
         var run = randomUUID();
         var context = new RunContext(owner, randomUUID(), run, randomUUID(),
                 "policy", "trace", Instant.now().plusSeconds(60), "request");
-        context.requireOwner(new AgentVersionRef(owner, randomUUID(), randomUUID()));
+        context.requireOwner(new AgentVersionRef(owner, 2L, 3L));
         context.requireRun(new RunIdentificationRef(owner, run));
         assertThrows(SecurityException.class, () ->
-                context.requireOwner(new AgentVersionRef(randomUUID(), randomUUID(), randomUUID())));
-        assertThrows(SecurityException.class, () -> context.requireRun(new RunIdentificationRef(randomUUID(), run)));
+                context.requireOwner(new AgentVersionRef(4L, 2L, 3L)));
+        assertThrows(SecurityException.class, () -> context.requireRun(new RunIdentificationRef(4L, run)));
         assertThrows(SecurityException.class, () -> context.requireRun(new RunIdentificationRef(owner, randomUUID())));
     }
 }

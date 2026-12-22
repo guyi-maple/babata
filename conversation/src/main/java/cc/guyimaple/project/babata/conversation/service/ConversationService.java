@@ -9,7 +9,6 @@ import cc.guyimaple.project.babata.domain.RunEvent;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
-import java.util.UUID;
 
 /** 约定账户隔离的会话维护、历史查询和消息执行操作。 */
 public interface ConversationService {
@@ -18,17 +17,17 @@ public interface ConversationService {
     Conversation create(CreateConversation input);
 
     /** 按当前账户和会话标识读取详情。 */
-    Conversation get(UUID id);
+    Conversation get(Long id);
 
     /** 按最近更新时间分页列出会话。 */
     List<Conversation> list(int limit, int offset);
 
     /** 按顺序查询消息并附带轮次状态。 */
-    List<ConversationMessage> messages(UUID id, int limit, int offset);
+    List<ConversationMessage> messages(Long id, int limit, int offset);
 
     /** 统计成功轮次及其模型用量。 */
-    ConversationUsage usage(UUID id);
+    ConversationUsage usage(Long id);
 
     /** 按幂等键启动本轮对话或重放已有终态。 */
-    Flux<RunEvent> send(UUID id, String key, SendMessage message);
+    Flux<RunEvent> send(Long id, String key, SendMessage message);
 }

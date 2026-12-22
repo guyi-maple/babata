@@ -1,33 +1,19 @@
 package cc.guyimaple.project.babata.common.domain.entity;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
-
-import java.time.Instant;
-import java.util.UUID;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 /** 映射 capability 表，保存可调用能力的代码和版本。 */
-@Getter
-@Setter
+@Data
+@EqualsAndHashCode(callSuper = true)
 @Entity
+@EntityListeners(AuditListener.class)
 @Table(name = "capability")
-public class CapabilityEntity {
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
-
-    private UUID ownerId;
+public class CapabilityEntity extends SuperEntity {
+    private Long ownerId;
 
     private String code;
 
     private int versionNo;
-
-    @CreationTimestamp
-    private Instant createdAt;
-
-    @UpdateTimestamp
-    private Instant updatedAt;
 }

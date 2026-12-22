@@ -22,20 +22,19 @@ import java.time.Duration;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 /** 管理账户模型实体，按需组合提供方配置与运行凭据。 */
 public class ModelServiceImpl implements ModelService {
     private final ModelProviderRepository providers;
     private final ModelProfileRepository profiles;
-    private final Supplier<UUID> owner;
+    private final Supplier<Long> owner;
     private final SecretResolver secrets;
     private final Set<String> allowed;
 
     public ModelServiceImpl(ModelProviderRepository providers,
             ModelProfileRepository profiles,
-            Supplier<UUID> owner,
+            Supplier<Long> owner,
             SecretResolver secrets,
             Set<String> allowed) {
         this.providers = providers;
@@ -84,7 +83,7 @@ public class ModelServiceImpl implements ModelService {
     /** 按创建时间分页读取实体并隐藏密钥引用。 */
     @Override
     public List<Provider> providers(int limit, int offset) {
-        return providers.findByOwnerIdOrderByCreatedAtAscId(owner.get(), new OffsetPage(limit, offset))
+        return providers.findByOwnerIdOrderByCreateAtAscId(owner.get(), new OffsetPage(limit, offset))
                 .stream().map(this::view).toList();
     }
 
@@ -120,23 +119,23 @@ public class ModelServiceImpl implements ModelService {
     /** 按创建时间和主键排序后逐项转换模型实体。 */
     @Override
     public List<ModelProfile> profiles(int limit, int offset) {
-        return profiles.findByOwnerIdOrderByCreatedAtAscId(owner.get(), new OffsetPage(limit, offset))
+        return profiles.findByOwnerIdOrderByCreateAtAscId(owner.get(), new OffsetPage(limit, offset))
                 .stream().map(this::view).toList();
     }
 
-    private ModelProviderEntity provider(UUID account, UUID id) {
+    private ModelProviderEntity provider(Long account, Long id) {
         return providers.findByOwnerIdAndId(account, id).filter(ModelProviderEntity::isEnabled).orElseThrow();
     }
 
     /** 按账户和主键读取配置后加载提供方并构造客户端。 */
     @Override
-    public ChatModel byId(UUID id) {
+    public ChatModel byId(Long id) {
         return resolve(profiles.findByOwnerIdAndId(owner.get(), id).orElseThrow());
     }
 
     /** 先查启用的模型，再核对同账户提供方的状态。 */
     @Override
-    public boolean available(UUID id) {
+    public boolean available(Long id) {
         var account = owner.get();
         return profiles.findByOwnerIdAndId(account, id).filter(ModelProfileEntity::isEnabled)
                 .flatMap(p -> providers.findByOwnerIdAndId(account, p.getProviderId()))
@@ -151,7 +150,7 @@ public class ModelServiceImpl implements ModelService {
 
     /** 调用模型检查非空回复，隐藏提供方错误中的敏感信息。 */
     @Override
-    public boolean test(UUID id) {
+    public boolean test(Long id) {
         try {
             var reply = byId(id).call("Reply with OK");
             return reply != null && !reply.isBlank();

@@ -24,6 +24,7 @@ import cc.guyimaple.project.babata.domain.RunContext;
 import cc.guyimaple.project.babata.domain.RunEvent;
 import cc.guyimaple.project.babata.domain.RunHandle;
 import cc.guyimaple.project.babata.domain.TokenUsage;
+import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -44,6 +45,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /** 管理会话实体和轮次事务，在推理前后分别预留和结算消息。 */
+@RequiredArgsConstructor
 public class ConversationServiceImpl implements ConversationService {
     private final ConversationRepository conversations;
     private final ConversationTurnRepository turns;
@@ -52,25 +54,7 @@ public class ConversationServiceImpl implements ConversationService {
     private final AgentVersionRepository versions;
     private final TransactionTemplate tx;
     private final AgentRuntime runtime;
-    private final Supplier<UUID> currentOwner;
-
-    public ConversationServiceImpl(ConversationRepository conversations,
-            ConversationTurnRepository turns,
-            MessageRepository messages,
-            AgentDefinitionRepository definitions,
-            AgentVersionRepository versions,
-            TransactionTemplate tx,
-            AgentRuntime runtime,
-            Supplier<UUID> currentOwner) {
-        this.conversations = conversations;
-        this.turns = turns;
-        this.messages = messages;
-        this.definitions = definitions;
-        this.versions = versions;
-        this.tx = tx;
-        this.runtime = runtime;
-        this.currentOwner = currentOwner;
-    }
+    private final Supplier<Long> currentOwner;
 
     /** 校验标题及版本归属后保存固定版本的会话。 */
     @Transactional
@@ -94,19 +78,19 @@ public class ConversationServiceImpl implements ConversationService {
 
     private Conversation view(ConversationEntity row) {
         return new Conversation(row.getId(), row.getAgentId(), row.getAgentVersionId(), row.getTitle(),
-                row.getCreatedAt(), row.getUpdatedAt());
+                row.getCreateAt(), row.getUpdateAt());
     }
 
     /** 按所属账户和主键读取并转换会话实体。 */
     @Override
-    public Conversation get(UUID id) {
+    public Conversation get(Long id) {
         return view(conversations.findByOwnerIdAndId(currentOwner.get(), id).orElseThrow());
     }
 
     /** 按更新时间和主键稳定分页并映射会话摘要。 */
     @Override
     public List<Conversation> list(int limit, int offset) {
-        return conversations.findByOwnerIdOrderByUpdatedAtDescId(currentOwner.get(), new OffsetPage(limit, offset))
+        return conversations.findByOwnerIdOrderByUpdateAtDescId(currentOwner.get(), new OffsetPage(limit, offset))
                 .stream().map(this::view).toList();
     }
 
@@ -117,7 +101,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     /** 分页查询消息并按运行标识批量组装状态和助手用量。 */
     @Override
-    public List<ConversationMessage> messages(UUID id, int limit, int offset) {
+    public List<ConversationMessage> messages(Long id, int limit, int offset) {
         var owner = currentOwner.get();
         conversations.findByOwnerIdAndId(owner, id).orElseThrow();
         var page = messages.findByOwnerIdAndConversationIdOrderBySequence(owner, id, new OffsetPage(limit, offset));
@@ -129,13 +113,13 @@ public class ConversationServiceImpl implements ConversationService {
         return page.stream().map(m -> {
             var turn = index.get(m.getRunId());
             return new ConversationMessage(m.getId(), m.getRunId(), m.getSequence(), m.getRole(), m.getBody(),
-                    turn.getStatus(), "ASSISTANT".equals(m.getRole()) ? tokens(turn) : null, m.getCreatedAt());
+                    turn.getStatus(), "ASSISTANT".equals(m.getRole()) ? tokens(turn) : null, m.getCreateAt());
         }).toList();
     }
 
     /** 只读取成功轮次并逐项累加非空用量。 */
     @Override
-    public ConversationUsage usage(UUID id) {
+    public ConversationUsage usage(Long id) {
         var owner = currentOwner.get();
         conversations.findByOwnerIdAndId(owner, id).orElseThrow();
         var completed = turns.findByOwnerIdAndConversationIdAndStatus(owner, id, "COMPLETED",
@@ -150,7 +134,7 @@ public class ConversationServiceImpl implements ConversationService {
         return new ConversationUsage(completed.size(), prompt, completion, total);
     }
 
-    private List<ChatTurn> history(UUID owner, UUID id) {
+    private List<ChatTurn> history(Long owner, Long id) {
         var recent = turns.findByOwnerIdAndConversationIdAndStatus(owner, id, "COMPLETED",
                 PageRequest.of(0, 10, Sort.Direction.DESC, "turnNo"));
         if (recent.isEmpty()) return List.of();
@@ -186,13 +170,13 @@ public class ConversationServiceImpl implements ConversationService {
                 new RunEvent(row.getRunId(), row.getTerminalSequence(), type, payload, tokens(row)));
     }
 
-    private TurnReservation reserve(UUID owner, UUID id, String key, String text) {
+    private TurnReservation reserve(Long owner, Long id, String key, String text) {
         return tx.execute(status -> {
             // 锁住会话后分配轮次，保证并发发送不会占用同一个序号。
             var conversation = conversations.findLockedByOwnerIdAndId(owner, id).orElseThrow();
             var running = turns.findLockedByOwnerIdAndConversationIdAndStatus(owner, id, "RUNNING");
             // 运行上限为 120 秒，额外保留 30 秒后回收进程退出遗留的轮次。
-            if (running.isPresent() && running.get().getCreatedAt().isBefore(Instant.now().minusSeconds(150))) {
+            if (running.isPresent() && running.get().getCreateAt().isBefore(Instant.now().minusSeconds(150))) {
                 running.get().setStatus("FAILED");
                 running.get().setErrorCode("INTERRUPTED");
                 turns.flush();
@@ -215,7 +199,7 @@ public class ConversationServiceImpl implements ConversationService {
         });
     }
 
-    private void insertMessage(UUID owner, UUID id, UUID run, long sequence, String role, String body) {
+    private void insertMessage(Long owner, Long id, UUID run, long sequence, String role, String body) {
         var message = new MessageEntity();
         message.setOwnerId(owner);
         message.setConversationId(id);
@@ -226,7 +210,7 @@ public class ConversationServiceImpl implements ConversationService {
         messages.save(message);
     }
 
-    private boolean finish(UUID owner, UUID id, TurnReservation turn, RunEvent event) {
+    private boolean finish(Long owner, Long id, TurnReservation turn, RunEvent event) {
         String state = switch (event.type()) {
             case "run.completed" -> "COMPLETED";
             case "run.cancelled" -> "CANCELLED";
@@ -255,12 +239,12 @@ public class ConversationServiceImpl implements ConversationService {
 
     /** 预留轮次后启动推理，在完成、取消或异常时持久化唯一终态。 */
     @Override
-    public Flux<RunEvent> send(UUID id, String key, SendMessage message) {
+    public Flux<RunEvent> send(Long id, String key, SendMessage message) {
         String text = message.text();
         if (text == null || text.isBlank() || text.length() > 16000 || key == null || key.isBlank() || key.length() > 128) {
             throw new IllegalArgumentException("Invalid message or Idempotency-Key");
         }
-        UUID owner = currentOwner.get();
+        Long owner = currentOwner.get();
         var conversation = view(conversations.findByOwnerIdAndId(owner, id).orElseThrow());
         var turn = reserve(owner, id, key, text);
         if (turn.replay() != null) return Flux.just(turn.replay());
@@ -269,7 +253,7 @@ public class ConversationServiceImpl implements ConversationService {
         RunHandle run;
         try {
             var agent = runtime.resolve(new AgentVersionRef(owner, conversation.agentId(), conversation.agentVersionId()));
-            var input = new AgentInput(id, text, history(owner, id));
+            var input = new AgentInput(id.toString(), text, history(owner, id));
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),
                     "conversation", UUID.randomUUID().toString(), Instant.now().plusSeconds(120), key);
             run = runtime.start(agent, input, context);

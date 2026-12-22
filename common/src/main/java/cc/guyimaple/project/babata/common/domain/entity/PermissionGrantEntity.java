@@ -1,29 +1,23 @@
 package cc.guyimaple.project.babata.common.domain.entity;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 import java.time.Instant;
-import java.util.UUID;
 
 /** 映射 permission_grant 表，保存资源授权及调用额度。 */
-@Getter
-@Setter
+@Data
+@EqualsAndHashCode(callSuper = true)
 @Entity
+@EntityListeners(AuditListener.class)
 @Table(name = "permission_grant")
-public class PermissionGrantEntity {
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
-
-    private UUID ownerId;
+public class PermissionGrantEntity extends SuperEntity {
+    private Long ownerId;
 
     private String scope;
 
-    private UUID resourceId;
+    private Long resourceId;
 
     private String origin;
 
@@ -40,10 +34,4 @@ public class PermissionGrantEntity {
     private Instant revokedAt;
 
     private long version;
-
-    @CreationTimestamp
-    private Instant createdAt;
-
-    @UpdateTimestamp
-    private Instant updatedAt;
 }

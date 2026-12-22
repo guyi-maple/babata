@@ -65,7 +65,7 @@ class SecurityIntegrationTest {
     @Autowired CapabilityInvocationRepository invocations;
     @Autowired AgentVersionRepository snapshots;
 
-    private void changeGrant(UUID id, Consumer<PermissionGrantEntity> mutation) {
+    private void changeGrant(Long id, Consumer<PermissionGrantEntity> mutation) {
         var grant = grants.findById(id).orElseThrow();
         mutation.accept(grant);
         grants.saveAndFlush(grant);
@@ -201,7 +201,7 @@ class SecurityIntegrationTest {
         assertEquals(401, me(jwt("a", ISSUER, AUD, valid, new RSAKeyGenerator(2048).generate())).statusCode());
     }
 
-    private boolean reserve(String token, UUID id, UUID resource) {
+    private boolean reserve(String token, Long id, Long resource) {
         try {
             var jwt = decoder.decode(token);
             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, java.util.List.of()));
@@ -237,7 +237,7 @@ class SecurityIntegrationTest {
         assertTrue(response.body().contains(owner.toString()));
         assertEquals(response.body(), me(alice).body());
         assertNotEquals(response.body(), me(bob).body());
-        var resource = UUID.randomUUID();
+        var resource = 101L;
         var permission = new PermissionGrantEntity();
         permission.setOwnerId(owner);
         permission.setScope("weather.read");
@@ -264,8 +264,8 @@ class SecurityIntegrationTest {
         } finally {
             SecurityContextHolder.clearContext();
         }
-        assertFalse(reserve(alice, grant, UUID.randomUUID()));
-        assertFalse(reserve(alice, UUID.randomUUID(), resource));
+        assertFalse(reserve(alice, grant, 102L));
+        assertFalse(reserve(alice, 103L, resource));
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var one = pool.submit(() -> reserve(alice, grant, resource));
             var two = pool.submit(() -> reserve(alice, grant, resource));
@@ -351,7 +351,7 @@ class SecurityIntegrationTest {
         assertEquals(grant, json.readTree(api(alice, enable, "{}", 200)));
         assertTrue(api(alice, "capabilities", null, 200).contains("mock.weather"));
         assertEquals("[]", api(bob, "capabilities", null, 200));
-        var grantId = UUID.fromString(grant.get("grantId").asString());
+        var grantId = Long.valueOf(grant.get("grantId").asString());
         var path = "capabilities/" + grant.get("id").asString() + "/invoke?grantId=" + grantId;
         var input = "{\"city\":\"上海\"}";
         api(bob, path, input, 403, "a");
@@ -438,11 +438,12 @@ class SecurityIntegrationTest {
         assertTrue(api(alice, history + "/" + v1, null, 200).contains("v1 instructions"));
         api(bob, history + "/" + v1, null, 404);
         // 通过实体更新触发数据库的版本不可变约束。
-        var snapshot = snapshots.findById(UUID.fromString(v1)).orElseThrow();
+        var snapshot = snapshots.findById(Long.valueOf(v1)).orElseThrow();
+        assertEquals(java.util.List.of("mock.weather@1"), snapshot.getCapabilityRefs());
         snapshot.setInstructions("changed");
         assertThrows(DataIntegrityViolationException.class, () -> snapshots.saveAndFlush(snapshot));
-        var ownerId = UUID.fromString(json.readTree(me(alice).body()).get("ownerId").asString());
-        var ref = new AgentVersionRef(ownerId, UUID.fromString(id), UUID.fromString(v1));
+        var ownerId = Long.valueOf(json.readTree(me(alice).body()).get("ownerId").asString());
+        var ref = new AgentVersionRef(ownerId, Long.valueOf(id), Long.valueOf(v1));
         when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
         try {
             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(alice), java.util.List.of()));
@@ -719,14 +720,14 @@ class SecurityIntegrationTest {
         assertError(unauthorized, 401);
         assertEquals("Bearer", unauthorized.headers().firstValue("WWW-Authenticate").orElseThrow());
         assertError(me("sensitive-test-value"), 401);
-        api(token, "agents/not-uuid", null, 400);
+        api(token, "agents/not-a-number", null, 400);
         api(token, "not-a-route", null, 404);
         api(token, "agents", "{\"sensitive-test-value\":", 400);
         api(token, "me", "{}", 405);
         api(token, "agents?cursor=0&page=1", null, 400);
         api(token, "conversations?limit=101", null, 400);
         api(token, "model-profiles?cursor=-1", null, 400);
-        var missing = api(token, "conversations/" + UUID.randomUUID() + "/messages", "{}", 400);
+        var missing = api(token, "conversations/1/messages", "{}", 400);
         assertTrue(missing.contains("Idempotency-Key"), missing);
         api(token, "agents", "{\"name\":\"first\"}", 201);
         api(token, "agents", "{\"name\":\"second\"}", 201);
@@ -741,7 +742,7 @@ class SecurityIntegrationTest {
             assertFalse(first.body().contains("second"));
             assertTrue(next.contains("second"));
             assertFalse(next.contains("first"));
-            var stream = streamRequest(token, UUID.randomUUID().toString(), "test");
+            var stream = streamRequest(token, "1", "test");
             assertError(client.send(stream, HttpResponse.BodyHandlers.ofString()), 404);
             var cancel = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/runs/"
                     + UUID.randomUUID() + "/cancel")).POST(HttpRequest.BodyPublishers.noBody()).build();

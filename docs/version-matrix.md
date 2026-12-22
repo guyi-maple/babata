@@ -31,7 +31,7 @@ Web 服务作为无状态 OAuth2 资源服务器，校验签名、issuer、audie
 
 ## ADR 004 Agent 发布与解析
 
-Agent 定义持有当前版本指针和乐观锁修订号，每个定义最多一个草稿。所有写操作串行锁定所属定义，并检查 If-Match。发布在同一事务内追加不可变快照、删除草稿和更新指针。版本表用触发器拒绝更新及删除，切换版本仅更新指针。版本按 UUID 引用模型配置，按 code@version 引用能力，不保存密钥和授权凭据。解析和调试重新检查当前账户的可用模型和授权，实际调用仍经 CapabilityDispatcher。旧 CLI 的 SampleAgentFactory 与新平台的领域 AgentFactory 分开使用。
+Agent 定义持有当前版本指针和乐观锁修订号，每个定义最多一个草稿。所有写操作串行锁定所属定义，并检查 If-Match。发布在同一事务内追加不可变快照、删除草稿和更新指针。版本表用触发器拒绝更新及删除，切换版本仅更新指针。版本按 Long 主键引用模型配置，按 code@version 引用能力，不保存密钥和授权凭据。解析和调试重新检查当前账户的可用模型和授权，实际调用仍经 CapabilityDispatcher。旧 CLI 的 SampleAgentFactory 与新平台的领域 AgentFactory 分开使用。
 
 ## ADR 005 交互运行生命周期
 

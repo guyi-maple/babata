@@ -3,6 +3,8 @@ package cc.guyimaple.project.agent.registry;
 import cc.guyimaple.project.babata.domain.AgentHandle;
 import cc.guyimaple.project.babata.domain.AgentInput;
 import cc.guyimaple.project.babata.domain.AgentVersionRef;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
@@ -15,16 +17,11 @@ import org.springframework.ai.chat.prompt.Prompt;
 import java.util.ArrayList;
 
 /** 持有固定版本的聊天智能体及系统指令。 */
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class ChatAgentHandle implements AgentHandle {
     private final AgentVersionRef version;
     private final String instructions;
     private final ChatClientAgent<Prompt, String> agent;
-
-    ChatAgentHandle(AgentVersionRef version, String instructions, ChatClientAgent<Prompt, String> agent) {
-        this.version = version;
-        this.instructions = instructions;
-        this.agent = agent;
-    }
 
     /** 返回构建该句柄时选定的账户与版本引用。 */
     @Override

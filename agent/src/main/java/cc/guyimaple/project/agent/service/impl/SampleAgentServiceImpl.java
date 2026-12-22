@@ -4,8 +4,8 @@ import cc.guyimaple.project.agent.Agent;
 import cc.guyimaple.project.agent.ChatClientFactory;
 import cc.guyimaple.project.agent.SampleAgent;
 import cc.guyimaple.project.agent.service.SampleAgentService;
-import cc.guyimaple.project.babata.common.agent.domain.entity.AgentEntity;
-import cc.guyimaple.project.babata.common.agent.domain.repository.AgentRepository;
+import cc.guyimaple.project.babata.common.domain.entity.AgentEntity;
+import cc.guyimaple.project.babata.common.domain.repository.AgentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.client.ChatClient;
 

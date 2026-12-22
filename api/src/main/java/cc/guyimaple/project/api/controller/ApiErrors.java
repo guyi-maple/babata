@@ -6,6 +6,7 @@ import cc.guyimaple.project.babata.capability.IdempotencyConflict;
 import cc.guyimaple.project.babata.conversation.ConversationConflict;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
@@ -28,13 +29,10 @@ import java.util.NoSuchElementException;
 
 /** 将认证失败和业务异常转换为统一的 HTTP 错误响应。 */
 @RestControllerAdvice
+@RequiredArgsConstructor
 public final class ApiErrors implements AuthenticationEntryPoint, AccessDeniedHandler {
     private static final System.Logger LOG = System.getLogger(ApiErrors.class.getName());
     private final ObjectMapper json;
-
-    public ApiErrors(ObjectMapper json) {
-        this.json = json;
-    }
 
     /** 设置 Bearer 认证提示并返回未认证状态。 */
     @Override

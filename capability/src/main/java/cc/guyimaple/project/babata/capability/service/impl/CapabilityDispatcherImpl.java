@@ -26,7 +26,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 
 /** 在同一事务中完成本地只读能力的授权、扣额和结果保存。 */
 public class CapabilityDispatcherImpl implements CapabilityDispatcher {
@@ -70,14 +69,14 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
                 .map(capability -> available(owner, capability.getId())).orElseGet(List::of);
     }
 
-    private List<GrantedCapability> available(UUID owner, UUID id) {
+    private List<GrantedCapability> available(Long owner, Long id) {
         // 当前仅开放内置天气能力，一次加载该资源的授权后筛选剩余额度。
         return grants.findByOwnerIdAndResourceId(owner, id).stream()
                 .filter(grant -> active(grant, id) && grant.getUsedCalls() < grant.getMaxCalls())
                 .map(grant -> new GrantedCapability(id, grant.getId(), descriptor)).toList();
     }
 
-    private boolean active(PermissionGrantEntity grant, UUID id) {
+    private boolean active(PermissionGrantEntity grant, Long id) {
         return grant.getResourceId().equals(id) && SCOPE.equals(grant.getScope())
                 && "local".equals(grant.getOrigin()) && "public".equals(grant.getDataScope())
                 && "READ_ONLY".equals(grant.getApprovalMode()) && grant.getRevokedAt() == null
@@ -117,7 +116,7 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     /** 校验输入并锁定授权，同键重放已存结果或扣额执行并保存。 */
     @Transactional
     @Override
-    public InvocationResult invoke(UUID capabilityId, UUID grantId, String key, JsonNode input) {
+    public InvocationResult invoke(Long capabilityId, Long grantId, String key, JsonNode input) {
         if (key == null || key.isBlank() || key.length() > 128 || input == null || !inputSchema.validate(input).isEmpty()) {
             throw new IllegalArgumentException("Invalid invocation");
         }

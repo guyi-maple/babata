@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /** 汇集一次运行的身份、追踪、策略和截止时间约束。 */
-public record RunContext(UUID ownerId, UUID taskId, UUID runId, UUID stepId,
+public record RunContext(Long ownerId, UUID taskId, UUID runId, UUID stepId,
                          String policySnapshotId, String traceId, Instant deadline, String idempotencyKey) {
     public RunContext {
         Objects.requireNonNull(ownerId, "ownerId");

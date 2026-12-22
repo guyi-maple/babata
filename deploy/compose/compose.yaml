@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17
+    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/postgres:17-linuxarm64
     environment:
       POSTGRES_DB: babata
       POSTGRES_USER: root
@@ -16,11 +16,11 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z-linuxarm64
     command: server /data
     environment:
       MINIO_ROOT_USER: babata
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+      MINIO_ROOT_PASSWORD: babata-test
     ports:
       - "${S3_PORT:-9000}:9000"
     volumes:
@@ -32,6 +32,9 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # 本地 Podman 虚拟机与 PostgreSQL、MinIO 共享内存，限制堆和启动期编译开销。
+      JAVA_OPTS_KC_HEAP: "-Xms64m -Xmx384m"
+      JAVA_OPTS_APPEND: "-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"
     volumes:
       - ./babata-realm.json:/opt/keycloak/data/import/babata-realm.json:ro
       - ./keycloak_data:/opt/keycloak/data

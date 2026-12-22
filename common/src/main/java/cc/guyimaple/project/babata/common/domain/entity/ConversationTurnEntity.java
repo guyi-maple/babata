@@ -1,26 +1,23 @@
 package cc.guyimaple.project.babata.common.domain.entity;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
 
-import java.time.Instant;
 import java.util.UUID;
 
 /** 映射 conversation_turn 表，保存会话轮次的幂等键、终态和用量。 */
-@Getter
-@Setter
+@Data
+@EqualsAndHashCode(callSuper = true)
 @Entity
+@EntityListeners(AuditListener.class)
 @Table(name = "conversation_turn")
-public class ConversationTurnEntity {
-    @Id
+public class ConversationTurnEntity extends SuperEntity {
     private UUID runId;
 
-    private UUID ownerId;
+    private Long ownerId;
 
-    private UUID conversationId;
+    private Long conversationId;
 
     private String idempotencyKey;
 
@@ -37,10 +34,4 @@ public class ConversationTurnEntity {
     private Integer completionTokens;
 
     private Integer totalTokens;
-
-    @CreationTimestamp
-    private Instant createdAt;
-
-    @UpdateTimestamp
-    private Instant updatedAt;
 }

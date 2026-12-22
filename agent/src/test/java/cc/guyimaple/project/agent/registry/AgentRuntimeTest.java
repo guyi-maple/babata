@@ -29,8 +29,8 @@ import static org.mockito.Mockito.mock;
 /** 验证运行超时、账户隔离和终态清理。 */
 @Timeout(15)
 class AgentRuntimeTest {
-    private final UUID owner = UUID.randomUUID();
-    private final AgentInput input = new AgentInput(UUID.randomUUID(), "wait");
+    private final Long owner = 1L;
+    private final AgentInput input = new AgentInput("test", "wait");
 
     private AgentHandle blockedAgent() {
         var model = new ChatModel() {
@@ -46,12 +46,12 @@ class AgentRuntimeTest {
                 return Flux.never();
             }
         };
-        var ref = new AgentVersionRef(owner, UUID.randomUUID(), UUID.randomUUID());
+        var ref = new AgentVersionRef(owner, 2L, 3L);
         return new ChatClientAgentFactory(id -> model, refs -> List.of())
-                .build(new ResolvedAgentDefinition(ref, AgentKind.CHAT_CLIENT, UUID.randomUUID(), "test", List.of()));
+                .build(new ResolvedAgentDefinition(ref, AgentKind.CHAT_CLIENT, 4L, "test", List.of()));
     }
 
-    private RunContext context(UUID account, Instant deadline) {
+    private RunContext context(Long account, Instant deadline) {
         return new RunContext(account, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 "test", "trace", deadline, "key");
     }
@@ -74,7 +74,7 @@ class AgentRuntimeTest {
         try (var runtime = new DefaultAgentRuntime(mock(AgentRegistry.class), () -> owner)) {
             var agent = blockedAgent();
             var ctx = context(owner, Instant.now().plusSeconds(10));
-            assertThrows(SecurityException.class, () -> runtime.start(agent, input, context(UUID.randomUUID(), ctx.deadline())));
+            assertThrows(SecurityException.class, () -> runtime.start(agent, input, context(5L, ctx.deadline())));
             var handle = runtime.start(agent, input, ctx);
             assertThrows(AgentConflict.class, () -> runtime.start(agent, input, ctx));
             runtime.cancel(handle);

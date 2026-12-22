@@ -13,7 +13,7 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
   const [provider, setProvider] = useState('')
   const [alias, setAlias] = useState('CHAT')
   const [passed, setPassed] = useState<string[]>([])
-  const key = 'BABATA_SECRET_' + owner.replaceAll('-', '').toUpperCase() + '_' + alias
+  const key = 'BABATA_SECRET_' + owner + '_' + alias
   if (providers.isError) return <Fail query={providers} />
   if (models.isError) return <Fail query={models} />
   if (!providers.data || !models.data) return <Spin />

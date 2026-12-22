@@ -7,7 +7,6 @@ import cc.guyimaple.project.babata.model.ProviderInput;
 import org.springframework.ai.chat.model.ChatModel;
 
 import java.util.List;
-import java.util.UUID;
 
 /** 约定账户模型配置管理和聊天模型解析操作。 */
 public interface ModelService {
@@ -25,14 +24,14 @@ public interface ModelService {
     List<ModelProfile> profiles(int limit, int offset);
 
     /** 按配置标识构建可调用的聊天模型。 */
-    ChatModel byId(UUID id);
+    ChatModel byId(Long id);
 
     /** 验证模型及所属提供方是否同时启用。 */
-    boolean available(UUID id);
+    boolean available(Long id);
 
     /** 按账户内的配置名称解析模型。 */
     ChatModel byName(String name);
 
     /** 发起最小模型请求并判断是否获得有效响应。 */
-    boolean test(UUID id);
+    boolean test(Long id);
 }

@@ -23,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -33,16 +32,16 @@ public class AgentRegistryImpl implements AgentRegistry {
     private final AgentDefinitionRepository definitions;
     private final AgentDraftRepository drafts;
     private final AgentVersionRepository versions;
-    private final Supplier<UUID> owner;
-    private final Predicate<UUID> availableModel;
+    private final Supplier<Long> owner;
+    private final Predicate<Long> availableModel;
     private final Supplier<Set<String>> allowedTools;
     private final List<AgentFactory> factories;
 
     public AgentRegistryImpl(AgentDefinitionRepository definitions,
             AgentDraftRepository drafts,
             AgentVersionRepository versions,
-            Supplier<UUID> owner,
-            Predicate<UUID> availableModel,
+            Supplier<Long> owner,
+            Predicate<Long> availableModel,
             Supplier<Set<String>> allowedTools,
             List<AgentFactory> factories) {
         this.definitions = definitions;
@@ -58,7 +57,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     @Override
     public List<AgentDefinition> list(int limit, int offset) {
         var account = owner.get();
-        var page = definitions.findByOwnerIdOrderByCreatedAtAscId(account, new OffsetPage(limit, offset));
+        var page = definitions.findByOwnerIdOrderByCreateAtAscId(account, new OffsetPage(limit, offset));
         if (page.isEmpty()) return List.of();
         // 批量查询本页草稿，避免每个智能体单独访问数据库。
         var ids = page.stream().map(AgentDefinitionEntity::getId).collect(Collectors.toSet());
@@ -74,7 +73,7 @@ public class AgentRegistryImpl implements AgentRegistry {
 
     /** 按账户加载定义并补充草稿状态。 */
     @Override
-    public AgentDefinition get(UUID id) {
+    public AgentDefinition get(Long id) {
         var account = owner.get();
         return view(definitions.findByOwnerIdAndId(account, id).orElseThrow(),
                 drafts.findByOwnerIdAndAgentId(account, id).isPresent());
@@ -98,7 +97,7 @@ public class AgentRegistryImpl implements AgentRegistry {
         return view(definitions.save(row), false);
     }
 
-    private AgentDefinitionEntity lock(UUID account, UUID id, long expected) {
+    private AgentDefinitionEntity lock(Long account, Long id, long expected) {
         // 先锁定定义再核对客户端版本，草稿和发布操作共享这一把锁。
         var row = definitions.findLockedByOwnerIdAndId(account, id).orElseThrow();
         if (row.getVersion() != expected) throw new AgentConflict();
@@ -115,19 +114,19 @@ public class AgentRegistryImpl implements AgentRegistry {
     }
 
     private AgentDraft configuration(AgentDraftEntity draft) {
-        return new AgentDraft(draft.getModelProfileId(), draft.getInstructions(), List.of(draft.getCapabilityRefs()));
+        return new AgentDraft(draft.getModelProfileId(), draft.getInstructions(), draft.getCapabilityRefs());
     }
 
     /** 读取所属账户的草稿并还原能力引用列表。 */
     @Override
-    public AgentDraft draft(UUID id) {
+    public AgentDraft draft(Long id) {
         return configuration(drafts.findByOwnerIdAndAgentId(owner.get(), id).orElseThrow());
     }
 
     /** 锁定定义并验证模型和工具后新增或更新草稿。 */
     @Transactional
     @Override
-    public AgentDefinition save(UUID id, long expected, AgentDraft draft) {
+    public AgentDefinition save(Long id, long expected, AgentDraft draft) {
         var account = owner.get();
         var definition = lock(account, id, expected);
         validate(draft);
@@ -136,7 +135,7 @@ public class AgentRegistryImpl implements AgentRegistry {
         row.setOwnerId(account);
         row.setModelProfileId(draft.modelProfileId());
         row.setInstructions(draft.instructions());
-        row.setCapabilityRefs(draft.capabilityRefs().toArray(String[]::new));
+        row.setCapabilityRefs(draft.capabilityRefs());
         drafts.save(row);
         return view(definition, true);
     }
@@ -144,11 +143,12 @@ public class AgentRegistryImpl implements AgentRegistry {
     /** 在同一事务内追加快照、切换当前版本并删除草稿。 */
     @Transactional
     @Override
-    public PublishedAgent publish(UUID id, long expected) {
+    public PublishedAgent publish(Long id, long expected) {
         var account = owner.get();
         var definition = lock(account, id, expected);
         var draft = drafts.findByOwnerIdAndAgentId(account, id).orElseThrow(AgentConflict::new);
-        validate(configuration(draft));
+        var config = configuration(draft);
+        validate(config);
         // 从最后发布的版本递增，回滚激活指针不会重用版本号。
         var latest = versions.findByOwnerIdAndAgentIdOrderByVersionNoDesc(account, id, new OffsetPage(1, 0));
         var snapshot = new AgentVersionEntity();
@@ -156,9 +156,9 @@ public class AgentRegistryImpl implements AgentRegistry {
         snapshot.setOwnerId(account);
         snapshot.setAgentId(id);
         snapshot.setKind(definition.getKind());
-        snapshot.setModelProfileId(draft.getModelProfileId());
-        snapshot.setInstructions(draft.getInstructions());
-        snapshot.setCapabilityRefs(draft.getCapabilityRefs().clone());
+        snapshot.setModelProfileId(config.modelProfileId());
+        snapshot.setInstructions(config.instructions());
+        snapshot.setCapabilityRefs(config.capabilityRefs());
         // 先落库不可变快照，再切换外键并删除草稿，任一步失败均回滚。
         versions.saveAndFlush(snapshot);
         definition.setCurrentVersionId(snapshot.getId());
@@ -169,7 +169,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     /** 锁定定义并重新校验目标快照的模型及授权。 */
     @Transactional
     @Override
-    public AgentDefinition activate(UUID id, UUID version, long expected) {
+    public AgentDefinition activate(Long id, Long version, long expected) {
         var account = owner.get();
         var definition = lock(account, id, expected);
         validate(version(id, version).configuration());
@@ -178,21 +178,21 @@ public class AgentRegistryImpl implements AgentRegistry {
     }
 
     private PublishedAgent published(AgentVersionEntity row) {
-        var config = new AgentDraft(row.getModelProfileId(), row.getInstructions(), List.of(row.getCapabilityRefs()));
+        var config = new AgentDraft(row.getModelProfileId(), row.getInstructions(), row.getCapabilityRefs());
         return new PublishedAgent(row.getId(), row.getAgentId(), row.getVersionNo(), AgentKind.valueOf(row.getKind()),
-                config, row.getPublishedAt());
+                config, row.getCreateAt());
     }
 
     /** 按版本号倒序分页并将实体还原为发布快照。 */
     @Override
-    public List<PublishedAgent> versions(UUID id, int limit, int offset) {
+    public List<PublishedAgent> versions(Long id, int limit, int offset) {
         return versions.findByOwnerIdAndAgentIdOrderByVersionNoDesc(owner.get(), id, new OffsetPage(limit, offset))
                 .stream().map(this::published).toList();
     }
 
     /** 按账户、智能体和版本三项条件定位快照。 */
     @Override
-    public PublishedAgent version(UUID id, UUID version) {
+    public PublishedAgent version(Long id, Long version) {
         return published(versions.findByOwnerIdAndAgentIdAndId(owner.get(), id, version).orElseThrow());
     }
 

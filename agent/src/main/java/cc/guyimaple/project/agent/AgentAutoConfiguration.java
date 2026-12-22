@@ -4,7 +4,7 @@ import cc.guyimaple.project.agent.service.SampleAgentService;
 import cc.guyimaple.project.agent.service.impl.SampleAgentServiceImpl;
 import cc.guyimaple.project.agent.trigger.AgentTriggerExecutor;
 import cc.guyimaple.project.agent.trigger.DefaultAgentTriggerExecutor;
-import cc.guyimaple.project.babata.common.agent.domain.repository.AgentRepository;
+import cc.guyimaple.project.babata.common.domain.repository.AgentRepository;
 import org.springframework.ai.session.DefaultSessionService;
 import org.springframework.ai.session.InMemorySessionRepository;
 import org.springframework.ai.session.SessionService;

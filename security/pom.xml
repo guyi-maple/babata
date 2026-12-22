@@ -12,6 +12,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
             <groupId>cc.guyimaple.project.babata</groupId>
             <artifactId>domain</artifactId>
             <version>${project.version}</version>

@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.common;
 
-import cc.guyimaple.project.babata.common.agent.domain.entity.AgentEntity;
+import cc.guyimaple.project.babata.common.domain.entity.AgentEntity;
 import cc.guyimaple.project.babata.common.domain.entity.LegacyAgentEntity;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.PersistenceConfiguration;
@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,7 +32,9 @@ class MigrationTest {
                 db.update(2, contexts, labels);
                 // 旧表尚无 type 列，写入时使用旧版本映射。
                 try (var legacy = factory(postgres, LegacyAgentEntity.class)) {
-                    legacy.runInTransaction(em -> em.persist(new LegacyAgentEntity(1L, "legacy")));
+                    var row = new LegacyAgentEntity("legacy");
+                    row.setId(1L);
+                    legacy.runInTransaction(em -> em.persist(row));
                 }
                 db.update(contexts, labels);
                 db.update(contexts, labels);
@@ -40,6 +43,20 @@ class MigrationTest {
                     var agent = current.callInTransaction(em -> em.find(AgentEntity.class, 1L));
                     assertEquals("legacy", agent.getCode());
                     assertNull(agent.getType());
+                    assertNotNull(agent.getCreateAt());
+                    assertNotNull(agent.getUpdateAt());
+                    // 验证基类的主键生成器和审计字段在实际写入后可读。
+                    var created = new AgentEntity();
+                    created.setCode("fresh");
+                    current.runInTransaction(em -> em.persist(created));
+                    assertNotNull(created.getId());
+                    var saved = current.callInTransaction(em -> em.find(AgentEntity.class, created.getId()));
+                    assertNotNull(saved.getCreateAt());
+                    assertNotNull(saved.getUpdateAt());
+                    current.runInTransaction(em -> em.find(AgentEntity.class, created.getId()).setCode("edited"));
+                    var edited = current.callInTransaction(em -> em.find(AgentEntity.class, created.getId()));
+                    assertEquals(saved.getCreateAt(), edited.getCreateAt());
+                    assertTrue(edited.getUpdateAt().isAfter(saved.getUpdateAt()));
                 }
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }
