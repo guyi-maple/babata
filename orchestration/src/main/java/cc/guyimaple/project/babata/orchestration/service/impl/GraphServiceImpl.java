@@ -38,7 +38,7 @@ public class GraphServiceImpl implements GraphService {
         var run = runs.nextGraph().orElse(null);
         if (run == null) return false;
         run.setGraphReady(false);
-        var rows = steps.findByOwnerIdAndRunIdOrderById(run.getOwnerId(), run.getId()).stream()
+        var rows = steps.findLockedByOwnerIdAndRunIdOrderById(run.getOwnerId(), run.getId()).stream()
                 .collect(Collectors.toMap(TaskStepEntity::getLogicalStepId, Function.identity()));
         if (run.getState() == CANCEL_REQUESTED) {
             if (rows.values().stream().noneMatch(s -> s.getStatus() == CANCEL_REQUESTED)) run.setState(CANCELLED);
@@ -46,7 +46,14 @@ public class GraphServiceImpl implements GraphService {
         }
         run.setState(RUNNING);
         if (rows.values().stream().anyMatch(s -> s.getStatus() == FAILED) || !Instant.now().isBefore(run.getDeadline())) {
-            // 已派发的兄弟分支须先结束，避免运行终态后遗留不可回收的租约。
+            // 失败后禁止继续派发新调用，保留已完成结果并等待有效租约收尾。
+            for (var sibling : rows.values()) {
+                if (sibling.getStatus() == QUEUED || sibling.getStatus() == RETRY_WAIT) {
+                    sibling.setStatus(CANCELLED);
+                    sibling.setReason("PLAN_STOPPED");
+                    checkpoint(run, sibling);
+                }
+            }
             if (rows.values().stream().allMatch(this::finished)) run.setState(FAILED);
             return true;
         }

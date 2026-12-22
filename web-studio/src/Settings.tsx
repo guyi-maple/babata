@@ -307,6 +307,15 @@ export function Tools() {
         )}
         {result && <Alert type="success" title={result} />}
       </article>
+      <article className="panel tool" style={{ marginTop: 16 }}>
+        <strong>模拟发布 · mock.write@1</strong>
+        <p>开通后可在 Agent 工作室勾选此能力。每次写入仍需在审批中心确认，不连接外部平台。</p>
+        {tools.data.some(t => t.descriptor.code === 'mock.write') ? <Tag color="green">已授权</Tag> :
+          <Button loading={!!busy} onClick={() => run('write', async () => {
+            await api('capabilities/mock-write/enable', { body: {} })
+            await refresh('capabilities')
+          }, '已开通模拟发布')}>开通模拟发布</Button>}
+      </article>
     </>
   )
 }

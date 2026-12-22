@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Babata 运行控制
-  version: 1.5.0
+  version: 1.6.0
 servers:
   - url: /api/v1
 security:
@@ -177,6 +177,27 @@ paths:
         '404': {description: Agent 不可见}
         '409': {description: Agent 未发布}
   /tasks/{id}/runs:
+    get:
+      summary: 按创建时间倒序列出任务的运行历史
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 历史运行，下一页偏移见 X-Next-Cursor
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    runId: {$ref: '#/components/schemas/Id'}
+                    createdAt: {type: string, format: date-time}
+                    state: {type: string}
+                    usedTokens: {type: integer, format: int64}
+        '404': {description: 任务不可见}
     post:
       operationId: startManualRun
       summary: 创建单步运行或重放同一任务下相同输入的触发请求
@@ -231,6 +252,12 @@ paths:
                     $ref: '#/components/schemas/Id'
                   taskId:
                     $ref: '#/components/schemas/Id'
+                  deadline: {type: string, format: date-time}
+                  kind: {type: string, enum: [agent, workflows, teams]}
+                  agentVersionId: {type: string, nullable: true}
+                  planVersion: {type: integer, format: int64}
+                  write: {type: boolean, description: 计划包含外部写入}
+                  retryable: {type: boolean, description: 当前运行是否符合人工重试类型与状态限制}
                   tokenBudget: {type: integer, format: int64}
                   reservedTokens: {type: integer, format: int64, description: 等待结算或提供方未报告用量的预留}
                   usedTokens: {type: integer, format: int64, description: 提供方已报告的用量}
@@ -451,6 +478,7 @@ components:
           properties:
             allow: {type: array, items: {type: string}}
             target: {type: string}
+            tokenBudget: {type: integer, minimum: 1, maximum: 131072, default: 131072}
             maxDepth: {type: integer, enum: [1]}
             maxCalls: {type: integer, minimum: 1, maximum: 16, default: 1}
             maxSteps: {type: integer, minimum: 1, maximum: 64, default: 20}

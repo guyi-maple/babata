@@ -313,6 +313,18 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         }
     }
 
+    /** 仅返回识别历史运行所需的元数据，隐藏输入和幂等键。 */
+    @Override
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> history(long taskId, int limit, int offset) {
+        var owner = owners.currentId();
+        tasks.findByOwnerIdAndId(owner, taskId).orElseThrow();
+        return runs.findByOwnerIdAndTaskIdOrderByCreateAtDescIdDesc(owner, taskId, new OffsetPage(limit, offset))
+                .stream().map(run -> Map.<String, Object>of("runId", run.getId().toString(),
+                        "state", run.getState(), "createdAt", run.getCreateAt(), "usedTokens", run.getUsedTokens()))
+                .toList();
+    }
+
     /** 按账户批量读取步骤，等待重试才返回下一次到期时间。 */
     @Override
     @Transactional(readOnly = true)
@@ -338,7 +350,12 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                             run.getOwnerId(), runId, run.getPlanVersion(), (String) run.getVersionSnapshot().getOrDefault("exit", "main"))
                     .map(TaskStepEntity::getOutput).map(output -> (String) output.get("text")).orElse(null);
         }
+        var snapshot = run.getVersionSnapshot();
+        boolean write = snapshot.get("policy") instanceof Map<?, ?> policy && policy.containsKey("target");
         return new RunStatus(run.getId().toString(), run.getTaskId().toString(), run.getState(), text,
-                run.getTokenBudget(), run.getReservedTokens(), run.getUsedTokens());
+                run.getTokenBudget(), run.getReservedTokens(), run.getUsedTokens(), run.getDeadline(),
+                run.getPlanVersion(), (String) snapshot.getOrDefault("kind", "agent"),
+                (String) snapshot.get("agentVersionId"), write,
+                run.getState() == ExecutionState.FAILED && !write && run.getGraphReady() == null);
     }
 }

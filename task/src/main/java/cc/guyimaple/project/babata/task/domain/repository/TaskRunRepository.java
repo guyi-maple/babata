@@ -16,6 +16,10 @@ public interface TaskRunRepository extends JpaRepository<TaskRunEntity, Long> {
             """, nativeQuery = true)
     Optional<TaskRunEntity> nextGraph();
 
+    /** 按任务读取当前账户运行，时间相同时按标识稳定排序。 */
+    java.util.List<TaskRunEntity> findByOwnerIdAndTaskIdOrderByCreateAtDescIdDesc(
+            Long owner, Long taskId, org.springframework.data.domain.Pageable page);
+
     /** 按任务和触发键查找已提交的运行，供重复请求重放。 */
     Optional<TaskRunEntity> findByOwnerIdAndTaskIdAndTriggerKey(Long ownerId, Long taskId, String triggerKey);
 

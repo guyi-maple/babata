@@ -27,6 +27,9 @@ public interface ManualTaskService {
     /** 固定本次执行配置，同一任务内仅重放输入完全相同的触发请求。 */
     long start(long taskId, String key, String text);
 
+    /** 校验任务归属并按创建时间倒序列出历史运行。 */
+    List<Map<String, Object>> history(long taskId, int limit, int offset);
+
     /** 校验运行归属后按步骤标识返回可公开的进度。 */
     List<StepStatus> steps(long runId);
 

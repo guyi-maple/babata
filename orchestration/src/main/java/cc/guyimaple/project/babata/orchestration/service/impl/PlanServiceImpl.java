@@ -183,6 +183,8 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         run.setRequestHash(hash);
         run.setGraphReady(true);
         run.setState(ExecutionState.QUEUED);
+        // 所有分支共享同一运行预算，重试不会重置余额。
+        run.setTokenBudget(limit(policy, "tokenBudget", 131072, 131072));
         run.setDeadline(Instant.now().plusSeconds(limit(policy, "timeoutSeconds", 3600, 3600)));
         run.setVersionSnapshot(Map.of("kind", kind, "versionId", version.getId().toString(), "policy", policy,
                 "plan", plan, "input", input, "exit", plan.getLast().get("id"),

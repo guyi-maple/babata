@@ -57,6 +57,13 @@ public class TaskController {
         return Map.of("runId", Long.toString(run), "statusUrl", "/api/v1/runs/" + run);
     }
 
+    /** 支持浏览器重登后找回手动、定时和编排产生的运行。 */
+    @GetMapping("/tasks/{id}/runs")
+    public ResponseEntity<List<Map<String, Object>>> history(@PathVariable("id") String taskId,
+                                                              @RequestParam Map<String, String> params) {
+        return ApiPage.read(params, (limit, offset) -> service.history(id(taskId), limit, offset));
+    }
+
     /** 查询指定持久运行，不暴露内部计划或模型凭据。 */
     @GetMapping("/runs/{id}")
     public RunStatus status(@PathVariable("id") String runId) {

@@ -12,6 +12,7 @@ import cc.guyimaple.project.babata.domain.SecretRef;
 import cc.guyimaple.project.babata.domain.SecretResolver;
 import cc.guyimaple.project.babata.security.service.PolicyEngine;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
+import cc.guyimaple.project.babata.domain.task.StepAttempt;
 import cc.guyimaple.project.babata.domain.task.StepOutcome;
 import cc.guyimaple.project.babata.task.service.StepLeaseService;
 import cc.guyimaple.project.babata.task.domain.repository.StepAttemptRepository;
@@ -445,6 +446,16 @@ class SecurityIntegrationTest {
         assertEquals(1, invocations.findByOwnerId(owner).size());
     }
 
+    // 图节点由 JVM 写入到期时间，领取按数据库时钟判断，允许容器时钟略有偏差。
+    private StepAttempt awaitBranch(String worker) throws InterruptedException {
+        for (int i = 0; i < 50; i++) {
+            var attempt = leases.claim(worker, 30);
+            if (attempt.isPresent()) return attempt.get();
+            Thread.sleep(20);
+        }
+        throw new AssertionError("未能领取分支 " + worker);
+    }
+
     private void awaitTask(String token, long id, String state) throws Exception {
         var json = JsonMapper.builder().build();
         String actual = "";
@@ -659,6 +670,13 @@ class SecurityIntegrationTest {
         var retry = "runs/" + run + "/retry";
         var next = api(alice, retry, "{}", 202);
         assertEquals(next, api(alice, retry, "{}", 202));
+        // 刷新工作台后按账户重新分页，禁止从历史接口泄露原文。
+        var history = "tasks/" + runs.findById(run).orElseThrow().getTaskId() + "/runs?limit=1";
+        var first = api(alice, history, null, 200);
+        assertFalse(first.contains("private-delivery"));
+        assertFalse(first.contains(Long.toString(run)));
+        assertTrue(api(alice, history + "&cursor=1", null, 200).contains(Long.toString(run)));
+        api(jwt("delivery-other", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey), history, null, 404);
         awaitTask(alice, run, "FAILED");
         var replay = "runs/" + run + "/events";
         var stream = revisionRequest(alice, replay, null, 0).body();
@@ -792,8 +810,8 @@ class SecurityIntegrationTest {
         var path = publishPlan(token, "workflows", definition, 201);
         var run = invokePlan(token, path + "/runs", "{\"left\":\"red\",\"right\":\"blue\"}");
         assertTrue(graphs.advance());
-        var left = leases.claim("left", 30).orElseThrow();
-        var right = leases.claim("right", 30).orElseThrow();
+        var left = awaitBranch("left");
+        var right = awaitBranch("right");
         assertEquals(run, left.runId());
         assertEquals(run, right.runId());
         assertNotEquals(left.stepId(), right.stepId());
@@ -817,6 +835,21 @@ class SecurityIntegrationTest {
         assertEquals(4, rows.size());
         var merge = rows.stream().filter(s -> s.getLogicalStepId().equals("merge")).findFirst().orElseThrow();
         assertEquals(2, ((java.util.Map<?, ?>) merge.getOutput().get("branches")).size());
+        // 首个分支耗尽预算后，在推进器写入终态前也不能派发兄弟节点。
+        var limited = publishPlan(token, "workflows", definition.replace("fanout", "limited"), 201);
+        var stopped = invokePlan(token, limited + "/runs", "{\"left\":\"red\",\"right\":\"blue\"}");
+        assertTrue(graphs.advance());
+        var failed = awaitBranch("limited");
+        assertEquals(stopped, failed.runId());
+        assertTrue(leases.finish(failed, new StepOutcome(ExecutionState.FAILED, null, null, "BUDGET_EXHAUSTED")));
+        assertTrue(leases.claim("blocked", 30).isEmpty());
+        assertTrue(graphs.advance());
+        awaitTask(token, stopped, "FAILED");
+        var skipped = steps.findByOwnerIdAndRunIdOrderById(left.ownerId(), stopped).stream()
+                .filter(step -> "PLAN_STOPPED".equals(step.getReason())).findFirst().orElseThrow();
+        assertEquals(ExecutionState.CANCELLED, skipped.getStatus());
+        assertEquals(0, skipped.getAttemptNo());
+
         var conditional = definition.replace("fanout", "choice")
                 .replace("\"PARALLEL\"", "\"CONDITION\",\"equals\":\"red\",\"input\":{\"value\":\"${input.left}\"}")
                 .replace("\"to\":\"left\"", "\"to\":\"left\",\"when\":\"true\"")
@@ -824,7 +857,7 @@ class SecurityIntegrationTest {
         var branch = publishPlan(token, "workflows", conditional, 201);
         var choice = invokePlan(token, branch + "/runs", "{\"left\":\"red\",\"right\":\"blue\"}");
         assertTrue(graphs.advance());
-        var picked = leases.claim("picked", 30).orElseThrow();
+        var picked = awaitBranch("picked");
         assertEquals("red", steps.findById(picked.stepId()).orElseThrow().getInput().get("text"));
         assertTrue(leases.claim("none", 30).isEmpty());
         assertTrue(leases.finish(picked, new StepOutcome(ExecutionState.SUCCEEDED, "red", null, null)));
@@ -859,7 +892,7 @@ class SecurityIntegrationTest {
         api(other, tree, null, 404);
         var trace = api(token, tree, null, 200);
         assertTrue(trace.contains("delegate2") && !trace.contains("delegate3") && !trace.contains("legal"));
-        var first = leases.claim("expert1", 30).orElseThrow();
+        var first = awaitBranch("expert1");
         assertTrue(leases.claim("expert2", 30).isEmpty());
         assertEquals("legal", steps.findById(first.stepId()).orElseThrow().getInput().get("text"));
         api(token, "runs/" + run + "/cancel", "{}", 204);

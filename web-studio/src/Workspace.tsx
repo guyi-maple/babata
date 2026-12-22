@@ -3,6 +3,8 @@ import { Button, Drawer, Dropdown, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bot,
+  ListChecks,
+  ShieldCheck,
   Boxes,
   ChevronDown,
   LogOut,
@@ -17,12 +19,16 @@ import { Brand } from './Brand'
 import { Fail, CopyText } from './ui'
 
 import { ChatView } from './Chat'
+const Tasks = lazy(() => import('./Tasks').then((m) => ({ default: m.Tasks })))
+const Approvals = lazy(() => import('./Tasks').then((m) => ({ default: m.Approvals })))
 const Models = lazy(() => import('./Settings').then((m) => ({ default: m.Models })))
 const Tools = lazy(() => import('./Settings').then((m) => ({ default: m.Tools })))
 const Agents = lazy(() => import('./Agents').then((m) => ({ default: m.Agents })))
 
 const nav = [
   ['chat', '对话', MessagesSquare],
+  ['tasks', '任务中心', ListChecks],
+  ['approvals', '审批中心', ShieldCheck],
   ['agents', 'Agent 工作室', Bot],
   ['models', '模型管理', Boxes],
   ['tools', '工具与授权', Wrench],
@@ -31,11 +37,16 @@ export type Page = (typeof nav)[number][0]
 export type Go = (page: Page, id?: string) => void
 
 export default function Workspace() {
-  const [page, setPage] = useState<Page>('chat')
-  const [id, setId] = useState('')
+  // OIDC 回调会重写地址，仅按登录主体保留页面与数字标识。
+  const routeKey = 'studio-route:' + auth.subject
+  const [saved, target] = (sessionStorage.getItem(routeKey) || '').split('/')
+  const [page, setPage] = useState<Page>(saved === 'tasks' || saved === 'approvals' ? saved : 'chat')
+  const [id, setId] = useState(/^(task|run)-[1-9][0-9]*$/.test(target) ? target : '')
   const [drawer, open] = useState(false)
   const [seq, setSeq] = useState(0)
   const go: Go = (next, key = '') => {
+    if (next === 'tasks' || next === 'approvals') sessionStorage.setItem(routeKey, next + '/' + key)
+    else sessionStorage.removeItem(routeKey)
     setPage(next)
     setId(key)
     open(false)
@@ -154,7 +165,11 @@ export default function Workspace() {
           ) : (
             <div className="scroll">
               <div className="content" key={seq}>
-                {page === 'models' ? (
+                {page === 'tasks' ? (
+                  <Tasks route={id} go={go} />
+                ) : page === 'approvals' ? (
+                  <Approvals go={go} route={id} />
+                ) : page === 'models' ? (
                   <Models owner={me.data.ownerId} go={go} />
                 ) : page === 'tools' ? (
                   <Tools />

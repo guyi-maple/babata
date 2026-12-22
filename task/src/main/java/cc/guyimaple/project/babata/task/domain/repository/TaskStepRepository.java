@@ -29,6 +29,7 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                   AND s.due_at <= statement_timestamp()
                   AND s.status = 'QUEUED' AND ((r.graph_ready IS NULL AND r.state = 'QUEUED')
                     OR (r.graph_ready IS NOT NULL AND r.state = 'RUNNING')) AND r.deadline > statement_timestamp()
+                  AND NOT EXISTS (SELECT 1 FROM task_step f WHERE f.run_id = r.id AND f.status = 'FAILED')
                   AND (SELECT count(*) FROM active) < :globalLimit
                   AND (SELECT count(*) FROM active a WHERE a.owner_id = s.owner_id) < :ownerLimit
                   AND (SELECT count(*) FROM active a WHERE a.model = (COALESCE(s.input #>> '{model,profileId}', r.version_snapshot #>> '{model,profileId}'))) < :modelLimit

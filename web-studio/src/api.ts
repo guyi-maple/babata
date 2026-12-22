@@ -63,8 +63,8 @@ export class ApiError extends Error {
     this.status = status
   }
 }
-type Options = { body?: unknown; key?: string; revision?: number; signal?: AbortSignal; stream?: boolean }
-async function request(path: string, opts: Options = {}) {
+type Options = { body?: unknown; key?: string; revision?: number; signal?: AbortSignal; stream?: boolean; after?: string }
+export async function request(path: string, opts: Options = {}) {
   try {
     await auth.updateToken(35)
   } catch {
@@ -76,6 +76,7 @@ async function request(path: string, opts: Options = {}) {
     Accept: opts.stream ? 'text/event-stream' : 'application/json',
   })
   if (opts.body !== undefined) headers.set('Content-Type', 'application/json')
+  if (opts.after) headers.set('Last-Event-ID', opts.after)
   if (opts.key) headers.set('Idempotency-Key', opts.key)
   if (opts.revision !== undefined) headers.set('If-Match', '"' + opts.revision + '"')
   const res = await fetch('/api/v1/' + path, {
@@ -90,18 +91,20 @@ async function request(path: string, opts: Options = {}) {
 }
 export async function api<T = unknown>(path: string, opts?: Options): Promise<T> {
   const res = await request(path, opts)
-  return res.status === 204 ? (undefined as T) : res.json()
+  return res.status === 204 || (res.status === 202 && !res.headers.get('content-type')) ? (undefined as T) : res.json()
 }
-export function useList<T>(path: string) {
+export function useList<T>(path: string, poll?: number) {
   return useQuery({
     queryKey: [path],
     enabled: !!path,
+    refetchInterval: poll,
+    staleTime: poll ? 0 : 15000,
     queryFn: async ({ signal }) => {
       const data: T[] = []
       let cursor: string | null = null
       do {
         const res = await request(
-          path + '?limit=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
+          path + (path.includes('?') ? '&' : '?') + 'limit=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
           { signal },
         )
         data.push(...(await res.json()))

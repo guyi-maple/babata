@@ -41,13 +41,29 @@ pnpm dev
 
 在 `web-studio` 下执行 `pnpm test` 运行事件流测试，`pnpm build` 执行类型检查并构建到 `dist/`。
 
-### 浏览器冒烟测试
+### 任务与审批工作台
+
+- 在「任务中心」选择已发布的 Agent，创建手动或定时任务。定时任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、已用与预留 Token、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
+- 需要模拟发布时，在「工具与授权」开通模拟发布并给 Agent 发布带 `mock.write@1` 的版本。新建任务时选择「审批后模拟发布」。在手机或桌面「审批中心」核对目标、正文、有效期及摘要，二次确认批准或拒绝。模拟发布不访问外部应用。
+- 当前标签页按登录主体记住任务或运行标识和 SSE 序号，刷新、重登或断线后从服务器恢复。会话存储不保存令牌、输入正文或审批内容。通过编排接口创建的运行也可在任务中心查看。
+
+### 隔离浏览器验收
+
+在 `web-studio` 安装依赖和 Playwright Chromium 后，从仓库根目录运行以下命令。使用 JDK 21、Node 24 和支持 Testcontainers 的容器服务。
+
+```sh
+mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+测试启动临时 PostgreSQL 17、Keycloak 26.4.7、隔离的 Spring Boot 实例和脚本模型。生成两个临时账户，使用真实 PKCE 登录。请保留本机 15173、18089、18999 端口。可用 `STUDIO_KEYCLOAK_IMAGE` 指向本地兼容镜像，以 `STUDIO_CHROMIUM` 指定浏览器可执行文件。模拟架构下首次启动 Keycloak 可能需要数分钟。重启与过期注入仅通过测试临时目录协调，不开放生产控制接口。截图保存在 `web-studio/test-results/`。常规 Maven 验证不自动启动浏览器。
+
+### 手工环境浏览器冒烟测试
 
 `pnpm exec playwright install chromium` 安装浏览器。`pnpm e2e` 会单独构建到 `dist-e2e/`，启动 15173 预览和 18999 模拟模型，并写入测试账户数据。运行前需准备独立的测试环境。
 
 1. 在 18180 的测试 Keycloak 导入开发 realm，将回调和 Web Origin 端口改为 15173，创建 `studio` 用户，将其密码通过环境变量 `STUDIO_TEST_PASSWORD` 提供给 Playwright。
-2. 在 18089 启动使用测试数据库的后端，设置 `BABATA_OIDC_ISSUER=http://127.0.0.1:18180/realms/babata` 和 `BABATA_MODEL_BASE_URLS=http://127.0.0.1:18999/v1`。按测试账户的 ownerId 设置别名 CHAT 对应的后端密钥变量，模拟服务仅接受固定测试值 `test-only`。
-3. 执行 `pnpm e2e`，可在 `test-results/` 查看登录、工作台、会话及手机布局截图。
+2. 在 18089 启动使用测试数据库的后端，设置 `BABATA_OIDC_ISSUER=http://127.0.0.1:18180/realms/babata` 和 `BABATA_MODEL_BASE_URLS=http://127.0.0.1:18999/v1`。按测试账户的 ownerId 设置别名 CHAT 对应的后端密钥变量，模拟服务使用固定测试值 `test-only`。
+3. 执行 `pnpm e2e`，可在 `test-results/` 查看登录、工作台、会话及手机布局截图。手工环境跳过依赖故障注入的任务场景，完整验收使用上面的 `StudioE2eIT`。
 
 ## 认证和授权
 
@@ -122,7 +138,7 @@ pnpm dev
 1. POST `/workflows` 提交下方定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。团队使用同样的 `/teams` 路径。
 2. POST `/workflows/{id}/publish` 携带 If-Match，验证通过后追加不可变版本。GET `/workflows/{id}/versions/{revision}` 按发布序号查询。GET `/workflows` 与 GET `/teams` 支持游标分页。
 3. POST `/workflows/{id}/runs` 携带 Idempotency-Key，正文为 `{"audioId":"meeting-1"}`。返回 202 和 runId。模拟转写仅处理输入标识，不访问真实录音。审批前核对 `/runs/{runId}/audit` 中的摘要原文、目标和 payloadHash，再按里程碑二的接口决策。同一运行最多一次模拟发布。
-4. GET `/runs/{runId}/tree` 查看固定计划、各节点父节点、状态与尝试数。步骤和取消沿用任务接口。图中只重试可恢复的失败分支，禁止整图人工重试。
+4. GET `/tasks/{taskId}/runs?limit=20&cursor=0` 分页读取当前账户的运行历史，按创建时间倒序返回。GET `/runs/{runId}/tree` 查看固定计划、各节点父节点、状态与尝试数。步骤和取消沿用任务接口。图中只重试可恢复的失败分支，禁止整图人工重试。
 
 ```json
 {
@@ -143,6 +159,7 @@ pnpm dev
 }
 ```
 
+- 工作流和团队的 `policy.tokenBudget` 指定所有分支共享的 Token 预算，范围为 1 到 131072，默认 131072。分支最终失败后停止派发，保留已完成的输出。
 - `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。审批与最终发布必须使用完全相同的 draft 路径。
 - `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
 - 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent:101@202","keyword":"合同"}],"policy":{"allow":["mock.weather@1"],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。P2 只允许一层委派。并行上限同时受调度器额度约束。

@@ -14,7 +14,8 @@ public final class PlanCompiler {
     public static List<Map<String, Object>> compile(Map<String, Object> body, boolean team, String request) {
         require(Integer.valueOf(1).equals(body.get("schemaVersion")));
         var policy = object(body.get("policy"));
-        keys(policy, "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "maxCalls", "allow", "target");
+        keys(policy, "tokenBudget", "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "maxCalls", "allow", "target");
+        limit(policy, "tokenBudget", 131072, 131072);
         limit(policy, "timeoutSeconds", 3600, 3600);
         limit(policy, "maxParallel", 2, 8);
         var max = limit(policy, "maxSteps", 20, 64);
