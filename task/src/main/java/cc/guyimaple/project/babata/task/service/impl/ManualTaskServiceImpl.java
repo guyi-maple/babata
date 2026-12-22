@@ -165,16 +165,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                     .map(c -> c.descriptor().code() + "@" + c.descriptor().version()).collect(Collectors.toSet());
             if (!allowed.containsAll(refs)) throw new java.util.NoSuchElementException();
         }
-        // 只保存提供方标识与版本，执行时须核对版本并重新解析凭据。
-        var policy = new HashMap<String, Object>();
-        policy.put("profileId", model.getId().toString());
-        policy.put("profileVersion", model.getVersion());
-        policy.put("providerId", provider.getId().toString());
-        policy.put("providerVersion", provider.getVersion());
-        policy.put("modelName", model.getModelName());
-        policy.put("temperature", model.getTemperature());
-        policy.put("maxTokens", model.getMaxTokens());
-        policy.put("timeoutSeconds", model.getTimeoutSeconds());
+        var policy = cc.guyimaple.project.babata.task.ModelSnapshot.of(model, provider);
         return Map.of("agentVersionId", agent.getId().toString(), "model", policy, "capabilityRefs", refs,
                 "objective", task.getObjective(), "policy", task.getPolicySnapshot(), "triggerVersion", task.getTriggerVersion(),
                 "plan", List.of(Map.of("logicalStepId", "main", "executorRef", executor)));
@@ -267,7 +258,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var owner = owners.currentId();
         var old = runs.findByOwnerIdAndId(owner, runId).orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, old.getTaskId()).orElseThrow();
-        if (old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
+        if (old.getGraphReady() != null || old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
             throw new TaskConflict();
         var original = steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(
                 owner, runId, old.getPlanVersion(), "main").orElseThrow();
@@ -344,7 +335,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         String text = null;
         if (run.getState() == ExecutionState.SUCCEEDED) {
             text = steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(
-                            run.getOwnerId(), runId, run.getPlanVersion(), "main")
+                            run.getOwnerId(), runId, run.getPlanVersion(), (String) run.getVersionSnapshot().getOrDefault("exit", "main"))
                     .map(TaskStepEntity::getOutput).map(output -> (String) output.get("text")).orElse(null);
         }
         return new RunStatus(run.getId().toString(), run.getTaskId().toString(), run.getState(), text,

@@ -23,10 +23,10 @@ import java.util.Scanner;
 import java.util.UUID;
 
 /** 启动后端并配置组件、实体与仓库的扫描边界。 */
-@SpringBootApplication(scanBasePackages = {"cc.guyimaple.project.application", "cc.guyimaple.project.api"})
+@SpringBootApplication(scanBasePackages = {"cc.guyimaple.project.application", "cc.guyimaple.project.api", "cc.guyimaple.project.babata.orchestration"})
 @Import({SecurityConfiguration.class, CapabilityDispatcherImpl.class, TaskRunServiceImpl.class, ManualTaskServiceImpl.class})
-@EntityScan(basePackages = {"cc.guyimaple.project.babata.common", "cc.guyimaple.project.babata.task"})
-@EnableJpaRepositories(basePackages = {"cc.guyimaple.project.babata.common", "cc.guyimaple.project.babata.task"})
+@EntityScan(basePackages = {"cc.guyimaple.project.babata.common", "cc.guyimaple.project.babata.task", "cc.guyimaple.project.babata.orchestration"})
+@EnableJpaRepositories(basePackages = {"cc.guyimaple.project.babata.common", "cc.guyimaple.project.babata.task", "cc.guyimaple.project.babata.orchestration"})
 public class Application {
 
     /** 传递启动参数并初始化 Spring 应用上下文。 */

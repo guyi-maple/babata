@@ -80,14 +80,17 @@ final class AgentStepExecutor implements StepExecutor {
         var snapshot = run.getVersionSnapshot();
         var ref = step.getExecutorRef();
         long agentId = Long.parseLong(ref.substring("agent:".length(), ref.indexOf('@')));
+        // 图节点携带各自的不可变版本与模型配置，只向模型传递映射后的文本。
+        if (run.getGraphReady() != null) snapshot = step.getInput();
         long versionId = Long.parseLong((String) snapshot.get("agentVersionId"));
         if (!ref.equals("agent:" + agentId + "@" + versionId)) throw new IllegalStateException();
         verifyModel(a.ownerId(), (Map<?, ?>) snapshot.get("model"));
         // 同一持久化上下文内解析模型并复验工具授权，不按当前发布指针动态换版。
         var agent = runtime.resolve(new AgentVersionRef(a.ownerId(), agentId, versionId));
         UUID execution = UUID.randomUUID();
+        var session = "run:" + a.runId() + (run.getGraphReady() == null ? "" : ":step:" + a.stepId());
         var context = new RunContext(a.ownerId(), new UUID(0, run.getTaskId()), execution,
-                new UUID(0, a.stepId()), "run:" + a.runId(), execution.toString(), run.getDeadline(), a.idempotencyKey());
+                new UUID(0, a.stepId()), session, execution.toString(), run.getDeadline(), a.idempotencyKey());
         var input = new AgentInput(a.idempotencyKey(), (String) step.getInput().get("text"));
         return new PreparedStep(agent, input, context);
     }

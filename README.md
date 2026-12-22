@@ -115,6 +115,39 @@ pnpm dev
 |`babata.tasks.model-limit`|2|单模型配置活跃步骤数|
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
 
+### 里程碑三　Workflow 与 Supervisor
+
+使用 `/api/v1` 下的 [编排接口](docs/run-control.openapi.yaml)。下例中 `101` 为 Agent ID，`202` 为发布响应的 id（版本主键），请换成当前账户实际值。示例 Agent 只引用已授权的 `mock.weather@1`，发布前另需开通 `POST /capabilities/mock-write/enable`。
+
+1. POST `/workflows` 提交下方定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。团队使用同样的 `/teams` 路径。
+2. POST `/workflows/{id}/publish` 携带 If-Match，验证通过后追加不可变版本。GET `/workflows/{id}/versions/{revision}` 按发布序号查询。GET `/workflows` 与 GET `/teams` 支持游标分页。
+3. POST `/workflows/{id}/runs` 携带 Idempotency-Key，正文为 `{"audioId":"meeting-1"}`。返回 202 和 runId。模拟转写仅处理输入标识，不访问真实录音。审批前核对 `/runs/{runId}/audit` 中的摘要原文、目标和 payloadHash，再按里程碑二的接口决策。同一运行最多一次模拟发布。
+4. GET `/runs/{runId}/tree` 查看固定计划、各节点父节点、状态与尝试数。步骤和取消沿用任务接口。图中只重试可恢复的失败分支，禁止整图人工重试。
+
+```json
+{
+  "name": "会议纪要",
+  "schemaVersion": 1,
+  "entry": "asr",
+  "nodes": [
+    {"id":"asr","type":"TOOL","ref":"asr.transcribe@1","input":{"audioId":"${input.audioId}"}},
+    {"id":"summary","type":"AGENT","ref":"agent:101@202","input":{"transcriptId":"${steps.asr.output.artifactId}"}},
+    {"id":"approve","type":"APPROVAL","input":{"draft":"${steps.summary.output}"}},
+    {"id":"publish","type":"TOOL","ref":"mock.write@1","input":{"draft":"${steps.summary.output}"}}
+  ],
+  "edges": [
+    {"from":"asr","to":"summary"},{"from":"summary","to":"approve"},
+    {"from":"approve","to":"publish","when":"approved"}
+  ],
+  "policy":{"allow":["mock.weather@1","mock.write@1"],"target":"demo-box","maxSteps":20,"timeoutSeconds":3600}
+}
+```
+
+- `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。审批与最终发布必须使用完全相同的 draft 路径。
+- `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
+- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent:101@202","keyword":"合同"}],"policy":{"allow":["mock.weather@1"],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。P2 只允许一层委派。并行上限同时受调度器额度约束。
+- 团队及本地模拟转写在发布时获得按版本隔离的只读授权，默认有效 24 小时、最多 100 次。真实外部服务未接入。可运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneThree*' -Dsurefire.failIfNoSpecifiedTests=false` 验证以上行为。
+
 ### 里程碑二　可靠等待、审批和定时触发
 
 以下路径相对 `/api/v1`。创建任务时可在原请求中添加 `options` 对象。单步计划可以设置一个前置条件，可同时配置定时器。

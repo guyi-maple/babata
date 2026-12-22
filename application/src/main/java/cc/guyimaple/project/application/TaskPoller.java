@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 @RequiredArgsConstructor
 final class TaskPoller {
     private final StepWorker worker;
+    private final cc.guyimaple.project.babata.orchestration.service.GraphService graphs;
 
     private final cc.guyimaple.project.babata.task.service.TaskMaintenance timers;
     private final cc.guyimaple.project.babata.task.service.WaitService waits;
@@ -19,7 +20,8 @@ final class TaskPoller {
         waits.deliver();
         // 每条订阅独立提交，限制每轮耗时。
         for (int i = 0; i < 32; i++) {
-            if (!waits.resume()) break;
+            boolean resumed = waits.resume();
+            if (!graphs.advance() && !resumed) break;
         }
     }
 

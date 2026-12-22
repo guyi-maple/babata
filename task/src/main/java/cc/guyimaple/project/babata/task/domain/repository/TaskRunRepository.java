@@ -9,6 +9,13 @@ import java.util.Set;
 
 /** 负责 task_run 表的账户隔离查询。 */
 public interface TaskRunRepository extends JpaRepository<TaskRunEntity, Long> {
+    /** 派生查询无法跳过其他实例持有的行锁，按更新时间只领取一个待推进的运行。 */
+    @org.springframework.data.jpa.repository.Query(value = """
+            SELECT * FROM task_run WHERE graph_ready AND state IN ('QUEUED','RUNNING','CANCEL_REQUESTED')
+            ORDER BY update_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    Optional<TaskRunEntity> nextGraph();
+
     /** 按任务和触发键查找已提交的运行，供重复请求重放。 */
     Optional<TaskRunEntity> findByOwnerIdAndTaskIdAndTriggerKey(Long ownerId, Long taskId, String triggerKey);
 

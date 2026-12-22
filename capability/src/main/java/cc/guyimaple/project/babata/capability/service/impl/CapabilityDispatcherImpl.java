@@ -142,6 +142,76 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         return new GrantedCapability(id, grants.save(grant).getId(), descriptor);
     }
 
+    /** 各版本的本地能力独立授权，禁止通过普通天气接口调用。 */
+    @Override
+    @Transactional
+    public long registerPlan(long definition, int revision, boolean team) {
+        var owner = owners.currentId();
+        var scope = team ? "team.invoke" : "asr.transcribe";
+        var capability = new CapabilityEntity();
+        capability.setOwnerId(owner);
+        capability.setCode(scope + "." + definition);
+        capability.setVersionNo(revision);
+        var grant = new PermissionGrantEntity();
+        grant.setOwnerId(owner);
+        grant.setResourceId(capabilities.save(capability).getId());
+        grant.setScope(scope);
+        grant.setOrigin("local");
+        grant.setApprovalMode("READ_ONLY");
+        grant.setDataScope("private");
+        grant.setExpiresAt(Instant.now().plusSeconds(86400));
+        grant.setMaxCalls(100);
+        return grants.save(grant).getId();
+    }
+
+    /** 复用只读权限引擎，调用记录只引用团队版本和已持久化的运行。 */
+    @Override
+    @Transactional
+    public void acceptTeam(long grantId, long definition, int revision, long runId) {
+        var owner = owners.currentId();
+        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner, "team.invoke." + definition, revision)
+                .orElseThrow();
+        policy.reserveRead(grantId, "team.invoke", capability.getId(), "local", "private");
+        recordPlan(owner, grantId, capability.getId(), "team:" + runId, java.util.Map.of("revision", revision),
+                java.util.Map.of("status", "ACCEPTED", "runId", Long.toString(runId)));
+    }
+
+    /** 在同一推进事务内复用授权行锁，每次模拟调用前单独校验余额与有效期。 */
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public java.util.function.BiFunction<String, String, java.util.Map<String, Object>> transcriber(
+            long owner, long grantId, long definition, int revision, long runId) {
+        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner, "asr.transcribe." + definition, revision)
+                .orElseThrow();
+        var grant = grants.findLockedByOwnerIdAndId(owner, grantId).orElseThrow();
+        return (node, audioId) -> {
+            if (!capability.getId().equals(grant.getResourceId()) || !"asr.transcribe".equals(grant.getScope())
+                    || !"local".equals(grant.getOrigin()) || !"private".equals(grant.getDataScope())
+                    || !"READ_ONLY".equals(grant.getApprovalMode()) || grant.getRevokedAt() != null
+                    || !grant.getExpiresAt().isAfter(Instant.now()) || grant.getUsedCalls() >= grant.getMaxCalls())
+                throw new AccessDeniedException("Transcription unavailable");
+            grant.setUsedCalls(grant.getUsedCalls() + 1);
+            grant.setVersion(grant.getVersion() + 1);
+            var output = java.util.Map.<String, Object>of("artifactId", "mock-transcript:" + audioId,
+                    "text", "模拟转写 " + audioId);
+            // 逻辑节点和运行号构成稳定的调用键，图锁与唯一键共同防止重复记账。
+            recordPlan(owner, grantId, capability.getId(), "asr:" + runId + ":" + node,
+                    java.util.Map.of("audioId", audioId), output);
+            return output;
+        };
+    }
+
+    private void recordPlan(long owner, long grant, long capability, String key, Object input, Object output) {
+        var row = new CapabilityInvocationEntity();
+        row.setOwnerId(owner);
+        row.setGrantId(grant);
+        row.setCapabilityId(capability);
+        row.setIdempotencyKey(key);
+        row.setInput(JSON.writeValueAsString(input));
+        row.setOutput(JSON.writeValueAsString(output));
+        invocations.save(row);
+    }
+
     /** 校验输入并锁定授权，同键重放已存结果或扣额执行并保存。 */
     @Transactional
     @Override

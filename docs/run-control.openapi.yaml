@@ -1,12 +1,123 @@
 openapi: 3.0.3
 info:
   title: Babata 运行控制
-  version: 1.4.0
+  version: 1.5.0
 servers:
   - url: /api/v1
 security:
   - bearer: []
 paths:
+  /{kind}:
+    parameters:
+      - {$ref: '#/components/parameters/Kind'}
+    get:
+      summary: 分页列出工作流或团队定义
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200': {description: 当前账户的定义列表}
+    post:
+      summary: 创建定义并保存初始草稿
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/PlanBody'}
+                - type: object
+                  required: [name]
+                  properties:
+                    name: {type: string, minLength: 1, maxLength: 100}
+      responses:
+        '201': {description: 返回 id、taskId、version、published 和 body}
+  /{kind}/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/Kind'}
+      - {$ref: '#/components/parameters/Id'}
+    get:
+      summary: 读取当前草稿与修订号
+      responses:
+        '200': {description: 当前定义及草稿}
+    put:
+      summary: 整体替换草稿正文
+      parameters:
+        - {$ref: '#/components/parameters/Revision'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanBody'}
+      responses:
+        '200': {description: 更新后的定义和修订号}
+        '409': {description: 修订号冲突}
+  /{kind}/{id}/publish:
+    post:
+      summary: 校验结构和账户可用权限后追加不可变版本
+      parameters:
+        - {$ref: '#/components/parameters/Kind'}
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Revision'}
+      responses:
+        '201': {description: 返回版本主键 id、序号 revision、definitionId 与 body}
+        '400': {description: 编排结构或路径不合法}
+        '403': {description: 权限不足}
+        '404': {description: 定义或引用版本不可见}
+        '409': {description: 修订号冲突或模型不可用}
+  /{kind}/{id}/versions/{revision}:
+    get:
+      summary: 按发布序号读取历史快照
+      parameters:
+        - {$ref: '#/components/parameters/Kind'}
+        - {$ref: '#/components/parameters/Id'}
+        - {name: revision, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        '200': {description: 不可变发布版本}
+  /workflows/{id}/runs:
+    post:
+      summary: 按当前发布版本启动工作流
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/PlanKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 仅接收计划中 input 路径引用的字段
+              additionalProperties: {type: string, minLength: 1, maxLength: 32000}
+      responses:
+        '202': {description: 返回 runId 和 statusUrl}
+        '409': {description: 同键异参、任务暂停、重入或尚未发布}
+  /capabilities/teams/{id}/invoke:
+    post:
+      summary: 通过版本授权和关键词路由委派专业 Agent
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/PlanKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: {type: string, minLength: 1, maxLength: 32000}
+      responses:
+        '202': {description: 返回 runId 和 statusUrl}
+        '400': {description: 输入非法或未匹配成员}
+        '403': {description: 授权失效或调用额度不足}
+  /runs/{id}/tree:
+    get:
+      summary: 查询已冻结的调用关系、步骤状态与尝试次数
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200': {description: 以逻辑 ID 关联父节点的拓扑列表，未创建的步骤显示 BLOCKED}
   /tasks:
     get:
       summary: 列出当前账户任务
@@ -298,11 +409,60 @@ paths:
         '409': {description: 已决定、过期、版本或摘要不匹配}
 components:
   schemas:
+    PlanBody:
+      type: object
+      description: 草稿发布时校验。工作流使用 entry、nodes、edges，团队使用 members。输入值限字符串路径。
+      required: [schemaVersion, policy]
+      properties:
+        schemaVersion: {type: integer, enum: [1]}
+        entry: {type: string}
+        nodes:
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            required: [id, type]
+            properties:
+              id: {type: string}
+              type: {type: string, enum: [TOOL, AGENT, APPROVAL, WAIT_EVENT, CONDITION, PARALLEL, JOIN]}
+              ref: {type: string}
+              input: {type: object, additionalProperties: {type: string}}
+              equals: {type: string}
+        edges:
+          type: array
+          items:
+            type: object
+            required: [from, to]
+            properties:
+              from: {type: string}
+              to: {type: string}
+              when: {type: string, enum: ['true', 'false', approved]}
+        members:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            required: [ref, keyword]
+            properties:
+              ref: {type: string, example: 'agent:101@202'}
+              keyword: {type: string}
+        policy:
+          type: object
+          properties:
+            allow: {type: array, items: {type: string}}
+            target: {type: string}
+            maxDepth: {type: integer, enum: [1]}
+            maxCalls: {type: integer, minimum: 1, maximum: 16, default: 1}
+            maxSteps: {type: integer, minimum: 1, maximum: 64, default: 20}
+            maxParallel: {type: integer, minimum: 1, maximum: 8, default: 2}
+            timeoutSeconds: {type: integer, minimum: 1, maximum: 3600, default: 3600}
     Id:
       type: string
       description: 规范十进制正整数，最大值为 9223372036854775807
       pattern: '^[1-9][0-9]{0,18}$'
   parameters:
+    Kind: {name: kind, in: path, required: true, schema: {type: string, enum: [workflows, teams]}}
+    PlanKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
     Revision: {name: If-Match, in: header, required: true, schema: {type: string}}
     Cursor: {name: cursor, in: query, schema: {type: integer, minimum: 0}}
     Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}

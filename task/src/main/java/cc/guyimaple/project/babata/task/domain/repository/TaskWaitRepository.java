@@ -19,10 +19,13 @@ public interface TaskWaitRepository extends JpaRepository<TaskWaitEntity, Long> 
 
     /** 取消与决策按相同顺序锁定订阅和步骤。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    Optional<TaskWaitEntity> findLockedByOwnerIdAndRunId(Long owner, Long run);
+    Optional<TaskWaitEntity> findLockedByOwnerIdAndRunIdAndPhaseIn(Long owner, Long run, List<String> phases);
 
-    /** 查询指定运行的订阅及审批状态。 */
-    Optional<TaskWaitEntity> findByOwnerIdAndRunId(Long owner, Long run);
+    /** 审计只引用写审批，忽略前面已匹配的事件。 */
+    Optional<TaskWaitEntity> findByOwnerIdAndRunIdAndInvocationIdIsNotNull(Long owner, Long run);
+
+    /** 读取运行最近一次订阅，兼容多个依次等待的图节点。 */
+    Optional<TaskWaitEntity> findFirstByOwnerIdAndRunIdOrderByIdDesc(Long owner, Long run);
 
     /** 按账户、阶段与游标查询写操作审批。 */
     List<TaskWaitEntity> findByOwnerIdAndInvocationIdIsNotNullAndPhaseOrderById(

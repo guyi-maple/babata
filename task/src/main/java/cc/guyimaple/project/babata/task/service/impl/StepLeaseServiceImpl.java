@@ -110,7 +110,9 @@ public class StepLeaseServiceImpl implements StepLeaseService {
 
     private static void move(TaskRunEntity run, TaskStepEntity step, ExecutionState target, String reason) {
         step.setStatus(target);
-        run.setState(target);
+        // 分支重试和结束不能直接结束整张图，由推进器汇总所有分支。
+        if (run.getGraphReady() == null) run.setState(target);
+        else run.setGraphReady(true);
         step.setReason(reason);
     }
 

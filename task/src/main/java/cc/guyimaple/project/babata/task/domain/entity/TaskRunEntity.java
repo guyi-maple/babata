@@ -26,6 +26,8 @@ public class TaskRunEntity extends SuperEntity {
     private long reservedTokens;
     private long usedTokens;
     private Long taskId;
+    // 单步任务为空，编排任务仅在需要推进图时置真。
+    private Boolean graphReady;
     private String triggerKey;
     private String requestHash;
     private Instant deadline;

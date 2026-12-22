@@ -88,7 +88,8 @@ public class ExecutionJournalImpl implements ExecutionJournal {
                 a.ownerId(), a.runId(), a.stepId()).map(CheckpointEntity::getFrameworkState).orElse(null);
     }
 
-    static CheckpointEntity snapshot(TaskRunEntity run, TaskStepEntity step) {
+    /** 记录图节点和单步任务共用的输入输出引用及预算位置。 */
+    public static CheckpointEntity snapshot(TaskRunEntity run, TaskStepEntity step) {
         var row = new CheckpointEntity();
         row.setOwnerId(run.getOwnerId());
         row.setRunId(run.getId());

@@ -20,9 +20,11 @@ public class TaskRunServiceImpl implements TaskRunService {
     @Transactional
     public void cancel(long ownerId, long runId) {
         // 与领取和结果提交保持相同的加锁顺序，读取最新运行状态后再决定取消方式。
-        var wait = waits.findLockedByOwnerIdAndRunId(ownerId, runId);
+        var wait = waits.findLockedByOwnerIdAndRunIdAndPhaseIn(ownerId, runId,
+                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE"));
+        // 图推进可能插入新节点，锁定运行后再枚举所有分支。
+        var run = runs.findLockedByOwnerIdAndId(ownerId, runId).orElseThrow();
         var locked = steps.findLockedByOwnerIdAndRunIdOrderById(ownerId, runId);
-        var run = runs.findByOwnerIdAndId(ownerId, runId).orElseThrow();
         // 重复取消或已结束时不产生新的状态变更。
         var next = run.getState().requestCancellation();
         if (next == run.getState()) return;
@@ -31,8 +33,10 @@ public class TaskRunServiceImpl implements TaskRunService {
             wait.ifPresent(w -> w.setPhase("CANCELLED"));
         }
         run.setState(next);
+        if (run.getGraphReady() != null) run.setGraphReady(true);
         // 同一事务取消尚未领取的步骤，避免已取消运行仍有可执行工作。
         for (var step : locked) {
+            if (step.getStatus().requestCancellation() == step.getStatus()) continue;
             step.setStatus(step.getStatus().requestCancellation());
             step.setReason(next.name());
             checkpoints.save(ExecutionJournalImpl.snapshot(run, step));

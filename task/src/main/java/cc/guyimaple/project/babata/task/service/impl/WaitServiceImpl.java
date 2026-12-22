@@ -22,7 +22,7 @@ import java.util.function.LongFunction;
 
 import static cc.guyimaple.project.babata.domain.task.ExecutionState.*;
 
-/** 协调单步计划的持久等待、审批及模拟提供方对账。 */
+/** 协调单步任务和工作流的持久等待、审批及模拟提供方对账。 */
 @RequiredArgsConstructor
 @Transactional
 public class WaitServiceImpl implements WaitService, RunControl {
@@ -46,9 +46,10 @@ public class WaitServiceImpl implements WaitService, RunControl {
         var wait = new TaskWaitEntity();
         wait.setOwnerId(run.getOwnerId());
         wait.setRunId(run.getId());
+        wait.setStepId(step.getId());
         wait.setExpiresAt(run.getDeadline().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         if (run.getState() == WAITING_USER) {
-            // 单步计划按运行号预留唯一调用，重试模型不产生新调用。
+            // 计划按运行号预留唯一发布调用，重试模型不产生新调用。
             wait.setInvocationId(run.getId());
             wait.setKind("mock.write@1");
             wait.setCorrelation((String) policy.get("target"));
@@ -60,6 +61,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
             if (!authorized(run, wait)) throw new TaskConflict();
             wait.setPayloadHash(hash(wait, step, policy));
         } else {
+            if (run.getGraphReady() != null) policy = step.getInput();
             wait.setKind((String) policy.get("waitType"));
             wait.setCorrelation((String) policy.get("correlation"));
             wait.setPhase("SUBSCRIBED");
@@ -147,7 +149,13 @@ public class WaitServiceImpl implements WaitService, RunControl {
     }
 
     private TaskStepEntity lock(TaskWaitEntity wait) {
-        return steps.findLockedByOwnerIdAndRunIdOrderById(wait.getOwnerId(), wait.getRunId()).getFirst();
+        return bound(wait, steps.findLockedByOwnerIdAndRunIdOrderById(wait.getOwnerId(), wait.getRunId()));
+    }
+
+    private TaskStepEntity bound(TaskWaitEntity wait, List<TaskStepEntity> rows) {
+        // 旧单步订阅尚未存储步骤号。
+        return wait.getStepId() == null ? rows.getFirst() : rows.stream()
+                .filter(row -> row.getId().equals(wait.getStepId())).findFirst().orElseThrow();
     }
 
     /** 在订阅、步骤两层加锁后重新判断取消和截止时间，仅一次恢复可领取状态。 */
@@ -185,6 +193,10 @@ public class WaitServiceImpl implements WaitService, RunControl {
     }
 
     private void dispatch(TaskWaitEntity wait, TaskRunEntity run, TaskStepEntity step) {
+        if (run.getGraphReady() != null && !publication(run).getInput().equals(step.getInput())) {
+            move(wait, run, step, FAILED, "DENIED");
+            return;
+        }
         var grant = grants.findLockedByOwnerIdAndId(run.getOwnerId(), wait.getGrantId()).orElseThrow();
         var policy = (Map<?, ?>) run.getVersionSnapshot().get("policy");
         if (run.getState() != WAITING_USER || wait.getConsumedAt() != null || !authorized(run, wait)
@@ -216,11 +228,39 @@ public class WaitServiceImpl implements WaitService, RunControl {
         }
     }
 
+    private TaskStepEntity publication(TaskRunEntity run) {
+        return steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(run.getOwnerId(), run.getId(),
+                run.getPlanVersion(), (String) run.getVersionSnapshot().get("exit"))
+                .filter(s -> s.getExecutorRef().equals("mock.write@1") && s.getStatus() == QUEUED).orElseThrow();
+    }
+
     private void move(TaskWaitEntity wait, TaskRunEntity run, TaskStepEntity step, ExecutionState state, String phase) {
         wait.setPhase(phase);
+        if (run.getGraphReady() != null && state == QUEUED) run.setGraphReady(true);
         run.setState(state);
         step.setStatus(state);
         step.setReason(state == QUEUED ? null : phase);
+        if (run.getGraphReady() != null) {
+            // 图等待是独立节点。恢复时确认节点，不让执行器再次派发写请求。
+            if (state == QUEUED) {
+                step.setStatus(RUNNING);
+                step.setStatus(SUCCEEDED);
+                step.setOutput(Map.of("text", wait.getInvocationId() == null ? wait.getCorrelation() : "approved"));
+            }
+            if (wait.getInvocationId() != null) {
+                var target = publication(run);
+                if (state == QUEUED) {
+                    target.setStatus(RUNNING);
+                    target.setStatus(SUCCEEDED);
+                    target.setReason(null);
+                    target.setOutput(Map.of("text", step.getInput().get("text"), "invocationId", wait.getInvocationId().toString()));
+                } else {
+                    target.setStatus(CANCELLED);
+                    target.setReason(phase);
+                }
+                checkpoints.save(ExecutionJournalImpl.snapshot(run, target));
+            }
+        }
         checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
     }
 
@@ -257,9 +297,9 @@ public class WaitServiceImpl implements WaitService, RunControl {
     @Transactional(readOnly = true)
     public Map<String, Object> audit(long run) {
         var owner = owners.currentId();
-        var wait = waits.findByOwnerIdAndRunId(owner, run).filter(w -> w.getInvocationId() != null).orElseThrow();
+        var wait = waits.findByOwnerIdAndRunIdAndInvocationIdIsNotNull(owner, run).orElseThrow();
         var result = view(wait);
-        result.put("text", steps.findByOwnerIdAndRunIdOrderById(owner, run).getFirst().getInput().get("text"));
+        result.put("text", bound(wait, steps.findByOwnerIdAndRunIdOrderById(owner, run)).getInput().get("text"));
         var receipt = receipts.findByInvocationId(wait.getInvocationId());
         result.put("calls", receipt.isPresent() ? 1 : 0);
         result.put("result", receipt.map(MockReceiptEntity::getResult).orElse(null));

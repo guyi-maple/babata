@@ -602,7 +602,7 @@ class SecurityIntegrationTest {
         assertEquals(1, json.readTree(api(alice, "tasks?state=ACTIVE&limit=1", null, 200)).size());
         var second = enqueue(alice, task + "/runs", "second", "input");
         assertFalse(waits.resume());
-        var wait = subscriptions.findByOwnerIdAndRunId(owner, second).orElseThrow();
+        var wait = subscriptions.findFirstByOwnerIdAndRunIdOrderByIdDesc(owner, second).orElseThrow();
         wait.setExpiresAt(Instant.now().minusSeconds(1));
         subscriptions.saveAndFlush(wait);
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -677,6 +677,223 @@ class SecurityIntegrationTest {
         assertTrue(waits.resume());
         awaitTask(alice, waiting, "QUEUED");
         api(alice, "runs/" + waiting + "/cancel", "{}", 204);
+    }
+
+    @Autowired cc.guyimaple.project.babata.orchestration.service.GraphService graphs;
+
+    private String specialist(String token, String name) throws Exception {
+        var id = publishTaskAgent(token, name);
+        var version = JsonMapper.builder().build().readTree(api(token, "agents/" + id + "/versions", null, 200)).get(0);
+        return "agent:" + id + "@" + version.get("id").asString();
+    }
+
+    private String publishPlan(String token, String kind, String body, int expected) throws Exception {
+        var created = JsonMapper.builder().build().readTree(api(token, kind, body, 201));
+        var path = kind + "/" + created.get("id").asString();
+        var response = revisionRequest(token, path + "/publish", "{}", created.get("version").asLong());
+        assertEquals(expected, response.statusCode(), response.body());
+        return path;
+    }
+
+    private long invokePlan(String token, String path, String body) throws Exception {
+        var result = api(token, path, body, 202, "invoke");
+        assertEquals(result, api(token, path, body, 202, "invoke"));
+        return Long.parseLong(JsonMapper.builder().build().readTree(result).get("runId").asString());
+    }
+
+    @Test
+    void milestoneThreeMeeting() throws Exception {
+        var alice = jwt("meeting", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var bob = jwt("meeting-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var agent = specialist(alice, "meeting");
+        api(alice, "capabilities/mock-write/enable", "{}", 200);
+        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
+        var json = JsonMapper.builder().build();
+        var definition = """
+                {"name":"meeting","schemaVersion":1,"entry":"wait","nodes":[
+                  {"id":"wait","type":"WAIT_EVENT","ref":"USER_INPUT","input":{"correlation":"${input.key}"}},
+                  {"id":"asr","type":"TOOL","ref":"asr.transcribe@1","input":{"audioId":"${input.audioId}"}},
+                  {"id":"summary","type":"AGENT","ref":"%s","input":{"transcriptId":"${steps.asr.output.artifactId}"}},
+                  {"id":"approve","type":"APPROVAL","input":{"draft":"${steps.summary.output}"}},
+                  {"id":"publish","type":"TOOL","ref":"feishu.doc.publish@1","input":{"draft":"${steps.summary.output}"}}],
+                 "edges":[{"from":"wait","to":"asr"},{"from":"asr","to":"summary"},{"from":"summary","to":"approve"},
+                          {"from":"approve","to":"publish","when":"approved"}],
+                 "policy":{"allow":["mock.weather@1","mock.write@1"],"target":"demo-box"}}
+                """.formatted(agent);
+        publishPlan(alice, "workflows", definition.replace("meeting", "tampered")
+                .replace("feishu.doc.publish@1\",\"input\":{\"draft\":\"${steps.summary.output}",
+                        "feishu.doc.publish@1\",\"input\":{\"draft\":\"${input.audioId}"), 400);
+        var path = publishPlan(alice, "workflows", definition, 201);
+        api(bob, path, null, 404);
+        var input = "{\"audioId\":\"stream-case\",\"key\":\"meeting-ready\"}";
+        var run = invokePlan(alice, path + "/runs", input);
+        api(alice, path + "/runs", input.replace("stream-case", "other"), 409, "invoke");
+        assertTrue(graphs.advance());
+        awaitTask(alice, run, "WAITING_EVENT");
+        // 等待期间替换草稿目标并发布，原审批必须继续指向旧目标。
+        var draft = json.readTree(api(alice, path, null, 200));
+        var edit = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/" + path))
+                .header("Authorization", "Bearer " + alice).header("Content-Type", "application/json")
+                .header("If-Match", draft.get("version").asString())
+                .PUT(HttpRequest.BodyPublishers.ofString(draft.get("body").toString().replace("demo-box", "changed"))).build();
+        try (var client = HttpClient.newHttpClient()) {
+            var saved = client.send(edit, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, saved.statusCode(), saved.body());
+            assertEquals(201, revisionRequest(alice, path + "/publish", "{}",
+                    json.readTree(saved.body()).get("version").asLong()).statusCode());
+        }
+        assertTrue(api(alice, path + "/versions/1", null, 200).contains("demo-box"));
+        api(alice, "signals", "{\"correlation\":\"meeting-ready\"}", 202);
+        try (var other = workerApp(false)) {
+            var subscriptions = other.getBean(cc.guyimaple.project.babata.task.service.WaitService.class);
+            for (int i = 0; i < 10; i++) subscriptions.deliver();
+            assertTrue(subscriptions.resume());
+            assertTrue(other.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class).advance());
+        }
+        assertTrue(worker.poll());
+        assertTrue(graphs.advance());
+        awaitTask(alice, run, "WAITING_USER");
+        var calls = invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId());
+        assertEquals(1, calls.size());
+        assertEquals("asr:" + run + ":asr", calls.getFirst().getIdempotencyKey());
+        var auditPath = "runs/" + run + "/audit";
+        var audit = json.readTree(api(alice, auditPath, null, 200));
+        assertEquals("demo-box", audit.get("target").asString());
+        assertEquals("hello world", audit.get("text").asString());
+        assertEquals(0, audit.get("calls").asInt());
+        var decision = "{\"approved\":true,\"payloadHash\":\"" + audit.get("payloadHash").asString() + "\"}";
+        assertEquals(204, revisionRequest(alice, "approvals/" + audit.get("id").asString() + "/decision",
+                decision, audit.get("version").asLong()).statusCode());
+        waits.deliver();
+        assertTrue(waits.resume());
+        assertTrue(graphs.advance());
+        awaitTask(alice, run, "SUCCEEDED");
+        assertEquals(1, json.readTree(api(alice, auditPath, null, 200)).get("calls").asInt());
+        assertEquals(5, json.readTree(api(alice, "runs/" + run + "/steps", null, 200)).size());
+    }
+
+    @Test
+    void milestoneThreeBranches() throws Exception {
+        var token = jwt("branches", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var ref = specialist(token, "branches");
+        var definition = """
+                {"name":"fanout","schemaVersion":1,"entry":"fork","nodes":[
+                  {"id":"fork","type":"PARALLEL"},
+                  {"id":"left","type":"AGENT","ref":"%s","input":{"text":"${input.left}"}},
+                  {"id":"right","type":"AGENT","ref":"%s","input":{"text":"${input.right}"}},
+                  {"id":"merge","type":"JOIN"}],
+                 "edges":[{"from":"fork","to":"left"},{"from":"fork","to":"right"},
+                          {"from":"left","to":"merge"},{"from":"right","to":"merge"}],
+                 "policy":{"allow":["mock.weather@1"],"maxParallel":2}}
+                """.formatted(ref, ref);
+        publishPlan(token, "workflows", definition.replace("fanout", "missing-join").replace("JOIN", "PARALLEL"), 400);
+        publishPlan(token, "workflows", definition.replace("fanout", "cross-read")
+                .replace("input.right", "steps.left.output"), 400);
+        var path = publishPlan(token, "workflows", definition, 201);
+        var run = invokePlan(token, path + "/runs", "{\"left\":\"red\",\"right\":\"blue\"}");
+        assertTrue(graphs.advance());
+        var left = leases.claim("left", 30).orElseThrow();
+        var right = leases.claim("right", 30).orElseThrow();
+        assertEquals(run, left.runId());
+        assertEquals(run, right.runId());
+        assertNotEquals(left.stepId(), right.stepId());
+        assertTrue(leases.finish(left, new StepOutcome(ExecutionState.SUCCEEDED, "first", null, null)));
+        assertTrue(leases.finish(right, new StepOutcome(ExecutionState.FAILED, null, null, "NETWORK")));
+        assertTrue(graphs.advance());
+        assertEquals(3, steps.findByOwnerIdAndRunIdOrderById(left.ownerId(), run).size());
+        var retry = steps.findById(right.stepId()).orElseThrow();
+        retry.setDueAt(Instant.now().minusSeconds(1));
+        steps.saveAndFlush(retry);
+        var again = leases.claim("retry", 30).orElseThrow();
+        assertEquals(right.stepId(), again.stepId());
+        assertEquals(2, again.attemptNo());
+        assertTrue(leases.finish(again, new StepOutcome(ExecutionState.SUCCEEDED, "second", null, null)));
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(graphs::advance);
+            assertNotEquals(graphs.advance(), first.get());
+        }
+        awaitTask(token, run, "SUCCEEDED");
+        var rows = steps.findByOwnerIdAndRunIdOrderById(left.ownerId(), run);
+        assertEquals(4, rows.size());
+        var merge = rows.stream().filter(s -> s.getLogicalStepId().equals("merge")).findFirst().orElseThrow();
+        assertEquals(2, ((java.util.Map<?, ?>) merge.getOutput().get("branches")).size());
+        var conditional = definition.replace("fanout", "choice")
+                .replace("\"PARALLEL\"", "\"CONDITION\",\"equals\":\"red\",\"input\":{\"value\":\"${input.left}\"}")
+                .replace("\"to\":\"left\"", "\"to\":\"left\",\"when\":\"true\"")
+                .replace("\"to\":\"right\"", "\"to\":\"right\",\"when\":\"false\"");
+        var branch = publishPlan(token, "workflows", conditional, 201);
+        var choice = invokePlan(token, branch + "/runs", "{\"left\":\"red\",\"right\":\"blue\"}");
+        assertTrue(graphs.advance());
+        var picked = leases.claim("picked", 30).orElseThrow();
+        assertEquals("red", steps.findById(picked.stepId()).orElseThrow().getInput().get("text"));
+        assertTrue(leases.claim("none", 30).isEmpty());
+        assertTrue(leases.finish(picked, new StepOutcome(ExecutionState.SUCCEEDED, "red", null, null)));
+        assertTrue(graphs.advance());
+        awaitTask(token, choice, "SUCCEEDED");
+        assertTrue(api(token, "runs/" + choice + "/steps", null, 200).contains("NOT_SELECTED"));
+    }
+
+    @Test
+    void milestoneThreeSupervisor() throws Exception {
+        var token = jwt("team", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var other = jwt("team-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var definition = """
+                {"name":"experts","schemaVersion":1,"members":[
+                 {"ref":"%s","keyword":"legal"},{"ref":"%s","keyword":"legal"},{"ref":"%s","keyword":"legal"}],
+                 "policy":{"allow":["mock.weather@1"],"maxDepth":1,"maxCalls":2,"maxParallel":1}}
+                """.formatted(specialist(token, "first"), specialist(token, "second"), specialist(token, "third"));
+        publishPlan(token, "teams", definition.replace("experts", "deep").replace("Depth\":1", "Depth\":2"), 400);
+        publishPlan(token, "teams", definition.replace("experts", "loop").replace("agent:", "team:"), 400);
+        publishPlan(token, "teams", definition.replace("experts", "denied").replace("\"mock.weather@1\"", ""), 403);
+        var team = publishPlan(token, "teams", definition, 201);
+        var path = "capabilities/" + team + "/invoke";
+        api(other, path, "{\"text\":\"legal\"}", 404, "other");
+        api(token, path, "{\"text\":\"unknown\"}", 400, "unknown");
+        api(token, path, "{\"text\":\"legal\",\"secret\":\"private\"}", 400, "extra");
+        var run = invokePlan(token, path, "{\"text\":\"legal\"}");
+        assertTrue(graphs.advance());
+        var calls = invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId());
+        assertEquals(1, calls.size());
+        assertEquals("team:" + run, calls.getFirst().getIdempotencyKey());
+        var tree = "runs/" + run + "/tree";
+        api(other, tree, null, 404);
+        var trace = api(token, tree, null, 200);
+        assertTrue(trace.contains("delegate2") && !trace.contains("delegate3") && !trace.contains("legal"));
+        var first = leases.claim("expert1", 30).orElseThrow();
+        assertTrue(leases.claim("expert2", 30).isEmpty());
+        assertEquals("legal", steps.findById(first.stepId()).orElseThrow().getInput().get("text"));
+        api(token, "runs/" + run + "/cancel", "{}", 204);
+        assertFalse(leases.active(first));
+        assertTrue(leases.finish(first, new StepOutcome(ExecutionState.SUCCEEDED, "late", null, null)));
+        assertTrue(graphs.advance());
+        awaitTask(token, run, "CANCELLED");
+        assertTrue(steps.findByOwnerIdAndRunIdOrderById(first.ownerId(), run).stream()
+                .filter(s -> s.getExecutorRef().startsWith("agent:")).allMatch(s -> s.getStatus() == ExecutionState.CANCELLED));
+    }
+
+    @Test
+    void milestoneThreeCompiler() throws Exception {
+        var token = jwt("invalid-plan", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var simple = """
+                {"name":"single","schemaVersion":1,"entry":"a","nodes":[
+                 {"id":"a","type":"AGENT","ref":"agent:11@22","input":{"text":"${input.text}"}}],
+                 "edges":[],"policy":{}}
+                """;
+        publishPlan(token, "workflows", simple, 404);
+        int index = 0;
+        for (var invalid : java.util.List.of(
+                simple.replace("Version\":1", "Version\":2"),
+                simple.replace("\"entry\":\"a\"", "\"entry\":\"b\""),
+                simple.replace("[]", "[{\"from\":\"a\",\"to\":\"a\"}]"),
+                simple.replace("input.text", "steps.a.output"),
+                simple.replace("input.text", "T(java.lang.Runtime).getRuntime()"),
+                simple.replace("AGENT", "SCRIPT"),
+                simple.replace("agent:11@22", "agent:11@latest"),
+                simple.replace("\"text\":", "\"arbitrary\":"),
+                simple.replace("\"policy\":{}", "\"policy\":{\"script\":\"return true\"}"),
+                simple.replace("}],", "},{\"id\":\"b\",\"type\":\"JOIN\"}],"))) {
+            publishPlan(token, "workflows", invalid.replace("single", "invalid" + index++), 400);
+        }
     }
 
     private String manualPath(String token, String agent, int budget) throws Exception {

@@ -51,7 +51,8 @@ class TaskScheduling {
 
     @Bean
     @ConditionalOnProperty(name = "babata.tasks.enabled", matchIfMissing = true)
-    TaskPoller taskPoller(StepWorker worker, TaskMaintenance timers, WaitService waits, Clock clock) {
-        return new TaskPoller(worker, timers, waits, clock);
+    TaskPoller taskPoller(StepWorker worker, TaskMaintenance timers, WaitService waits, Clock clock,
+                          cc.guyimaple.project.babata.orchestration.service.GraphService graphs) {
+        return new TaskPoller(worker, graphs, timers, waits, clock);
     }
 }
