@@ -6,6 +6,8 @@ import cc.guyimaple.project.agent.trigger.AgentTrigger;
 import cc.guyimaple.project.agent.trigger.AgentTriggerExecutor;
 import cc.guyimaple.project.babata.capability.service.impl.CapabilityDispatcherImpl;
 import cc.guyimaple.project.babata.security.SecurityConfiguration;
+import cc.guyimaple.project.babata.task.service.impl.ManualTaskServiceImpl;
+import cc.guyimaple.project.babata.task.service.impl.TaskRunServiceImpl;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -22,9 +24,9 @@ import java.util.UUID;
 
 /** 启动后端并配置组件、实体与仓库的扫描边界。 */
 @SpringBootApplication(scanBasePackages = {"cc.guyimaple.project.application", "cc.guyimaple.project.api"})
-@Import({SecurityConfiguration.class, CapabilityDispatcherImpl.class})
-@EntityScan(basePackages = "cc.guyimaple.project.babata.common")
-@EnableJpaRepositories(basePackages = "cc.guyimaple.project.babata.common")
+@Import({SecurityConfiguration.class, CapabilityDispatcherImpl.class, TaskRunServiceImpl.class, ManualTaskServiceImpl.class})
+@EntityScan(basePackages = {"cc.guyimaple.project.babata.common", "cc.guyimaple.project.babata.task"})
+@EnableJpaRepositories(basePackages = {"cc.guyimaple.project.babata.common", "cc.guyimaple.project.babata.task"})
 public class Application {
 
     /** 传递启动参数并初始化 Spring 应用上下文。 */

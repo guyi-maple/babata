@@ -11,6 +11,17 @@ import cc.guyimaple.project.babata.domain.AgentVersionRef;
 import cc.guyimaple.project.babata.domain.SecretRef;
 import cc.guyimaple.project.babata.domain.SecretResolver;
 import cc.guyimaple.project.babata.security.service.PolicyEngine;
+import cc.guyimaple.project.babata.domain.task.ExecutionState;
+import cc.guyimaple.project.babata.domain.task.StepOutcome;
+import cc.guyimaple.project.babata.task.service.StepLeaseService;
+import cc.guyimaple.project.babata.task.domain.repository.StepAttemptRepository;
+import cc.guyimaple.project.babata.domain.task.TaskState;
+import cc.guyimaple.project.babata.task.domain.entity.TaskEntity;
+import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
+import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
+import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
+import cc.guyimaple.project.babata.task.domain.repository.TaskRepository;
+import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -58,9 +69,22 @@ class SecurityIntegrationTest {
     private static final String ISSUER = "https://issuer.example.test";
     private static final String AUD = "babata-api";
     private static HttpServer keys;
+    private static final java.util.concurrent.atomic.AtomicInteger restartCalls = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger toolRequests = new java.util.concurrent.atomic.AtomicInteger();
+    @Autowired cc.guyimaple.project.babata.task.service.ExecutionJournal journal;
     private static RSAKey signingKey;
     @LocalServerPort int port;
     @Autowired AccountRepository accounts;
+    @Autowired TaskRepository tasks;
+    @Autowired StepLeaseService leases;
+    @Autowired cc.guyimaple.project.babata.task.StepWorker worker;
+    @Autowired cc.guyimaple.project.babata.common.domain.repository.ModelProfileRepository profiles;
+    @Autowired StepAttemptRepository attempts;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
+    @Autowired jakarta.persistence.EntityManager entityManager;
+    @Autowired TaskStepRepository steps;
+    @Autowired CheckpointRepository checkpoints;
+    @Autowired TaskRunRepository runs;
     @Autowired PermissionGrantRepository grants;
     @Autowired CapabilityInvocationRepository invocations;
     @Autowired AgentVersionRepository snapshots;
@@ -77,6 +101,7 @@ class SecurityIntegrationTest {
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry props) throws Exception {
+        props.add("babata.tasks.enabled", () -> "false");
         DB.start();
         signingKey = new RSAKeyGenerator(2048).keyID("test").generate();
         byte[] jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
@@ -94,6 +119,17 @@ class SecurityIntegrationTest {
                      "choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}
                     """ : "{\"error\":{\"message\":\"private upstream error\"}}";
             String payload = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (ok && payload.contains("stream-case-tools-restart")) {
+                if (!payload.contains("temperatureC")) toolRequests.incrementAndGet();
+                else if (restartCalls.incrementAndGet() == 1) {
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(503, 0);
+                    try (var out = exchange.getResponseBody()) {
+                        out.write("{\"error\":{\"message\":\"temporary\"}}".getBytes(StandardCharsets.UTF_8));
+                    }
+                    return;
+                }
+            }
             if (ok && payload.contains("stream-case") && !payload.contains("stream-case-error")) {
                 exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
                 exchange.sendResponseHeaders(200, 0);
@@ -126,6 +162,14 @@ class SecurityIntegrationTest {
                                 data: [DONE]
 
                                 """;
+                    }
+                    if (payload.contains("stream-case-partial")) {
+                        int split = data.indexOf("data:", 5);
+                        out.write(data.substring(0, split).getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                        try { Thread.sleep(5000); }
+                        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                        data = data.substring(split);
                     }
                     out.write(data.getBytes(StandardCharsets.UTF_8));
                 }
@@ -186,6 +230,485 @@ class SecurityIntegrationTest {
         if (token != null) request.header("Authorization", "Bearer " + token);
         try (var client = HttpClient.newHttpClient()) {
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    @Test
+    void manualRunPinsVersionsAcrossConcurrentRequestsAndRestart() throws Exception {
+        var expiry = Instant.now().plusSeconds(180);
+        var alice = jwt("manual-owner", ISSUER, AUD, expiry, signingKey);
+        var bob = jwt("manual-other", ISSUER, AUD, expiry, signingKey);
+        var json = JsonMapper.builder().build();
+        var provider = json.readTree(api(alice, "model-providers", """
+                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                """.formatted(baseUrl()), 201));
+        var model = json.readTree(api(alice, "model-profiles", """
+                {"providerId":"%s","name":"chat","modelName":"demo","maxTokens":512}
+                """.formatted(provider.get("id").asString()), 201));
+        var agent = json.readTree(api(alice, "agents", "{\"name\":\"manual\"}", 201)).get("id").asString();
+        String create = """
+                {"agentId":"%s","objective":"生成摘要"}
+                """.formatted(agent);
+        api(alice, "tasks", create, 409);
+        api(bob, "tasks", create, 404);
+        api(alice, "capabilities/mock-weather/enable", "{}", 200);
+        String draft = """
+                {"modelProfileId":"%s","instructions":"v1","capabilityRefs":["mock.weather@1"]}
+                """.formatted(model.get("id").asString());
+        assertEquals(200, change(alice, agent + "/draft", 0, draft).statusCode());
+        var first = json.readTree(change(alice, agent + "/publish", 1, null).body()).get("id").asString();
+        var task = json.readTree(api(alice, "tasks", create, 201)).get("id").asString();
+        String path = "tasks/" + task + "/runs";
+        String input = "{\"text\":\"hello\"}";
+        api(bob, path, input, 404, "one");
+        api(alice, path, input, 400);
+        api(alice, path, "{}", 400, "one");
+        api(alice, path, "{\"text\":123}", 400, "one");
+        String accepted;
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = pool.submit(() -> api(alice, path, input, 202, "one"));
+            var b = pool.submit(() -> api(alice, path, input, 202, "one"));
+            accepted = a.get();
+            assertEquals(accepted, b.get());
+        }
+        var run = json.readTree(accepted);
+        var id = Long.valueOf(run.get("runId").asString());
+        var status = "runs/" + id;
+        assertEquals("/api/v1/" + status, run.get("statusUrl").asString());
+        api(bob, status, null, 404);
+        assertEquals("QUEUED", json.readTree(api(alice, status, null, 200)).get("state").asString());
+        api(alice, path, "{\"text\":\"changed\"}", 409, "one");
+        api(alice, path, input, 409, "two");
+        var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "manual-owner").orElseThrow().getId();
+        var queue = steps.findByOwnerIdAndRunIdOrderById(owner, id);
+        assertEquals(1, queue.size());
+        var step = queue.getFirst();
+        assertEquals("agent:" + agent + "@" + first, step.getExecutorRef());
+        assertEquals("hello", step.getInput().get("text"));
+        var initial = checkpoints.findFirstByOwnerIdAndRunIdAndStepIdOrderByCommittedAtDescIdDesc(
+                owner, id, step.getId()).orElseThrow();
+        assertNull(initial.getAttemptNo());
+        assertEquals("step:" + step.getId() + ":input", initial.getPayloadRef());
+
+        // 新版本发布后由另一个应用实例重放，排除进程内缓存的影响。
+        assertEquals(200, change(alice, agent + "/draft", 2, draft.replace("v1", "v2")).statusCode());
+        var second = json.readTree(change(alice, agent + "/publish", 3, null).body()).get("id").asString();
+        int original = port;
+        try (var app = conversationApp()) {
+            port = app.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+            assertEquals(accepted, api(alice, path, input, 202, "one"));
+            api(alice, status + "/cancel", "{}", 204);
+            assertEquals(accepted, api(alice, path, input, 202, "one"));
+            var next = json.readTree(api(alice, path, input, 202, "two")).get("runId").asString();
+            assertEquals(second, runs.findByOwnerIdAndId(owner, Long.valueOf(next)).orElseThrow()
+                    .getVersionSnapshot().get("agentVersionId"));
+            api(alice, "runs/" + next + "/cancel", "{}", 204);
+        } finally {
+            port = original;
+        }
+        var old = runs.findByOwnerIdAndId(owner, id).orElseThrow();
+        var snapshot = old.getVersionSnapshot();
+        assertEquals(first, snapshot.get("agentVersionId"));
+        assertEquals(java.util.List.of("mock.weather@1"), snapshot.get("capabilityRefs"));
+        assertEquals(512, ((java.util.Map<?, ?>) snapshot.get("model")).get("maxTokens"));
+        assertEquals(ExecutionState.CANCELLED, old.getState());
+        assertThrows(IllegalStateException.class, () -> old.setState(ExecutionState.QUEUED));
+        old.setVersionSnapshot(java.util.Map.of("agentVersionId", second));
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> runs.saveAndFlush(old));
+        assertEquals(first, runs.findByOwnerIdAndId(owner, id).orElseThrow().getVersionSnapshot().get("agentVersionId"));
+        var cancelled = steps.findByOwnerIdAndRunIdOrderById(owner, id).getFirst();
+        assertEquals(ExecutionState.CANCELLED, cancelled.getStatus());
+        assertThrows(IllegalStateException.class, () -> cancelled.setStatus(ExecutionState.RUNNING));
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(60)
+    void concurrentWorkersFenceExpiredAttemptsAndRunAgents() throws Exception {
+        var alice = jwt("worker-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var json = JsonMapper.builder().build();
+        var provider = json.readTree(api(alice, "model-providers", """
+                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                """.formatted(baseUrl()), 201));
+        var model = json.readTree(api(alice, "model-profiles", """
+                {"providerId":"%s","name":"worker","modelName":"demo"}
+                """.formatted(provider.get("id").asString()), 201));
+        var agent = json.readTree(api(alice, "agents", "{\"name\":\"worker\"}", 201)).get("id").asString();
+        api(alice, "capabilities/mock-weather/enable", "{}", 200);
+        var draft = """
+                {"modelProfileId":"%s","instructions":"original-instructions","capabilityRefs":["mock.weather@1"]}
+                """.formatted(model.get("id").asString());
+        assertEquals(200, change(alice, agent + "/draft", 0, draft).statusCode());
+        assertEquals(201, change(alice, agent + "/publish", 1, null).statusCode());
+        var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "worker-owner").orElseThrow().getId();
+        var create = """
+                {"agentId":"%s","objective":"执行测试"}
+                """.formatted(agent);
+        var path = "tasks/" + json.readTree(api(alice, "tasks", create, 201)).get("id").asString() + "/runs";
+        String input = "{\"text\":\"stream-case-tools\"}";
+        long id = Long.parseLong(json.readTree(api(alice, path, input, 202, "race")).get("runId").asString());
+        try (var other = workerApp(false); var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var peer = other.getBean(StepLeaseService.class);
+            // 使用同名工作节点隔离令牌的作用，避免仅靠 worker 名称通过测试。
+            var one = pool.submit(() -> leases.claim("worker", 30));
+            var two = pool.submit(() -> peer.claim("worker", 30));
+            var claimed = java.util.stream.Stream.of(one.get(), two.get()).flatMap(java.util.Optional::stream).toList();
+            assertEquals(1, claimed.size());
+            var old = claimed.getFirst();
+            assertEquals(id, old.runId());
+            assertEquals(1, old.attemptNo());
+            assertTrue(leases.renew(old, 60));
+            var step = steps.findByOwnerIdAndRunIdOrderById(owner, id).getFirst();
+            assertTrue(step.getLeaseUntil().isAfter(Instant.now().plusSeconds(40)));
+            step.setLeaseUntil(Instant.EPOCH);
+            steps.saveAndFlush(step);
+            var late = new StepOutcome(ExecutionState.SUCCEEDED, "late", null, null);
+            assertFalse(leases.renew(old, 60));
+            assertFalse(leases.finish(old, late));
+            var current = peer.claim("worker", 30).orElseThrow();
+            assertTrue(current.fenceToken() > old.fenceToken());
+            assertEquals(2, current.attemptNo());
+            assertEquals(old.idempotencyKey(), current.idempotencyKey());
+            assertFalse(leases.renew(old, 60));
+            assertFalse(leases.finish(old, late));
+            assertTrue(peer.finish(current, new StepOutcome(ExecutionState.SUCCEEDED, "current", null, null)));
+            assertFalse(peer.finish(current, late));
+            var history = attempts.findByOwnerIdAndRunIdAndStepIdOrderByAttemptNo(owner, id, old.stepId());
+            assertEquals(2, history.size());
+            assertEquals("LEASE_EXPIRED", history.getFirst().getError());
+            assertEquals(ExecutionState.SUCCEEDED, history.getLast().getStatus());
+            assertEquals("current", steps.findByOwnerIdAndRunIdOrderById(owner, id).getFirst().getOutput().get("text"));
+        }
+
+        // 锁定优先级最高的一行，另一个事务必须跳过它并领取下一行。
+        var another = "tasks/" + json.readTree(api(alice, "tasks", create, 201)).get("id").asString() + "/runs";
+        long lower = Long.parseLong(json.readTree(api(alice, another, input, 202, "low")).get("runId").asString());
+        long higher = Long.parseLong(json.readTree(api(alice, path, input, 202, "high")).get("runId").asString());
+        var high = steps.findByOwnerIdAndRunIdOrderById(owner, higher).getFirst();
+        high.setPriority(10);
+        steps.saveAndFlush(high);
+        transactions.executeWithoutResult(status -> {
+            entityManager.find(high.getClass(), high.getId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+            var skipped = leases.claim("skip", 30).orElseThrow();
+            assertEquals(lower, skipped.runId());
+            assertTrue(leases.finish(skipped, new StepOutcome(ExecutionState.FAILED, null, null, "TEST")));
+        });
+
+        // 使用独立应用的真实定时器和后台身份调用本地模型与授权工具。
+        try (var app = workerApp(true)) {
+            awaitTask(alice, higher, "SUCCEEDED");
+            var visible = json.readTree(api(alice, "runs/" + higher, null, 200));
+            assertEquals("hello world", visible.get("text").asString());
+            var done = steps.findByOwnerIdAndRunIdOrderById(owner, higher).getFirst();
+            assertEquals("hello world", done.getOutput().get("text"));
+            assertEquals(9, done.getOutput().get("totalTokens"));
+            assertEquals(1, invocations.findByOwnerId(owner).size());
+            var slow = json.readTree(api(alice, path, "{\"text\":\"stream-case-slow\"}", 202, "slow"));
+            var slowId = Long.parseLong(slow.get("runId").asString());
+            awaitTask(alice, slowId, "RUNNING");
+            // 长调用跨过两个初始租期，竞争实例仍不能接管。
+            Thread.sleep(4200);
+            assertTrue(leases.claim("competitor", 30).isEmpty());
+            awaitTask(alice, slowId, "SUCCEEDED");
+            assertEquals(1, steps.findByOwnerIdAndRunIdOrderById(owner, slowId).getFirst().getAttemptNo());
+        }
+
+        // 两个任务在相同配置下入队，较晚到期的高优先级任务应先领取。
+        long low = Long.parseLong(json.readTree(api(alice, another, input, 202, "priority-low")).get("runId").asString());
+        long top = Long.parseLong(json.readTree(api(alice, path, input, 202, "priority-top")).get("runId").asString());
+        var topStep = steps.findByOwnerIdAndRunIdOrderById(owner, top).getFirst();
+        topStep.setPriority(10);
+        steps.saveAndFlush(topStep);
+        var picked = leases.claim("priority", 30).orElseThrow();
+        assertEquals(top, picked.runId());
+        api(alice, "runs/" + top + "/cancel", "{}", 204);
+        assertFalse(leases.renew(picked, 30));
+        assertTrue(leases.finish(picked, new StepOutcome(ExecutionState.SUCCEEDED, "late", null, null)));
+        assertEquals(ExecutionState.CANCELLED, runs.findByOwnerIdAndId(owner, top).orElseThrow().getState());
+        assertNull(steps.findByOwnerIdAndRunIdOrderById(owner, top).getFirst().getOutput());
+
+        // 排队后模型策略被修改时不得静默切换；撤销权限也不能继续调用。
+        var profile = profiles.findByOwnerIdAndId(owner, Long.valueOf(model.get("id").asString())).orElseThrow();
+        profile.setVersion(profile.getVersion() + 1);
+        profiles.saveAndFlush(profile);
+        assertTrue(worker.poll());
+        assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(owner, low).orElseThrow().getState());
+        var revoked = json.readTree(api(alice, path, input, 202, "revoked")).get("runId").asString();
+        changeGrant(grants.findByOwnerId(owner).getFirst().getId(), grant -> grant.setRevokedAt(Instant.now()));
+        assertTrue(worker.poll());
+        assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(owner, Long.valueOf(revoked)).orElseThrow().getState());
+        org.mockito.Mockito.verifyNoInteractions(secrets);
+        assertEquals(1, invocations.findByOwnerId(owner).size());
+    }
+
+    private void awaitTask(String token, long id, String state) throws Exception {
+        var json = JsonMapper.builder().build();
+        String actual = "";
+        for (int i = 0; i < 100; i++) {
+            actual = json.readTree(api(token, "runs/" + id, null, 200)).get("state").asString();
+            if (state.equals(actual)) return;
+            if ("FAILED".equals(actual)) break;
+            Thread.sleep(100);
+        }
+        assertEquals(state, actual);
+    }
+
+    private String publishTaskAgent(String token, String name) throws Exception {
+        var json = JsonMapper.builder().build();
+        var provider = json.readTree(api(token, "model-providers", """
+                {"name":"%s","baseUrl":"%s","secretRef":"CHAT"}
+                """.formatted(name, baseUrl()), 201));
+        var model = json.readTree(api(token, "model-profiles", """
+                {"providerId":"%s","name":"%s","modelName":"demo","maxTokens":512}
+                """.formatted(provider.get("id").asString(), name), 201));
+        var agent = json.readTree(api(token, "agents", "{\"name\":\"" + name + "\"}", 201)).get("id").asString();
+        api(token, "capabilities/mock-weather/enable", "{}", 200);
+        var draft = """
+                {"modelProfileId":"%s","instructions":"test","capabilityRefs":["mock.weather@1"]}
+                """.formatted(model.get("id").asString());
+        assertEquals(200, change(token, agent + "/draft", 0, draft).statusCode());
+        assertEquals(201, change(token, agent + "/publish", 1, null).statusCode());
+        return agent;
+    }
+
+    private String manualPath(String token, String agent, int budget) throws Exception {
+        var body = """
+                {"agentId":"%s","objective":"演示恢复","tokenBudget":%d}
+                """.formatted(agent, budget);
+        return "tasks/" + JsonMapper.builder().build().readTree(api(token, "tasks", body, 201)).get("id").asString() + "/runs";
+    }
+
+    private long enqueue(String token, String path, String key, String input) throws Exception {
+        var accepted = api(token, path, "{\"text\":\"" + input + "\"}", 202, key);
+        var json = JsonMapper.builder().build().readTree(accepted);
+        assertEquals("/api/v1/runs/" + json.get("runId").asString(), json.get("statusUrl").asString());
+        return Long.parseLong(json.get("runId").asString());
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(60)
+    void milestoneOneRestartDemo() throws Exception {
+        var alice = jwt("restart-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var bob = jwt("restart-other", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var json = JsonMapper.builder().build();
+        int original = port;
+        long id;
+        Long owner;
+        Instant deadline;
+        String path;
+        restartCalls.set(0);
+        toolRequests.set(0);
+        try {
+            try (var first = workerApp(false)) {
+                port = first.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+                path = manualPath(alice, publishTaskAgent(alice, "restart"), 50000);
+                // api 每次请求后关闭客户端，模型调用期间没有保持任何 HTTP 会话。
+                id = enqueue(alice, path, "demo", "stream-case-tools-restart");
+                owner = accounts.findByIssuerAndOidcSubject(ISSUER, "restart-owner").orElseThrow().getId();
+                deadline = runs.findByOwnerIdAndId(owner, id).orElseThrow().getDeadline();
+                assertTrue(first.getBean(cc.guyimaple.project.babata.task.StepWorker.class).poll());
+                var step = steps.findByOwnerIdAndRunIdOrderById(owner, id).getFirst();
+                assertEquals(ExecutionState.RETRY_WAIT, step.getStatus(), step.getReason());
+                assertEquals("NETWORK", step.getReason());
+                var saved = checkpoints.findFirstByOwnerIdAndRunIdAndStepIdAndFrameworkStateIsNotNullOrderByIdDesc(
+                        owner, id, step.getId()).orElseThrow();
+                assertNotNull(saved.getFrameworkKey());
+                assertEquals(1, saved.getAttemptNo());
+                assertEquals(50000, saved.getTokenBudget());
+                assertTrue(saved.getFrameworkState().contains("temperatureC"));
+                assertEquals(1, toolRequests.get());
+                System.out.println("首次启动，模型在工具返回后暂时不可用，已保存工具轮次。Run " + id);
+            }
+            // 第一个服务和定时器已关闭，使用相同数据库在新端口恢复。
+            try (var second = workerApp(true)) {
+                port = second.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+                awaitTask(alice, id, "SUCCEEDED");
+                var result = json.readTree(api(alice, "runs/" + id, null, 200));
+                assertEquals("hello world", result.get("text").asString());
+                assertEquals(9, result.get("usedTokens").asLong());
+                assertTrue(result.get("reservedTokens").asLong() > 0);
+                var detail = json.readTree(api(alice, "runs/" + id + "/steps", null, 200)).get(0);
+                assertEquals(2, detail.get("attemptNo").asInt());
+                assertEquals("SUCCEEDED", detail.get("state").asString());
+                assertEquals(deadline, runs.findByOwnerIdAndId(owner, id).orElseThrow().getDeadline());
+                api(bob, "runs/" + id + "/steps", null, 404);
+                assertEquals(id, enqueue(alice, path, "demo", "stream-case-tools-restart"));
+                assertEquals(1, invocations.findByOwnerId(owner).size());
+                assertEquals(1, toolRequests.get());
+                assertEquals(2, restartCalls.get());
+                System.out.println("重启后恢复原 Run " + id + "，仅调用一次工具。结果 " + result);
+            }
+        } finally {
+            port = original;
+        }
+    }
+
+    @Test
+    void reservesLastTokensOnceAndKeepsRetryBudget() throws Exception {
+        var alice = jwt("quota-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var agent = publishTaskAgent(alice, "quota");
+        for (String invalid : java.util.List.of("0", "131073", "1.5", "null")) {
+            api(alice, "tasks", """
+                    {"agentId":"%s","objective":"额度校验","tokenBudget":%s}
+                    """.formatted(agent, invalid), 400);
+        }
+        var path = manualPath(alice, agent, 10);
+        long id = enqueue(alice, path, "quota", "stream-case");
+        var attempt = leases.claim("quota", 30).orElseThrow();
+        assertEquals(id, attempt.runId());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> journal.reserve(attempt, 1, 10));
+            var other = pool.submit(() -> journal.reserve(attempt, 2, 10));
+            boolean won = first.get();
+            assertNotEquals(won, other.get());
+            journal.settle(attempt, won ? 1 : 2, 7);
+            journal.settle(attempt, won ? 1 : 2, 7);
+        }
+        var run = runs.findByOwnerIdAndId(attempt.ownerId(), id).orElseThrow();
+        assertEquals(7, run.getUsedTokens());
+        assertEquals(0, run.getReservedTokens());
+        assertTrue(leases.finish(attempt, new StepOutcome(ExecutionState.FAILED, null, null, "THROTTLED")));
+        var retry = steps.findByOwnerIdAndRunIdOrderById(attempt.ownerId(), id).getFirst();
+        assertEquals(ExecutionState.RETRY_WAIT, retry.getStatus());
+        retry.setDueAt(Instant.EPOCH);
+        steps.saveAndFlush(retry);
+        var second = leases.claim("quota", 30).orElseThrow();
+        assertFalse(journal.reserve(second, 1, 4));
+        assertTrue(journal.reserve(second, 1, 3));
+        assertTrue(leases.finish(second, new StepOutcome(ExecutionState.FAILED, null, null, "TIMEOUT")));
+        retry = steps.findByOwnerIdAndRunIdOrderById(attempt.ownerId(), id).getFirst();
+        retry.setDueAt(Instant.EPOCH);
+        steps.saveAndFlush(retry);
+        var third = leases.claim("quota", 30).orElseThrow();
+        assertFalse(journal.reserve(third, 1, 1));
+        assertTrue(leases.finish(third, new StepOutcome(ExecutionState.FAILED, null, null, "NETWORK")));
+        assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(attempt.ownerId(), id).orElseThrow().getState());
+        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
+        long blocked = enqueue(alice, path, "blocked", "stream-case");
+        assertTrue(worker.poll());
+        var failure = steps.findByOwnerIdAndRunIdOrderById(attempt.ownerId(), blocked).getFirst();
+        assertEquals("BUDGET_EXHAUSTED", failure.getReason());
+
+        // 即使重启后出现过期的排队任务，也必须原地结束，不产生模型尝试。
+        long expired = enqueue(alice, path, "past-deadline", "stream-case");
+        var overdue = runs.findByOwnerIdAndId(attempt.ownerId(), expired).orElseThrow();
+        overdue.setDeadline(Instant.EPOCH);
+        runs.saveAndFlush(overdue);
+        assertTrue(leases.claim("late", 30).isEmpty());
+        var expiredStep = steps.findByOwnerIdAndRunIdOrderById(attempt.ownerId(), expired).getFirst();
+        assertEquals("DEADLINE_EXCEEDED", expiredStep.getReason());
+        assertEquals(0, expiredStep.getAttemptNo());
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(45)
+    void cancellationPreservesPartialOutputAndRecoversAbandonedRequests() throws Exception {
+        var token = jwt("partial-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var path = manualPath(token, publishTaskAgent(token, "partial"), 50000);
+        var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "partial-owner").orElseThrow().getId();
+        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
+        long id = enqueue(token, path, "partial", "stream-case-partial");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var result = pool.submit(worker::poll);
+            for (int i = 0; i < 80; i++) {
+                if (api(token, "runs/" + id + "/steps", null, 200).contains("hello")) break;
+                Thread.sleep(50);
+            }
+            api(token, "runs/" + id + "/cancel", "{}", 204);
+            assertTrue(result.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            var step = steps.findByOwnerIdAndRunIdOrderById(owner, id).getFirst();
+            assertEquals(ExecutionState.CANCELLED, step.getStatus());
+            assertEquals("hello", step.getPartialText());
+            assertNull(step.getOutput());
+        }
+        long abandoned = enqueue(token, path, "expired", "stream-case");
+        var old = leases.claim("offline", 30).orElseThrow();
+        api(token, "runs/" + abandoned + "/cancel", "{}", 204);
+        var step = steps.findByOwnerIdAndRunIdOrderById(owner, abandoned).getFirst();
+        step.setLeaseUntil(Instant.EPOCH);
+        steps.saveAndFlush(step);
+        assertTrue(leases.claim("replacement", 30).isEmpty());
+        assertEquals(ExecutionState.CANCELLED, runs.findByOwnerIdAndId(owner, abandoned).orElseThrow().getState());
+        assertFalse(leases.finish(old, new StepOutcome(ExecutionState.SUCCEEDED, "late", null, null)));
+
+        long unknown = enqueue(token, path, "unknown", "stream-case");
+        var current = leases.claim("worker", 30).orElseThrow();
+        assertTrue(leases.finish(current, new StepOutcome(ExecutionState.FAILED, null, null, "UNKNOWN_EFFECT")));
+        assertTrue(leases.claim("replacement", 30).isEmpty());
+        assertEquals("RECONCILE", steps.findByOwnerIdAndRunIdOrderById(owner, unknown).getFirst().getReason());
+        api(token, "runs/" + unknown + "/cancel", "{}", 204);
+    }
+
+    @Test
+    void enforcesSharedModelOwnerAndGlobalSlots() throws Exception {
+        var expiry = Instant.now().plusSeconds(180);
+        var alice = jwt("slots-a", ISSUER, AUD, expiry, signingKey);
+        var bob = jwt("slots-b", ISSUER, AUD, expiry, signingKey);
+        var modelA = publishTaskAgent(alice, "slots-a");
+        var modelB = publishTaskAgent(alice, "slots-b");
+        var modelC = publishTaskAgent(bob, "slots-c");
+        var modelD = publishTaskAgent(bob, "slots-d");
+        var held = new java.util.ArrayList<cc.guyimaple.project.babata.domain.task.StepAttempt>();
+        // 同模型第 3 个、同账户第 4 个和全局第 6 个分别等待释放配额。
+        for (var model : java.util.List.of(modelA, modelA, modelA, modelB, modelB, modelC, modelC, modelD)) {
+            var token = model.equals(modelC) || model.equals(modelD) ? bob : alice;
+            var path = manualPath(token, model, 50000);
+            long id = enqueue(token, path, "slot", "stream-case");
+            var slot = leases.claim("test", 60);
+            if (slot.isEmpty()) {
+                assertTrue(held.size() == 2 && model.equals(modelA)
+                        || held.size() == 3 && model.equals(modelB)
+                        || held.size() == 5 && model.equals(modelD));
+                api(token, "runs/" + id + "/cancel", "{}", 204);
+            } else {
+                assertEquals(id, slot.get().runId());
+                held.add(slot.get());
+            }
+        }
+        assertEquals(5, held.size());
+        for (var attempt : held) {
+            assertTrue(leases.finish(attempt, new StepOutcome(ExecutionState.SUCCEEDED, "done", null, null)));
+        }
+    }
+
+    @Test
+    void cancelsOnlyOwnedPersistentRuns() throws Exception {
+        var expiry = Instant.now().plusSeconds(120);
+        var alice = jwt("task-owner", ISSUER, AUD, expiry, signingKey);
+        var bob = jwt("task-other", ISSUER, AUD, expiry, signingKey);
+        assertEquals(200, me(alice).statusCode());
+        var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "task-owner").orElseThrow().getId();
+        var task = new TaskEntity();
+        task.setOwnerId(owner);
+        task.setObjective("验证取消");
+        task.setState(TaskState.ACTIVE);
+        task.setExecutorRef("mock@1");
+        task.setPolicySnapshot(java.util.Map.of());
+        var taskId = tasks.saveAndFlush(task).getId();
+        var run = new TaskRunEntity();
+        run.setOwnerId(owner);
+        run.setTaskId(taskId);
+        run.setTriggerKey("manual");
+        run.setVersionSnapshot(java.util.Map.of("executor", "mock@1"));
+        run.setPlanVersion(1);
+        run.setDeadline(expiry);
+        run.setState(ExecutionState.QUEUED);
+        var id = runs.saveAndFlush(run).getId();
+        var stale = runs.findByOwnerIdAndId(owner, id).orElseThrow();
+        String path = "runs/" + id + "/cancel";
+        api(bob, path, "{}", 404);
+        assertEquals(ExecutionState.QUEUED, runs.findByOwnerIdAndId(owner, id).orElseThrow().getState());
+        api(alice, path, "{}", 204, "task-cancel");
+        api(bob, path, "{}", 404, "task-cancel");
+        api(alice, path, "{}", 204);
+        var cancelled = runs.findByOwnerIdAndId(owner, id).orElseThrow();
+        assertEquals(ExecutionState.CANCELLED, cancelled.getState());
+        assertEquals(1L, cancelled.getVersion());
+        // 旧领取者不能以取消前的版本重新启动运行。
+        stale.setState(ExecutionState.RUNNING);
+        assertThrows(org.springframework.dao.OptimisticLockingFailureException.class, () -> runs.saveAndFlush(stale));
+        assertEquals(ExecutionState.CANCELLED, runs.findByOwnerIdAndId(owner, id).orElseThrow().getState());
+        for (String bad : new String[]{"0", "-1", "01", "9223372036854775808", "1-1-1-1-1"}) {
+            api(alice, "runs/" + bad + "/cancel", "{}", 400);
         }
     }
 
@@ -564,8 +1087,13 @@ class SecurityIntegrationTest {
     }
 
     private org.springframework.context.ConfigurableApplicationContext conversationApp() {
+        return workerApp(false);
+    }
+
+    private org.springframework.context.ConfigurableApplicationContext workerApp(boolean enabled) {
         return new org.springframework.boot.builder.SpringApplicationBuilder(Application.class, ConversationTestConfiguration.class)
-                .run("--server.port=0", "--server.address=127.0.0.1", "--spring.datasource.url=" + DB.getJdbcUrl(),
+                .run("--babata.tasks.enabled=" + enabled, "--babata.tasks.lease-seconds=2",
+                        "--babata.tasks.poll-ms=100", "--server.port=0", "--server.address=127.0.0.1", "--spring.datasource.url=" + DB.getJdbcUrl(),
                         "--spring.datasource.username=" + DB.getUsername(), "--spring.datasource.password=" + DB.getPassword(),
                         "--babata.oidc.issuer=" + ISSUER, "--babata.oidc.audience=" + AUD,
                         "--babata.oidc.jwks=http://127.0.0.1:" + keys.getAddress().getPort() + "/keys",

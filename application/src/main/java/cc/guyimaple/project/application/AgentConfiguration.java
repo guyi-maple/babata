@@ -18,6 +18,9 @@ import cc.guyimaple.project.babata.conversation.service.impl.ConversationService
 import cc.guyimaple.project.babata.domain.AgentFactory;
 import cc.guyimaple.project.babata.model.service.ModelService;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
+import cc.guyimaple.project.babata.security.TaskAuthentication;
+import cc.guyimaple.project.babata.task.service.ExecutionJournal;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -34,8 +37,14 @@ class AgentConfiguration {
     }
 
     @Bean
-    ChatClientAgentFactory chatClientAgentFactory(ModelService models, CapabilityDispatcher dispatcher) {
-        return new ChatClientAgentFactory(models::byId, refs -> {
+    ChatClientAgentFactory chatClientAgentFactory(ModelService models, CapabilityDispatcher dispatcher,
+                                                   ExecutionJournal journal) {
+        return new ChatClientAgentFactory(() ->
+                SecurityContextHolder.getContext().getAuthentication() instanceof TaskAuthentication task
+                        ? new TaskCheckpointStore(task, journal) : null, id -> {
+            return SecurityContextHolder.getContext().getAuthentication() instanceof TaskAuthentication task
+                    ? new BudgetedChatModel(models.forTask(id), task, journal) : models.byId(id);
+        }, refs -> {
             // 没有工具引用时跳过授权查询，其余情况一次读取目录并按引用顺序装配。
             if (refs.isEmpty()) return List.of();
             var grants = dispatcher.catalog();

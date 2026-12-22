@@ -57,9 +57,11 @@ public final class ApiErrors implements AuthenticationEntryPoint, AccessDeniedHa
         HttpStatus status = switch (failure) {
             case AccessDeniedException denied -> HttpStatus.FORBIDDEN;
             case NoSuchElementException missing -> HttpStatus.NOT_FOUND;
+            case cc.guyimaple.project.babata.domain.task.TaskConflict conflict -> HttpStatus.CONFLICT;
             case AgentConflict conflict -> HttpStatus.CONFLICT;
             case ConversationConflict conflict -> HttpStatus.CONFLICT;
             case IdempotencyConflict conflict -> HttpStatus.CONFLICT;
+            case org.springframework.dao.OptimisticLockingFailureException conflict -> HttpStatus.CONFLICT;
             case DataIntegrityViolationException duplicate -> HttpStatus.CONFLICT;
             case AgentTestFailure failed -> HttpStatus.BAD_GATEWAY;
             case UpstreamFailure failed -> HttpStatus.BAD_GATEWAY;

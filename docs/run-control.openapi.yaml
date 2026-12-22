@@ -1,0 +1,194 @@
+openapi: 3.0.3
+info:
+  title: Babata 运行控制
+  version: 1.3.0
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+paths:
+  /tasks:
+    post:
+      operationId: createManualTask
+      summary: 创建已启用的手动任务，绑定当前账户内有发布版本的 Agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agentId, objective]
+              properties:
+                agentId:
+                  $ref: '#/components/schemas/Id'
+                tokenBudget:
+                  type: integer
+                  minimum: 1
+                  maximum: 131072
+                  default: 131072
+                  description: 每个新运行的 Token 额度，重试沿用同一余额
+                objective: {type: string, pattern: '\S', maxLength: 2000}
+      responses:
+        '201':
+          description: 任务已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+        '400': {description: 输入无效}
+        '401': {description: 未认证}
+        '404': {description: Agent 不可见}
+        '409': {description: Agent 未发布}
+  /tasks/{id}/runs:
+    post:
+      operationId: startManualRun
+      summary: 创建单步运行或重放同一任务下相同输入的触发请求
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '\S', maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: {type: string, pattern: '\S', maxLength: 32000}
+      responses:
+        '202':
+          description: 运行已持久化，重放不改变现有状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runId, statusUrl]
+                properties:
+                  runId:
+                    $ref: '#/components/schemas/Id'
+                  statusUrl: {type: string, example: /api/v1/runs/301}
+        '400': {description: 输入或幂等键无效}
+        '401': {description: 未认证}
+        '404': {description: 任务或依赖资源不可见}
+        '409': {description: 同键异参、任务不可启动、模型不可用或已有未结束运行}
+  /runs/{id}:
+    get:
+      operationId: getPersistentRun
+      summary: 查询持久运行的当前状态
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: 运行状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runId, taskId, state, tokenBudget, reservedTokens, usedTokens]
+                properties:
+                  runId:
+                    $ref: '#/components/schemas/Id'
+                  taskId:
+                    $ref: '#/components/schemas/Id'
+                  tokenBudget: {type: integer, format: int64}
+                  reservedTokens: {type: integer, format: int64, description: 等待结算或提供方未报告用量的预留}
+                  usedTokens: {type: integer, format: int64, description: 提供方已报告的用量}
+                  text:
+                    type: string
+                    nullable: true
+                    description: 单步 Agent 成功后的最终文本，其他状态不返回未确认内容
+                  state:
+                    type: string
+                    enum: [QUEUED, RUNNING, WAITING_EVENT, WAITING_USER, RETRY_WAIT, CANCEL_REQUESTED, SUCCEEDED, FAILED, CANCELLED]
+        '400': {description: 运行标识无效}
+        '401': {description: 未认证}
+        '404': {description: 运行不存在或不属于当前账户}
+  /runs/{id}/steps:
+    get:
+      operationId: listPersistentSteps
+      summary: 按步骤 ID 升序查询当前账户的运行步骤
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: 步骤进度及已保存的结果
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [stepId, logicalStepId, state, attemptNo]
+                  properties:
+                    stepId:
+                      $ref: '#/components/schemas/Id'
+                    logicalStepId: {type: string}
+                    state: {type: string, enum: [QUEUED, RUNNING, WAITING_EVENT, WAITING_USER, RETRY_WAIT, CANCEL_REQUESTED, SUCCEEDED, FAILED, CANCELLED]}
+                    attemptNo: {type: integer, minimum: 0}
+                    retryAt: {type: string, format: date-time, nullable: true}
+                    reason: {type: string, nullable: true, description: 脱敏错误码或等待原因}
+                    partialText: {type: string, nullable: true, description: 未确认文本，最多 32000 个 Java 字符}
+                    text: {type: string, nullable: true, description: 已确认的最终结果}
+        '400': {description: 运行标识无效}
+        '401': {description: 未认证}
+        '404': {description: 运行不存在或不属于当前账户}
+  /runs/{id}/cancel:
+    post:
+      operationId: cancelRun
+      summary: 取消当前账户的调试、会话或持久运行
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            oneOf:
+              - type: string
+                pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+              - type: string
+                description: 规范十进制正整数，最大值为 9223372036854775807
+                pattern: '^[1-9][0-9]{0,18}$'
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '\S'
+      responses:
+        '204':
+          description: 请求已处理。执行中的持久运行仅标记 CANCEL_REQUESTED，已结束的持久运行保留原结果。
+        '400':
+          description: 标识或幂等键不合法
+        '401':
+          description: 未认证
+        '404':
+          description: 运行不存在、不属于当前账户或调试运行已退出
+        '409':
+          description: 版本冲突或相同幂等请求仍在执行
+components:
+  schemas:
+    Id:
+      type: string
+      description: 规范十进制正整数，最大值为 9223372036854775807
+      pattern: '^[1-9][0-9]{0,18}$'
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

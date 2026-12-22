@@ -55,7 +55,6 @@
             <groupId>org.springframework.experimental.ai</groupId>
             <artifactId>spring-ai-agent-checkpoint</artifactId>
             <version>${spring-ai-agent.version}</version>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 </project>

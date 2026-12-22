@@ -53,10 +53,13 @@ class MigrationTest {
                     var saved = current.callInTransaction(em -> em.find(AgentEntity.class, created.getId()));
                     assertNotNull(saved.getCreateAt());
                     assertNotNull(saved.getUpdateAt());
+                    // 插入时间来自容器数据库，更新来自 JVM。比较两次 JVM 更新，避免跨时钟偏差。
+                    current.runInTransaction(em -> em.find(AgentEntity.class, created.getId()).setCode("first-edit"));
+                    var firstEdit = current.callInTransaction(em -> em.find(AgentEntity.class, created.getId()));
                     current.runInTransaction(em -> em.find(AgentEntity.class, created.getId()).setCode("edited"));
                     var edited = current.callInTransaction(em -> em.find(AgentEntity.class, created.getId()));
                     assertEquals(saved.getCreateAt(), edited.getCreateAt());
-                    assertTrue(edited.getUpdateAt().isAfter(saved.getUpdateAt()));
+                    assertTrue(edited.getUpdateAt().isAfter(firstEdit.getUpdateAt()));
                 }
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }

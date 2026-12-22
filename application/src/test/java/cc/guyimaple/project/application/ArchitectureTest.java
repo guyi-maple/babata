@@ -62,6 +62,8 @@ class ArchitectureTest {
                         () -> field.getFullName() + " 必须依赖服务接口");
             }
         }
+        // 原有规则将 babata 子包视为一个整体，单独检查内部各模块。
+        slices().matching("cc.guyimaple.project.babata.(*)..").should().beFreeOfCycles().check(classes);
         slices().matching("cc.guyimaple.project.(*)..").should().beFreeOfCycles().check(classes);
     }
 

@@ -115,6 +115,11 @@ flowchart TB
 |ADR-008|事件至少一次，操作幂等|分布式执行不宣称 exactly-once；不确定副作用需对账|
 |ADR-009|初期不引入 NATS、Redis 锁或 Temporal 作为必要依赖|数据库可满足初期吞吐；保留演进接口|
 |ADR-010|业务 Agent 以配置/Skill/Provider 实现|不将会议、求职、创作逻辑写死到中心助手|
+|ADR-011|调试和会话运行保留 UUID，持久任务运行使用正 Long 的十进制字符串|兼容已有客户端。取消入口按规范格式分流，两条路径均按认证账户隔离，详见[运行控制契约](run-control.openapi.yaml)|
+|ADR-012|手动触发按账户与任务锁定任务行，先重放再检查重入，事务内写入运行、步骤和初始检查点|同任务启动串行化，数据库唯一键兜底。等待、执行及外部调用均不占用启动事务|
+|ADR-013|数据库时钟决定租约有效性，领取时递增 fence_token，提交后使用独立后台身份解析 Agent 并复验授权|多实例跳过锁行，过期提交被拒绝。令牌只隔离数据库结果，不能阻止已经发出的外部调用|
+|ADR-014|平台检查点关联逻辑步骤与尝试，框架检查点保存已完成的工具轮次和调用序号|应用重启可恢复已确认轮次。部分文本只作进度展示，未知副作用暂停对账|
+|ADR-015|短事务内锁定调度门记录后按有效租约检查容量，每轮模型调用单独预留和结算|低并发 MVP 优先保证跨实例配额一致性。未报告用量保留预留，重试沿用剩余额度|
 
 ## 3. 技术栈和兼容性
 
@@ -405,8 +410,8 @@ Trigger: MANUAL、CRON、WEBHOOK、DEVICE_EVENT、EXTERNAL_MESSAGE、TASK_COMPLE
   "eventId":"uuid",
   "type":"device.recording.completed.v1",
   "ownerId":"101",
-  "taskId":"uuid",
-  "runId":"uuid",
+  "taskId":"201",
+  "runId":"301",
   "correlationId":"recording-session-01",
   "occurredAt":"2026-12-22T05:00:00Z",
   "source":"device-gateway",
@@ -646,11 +651,11 @@ MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状�
 |conversation / message|id, owner_id, session_id, role, body/ref, sequence|unique(session_id, sequence)|
 |task|id, owner_id, objective, state, executor_ref, policy_snapshot, trigger_version|owner_id,state|
 |task_trigger|id, task_id, type, schedule, timezone, next_fire_at, enabled|enabled,next_fire_at|
-|task_run|id, task_id, owner_id, trigger_key, state, version_snapshot, deadline, plan_version|unique(task_id, trigger_key)|
+|task_run|id, task_id, owner_id, trigger_key, state, version_snapshot, deadline, plan_version, token_budget, reserved_tokens, used_tokens|unique(task_id, trigger_key)|
 |task_step|id, run_id, logical_step_id, plan_version, status, due_at, priority, lease_owner, lease_until, fence_token, attempt_no, input/output|unique(run_id,plan_version,logical_step_id); (status,due_at)|
 |step_dependency|step_id, predecessor_id|复合主键|
 |step_attempt|id, step_id, attempt_no, start/end, status, error|unique(step_id,attempt_no)|
-|checkpoint|id, run_id, step_id, framework_key, payload_ref, committed_at|run_id,step_id|
+|checkpoint|id, owner_id, run_id, step_id, attempt_no, plan_version, framework_key, framework_state, input_ref, output_ref, payload_ref, reason, token_budget, reserved_tokens, used_tokens, committed_at|run_id,step_id|
 |capability_invocation|id, run_id, step_id, owner_id, capability_ref, idem_key, request_hash, status, external_id, result_ref|unique(owner_id,capability_ref,idem_key)|
 |wait_subscription|id, run_id, step_id, type, correlation_id, deadline, status|owner_id,type,correlation_id（迁移包含 owner_id）|
 |outbox_event|id, type, aggregate_id, payload, published_at, due_at|published_at,due_at|
@@ -664,7 +669,8 @@ MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状�
 |artifact|见第 12 章|owner_id,run_id,status|
 |memory_record|见第 12 章|owner_id,scope,domain|
 |audit_event|id, owner_id, actor, action, object_ref, result, trace_id|owner_id,create_at|
-|usage_reservation|id, run_id, invocation_id, dimension, reserved, actual, status|unique(invocation_id,dimension)|
+|scheduler_gate|id|单行锁保护跨实例并发容量检查|
+|usage_reservation|id, owner_id, run_id, step_id, attempt_no, call_no, reserved, actual|当前按模型轮次 unique(step_id,attempt_no,call_no)，actual 为空表示未结算|
 
 外键遵循 aggregate 边界；任务、Run、Step、审批、命令与资产记录不可随意物理删除。归档和清理通过任务执行，避免破坏审计；对个人数据删除的合法请求按隐私策略处理（审计可保留最小非正文元数据，具体期限可配置）。迁移需要全新建库和上一版本升级两套测试。
 
@@ -718,7 +724,7 @@ SSE 示例：
 ```text
 id: 102
 event: step.progress
-data: {"runId":"uuid","stepId":"uuid","status":"RUNNING","message":"正在转写","progress":0.62}
+data: {"runId":"301","stepId":"401","status":"RUNNING","message":"正在转写","progress":0.62}
 ```
 
 progress 可为 null，未知进度展示运行状态，不能捏造百分比。断线后补发已持久化事件；旧事件超过保留期则提供快照同步。

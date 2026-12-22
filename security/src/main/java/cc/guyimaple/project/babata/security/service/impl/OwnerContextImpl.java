@@ -2,6 +2,7 @@ package cc.guyimaple.project.babata.security.service.impl;
 
 import cc.guyimaple.project.babata.common.domain.entity.AccountEntity;
 import cc.guyimaple.project.babata.common.domain.repository.AccountRepository;
+import cc.guyimaple.project.babata.security.TaskAuthentication;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
@@ -27,6 +28,8 @@ public class OwnerContextImpl implements OwnerContext {
     @Override
     public Long currentId() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
+        // 调度账户来自已领取的数据库记录，不能从 HTTP 参数或自定义请求头指定。
+        if (auth instanceof TaskAuthentication task && task.isAuthenticated()) return task.getPrincipal();
         if (!(auth instanceof JwtAuthenticationToken token) || !token.isAuthenticated()) {
             throw new AccessDeniedException("Authenticated account required");
         }

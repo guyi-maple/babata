@@ -162,7 +162,17 @@ public class ModelServiceImpl implements ModelService {
         }
     }
 
+    /** 关闭提供方 SDK 隐式重试，保证每次任务重试都经过持久预算检查。 */
+    @Override
+    public ChatModel forTask(Long id) {
+        return resolve(profiles.findByOwnerIdAndId(owner.get(), id).orElseThrow(), true);
+    }
+
     private ChatModel resolve(ModelProfileEntity entity) {
+        return resolve(entity, false);
+    }
+
+    private ChatModel resolve(ModelProfileEntity entity, boolean task) {
         // 配置和提供方必须同时启用，且属于同一账户。
         if (!entity.isEnabled()) throw new NoSuchElementException();
         var provider = provider(entity.getOwnerId(), entity.getProviderId());
@@ -170,6 +180,7 @@ public class ModelServiceImpl implements ModelService {
         var options = OpenAiChatOptions.builder().baseUrl(checkedUrl(provider.getBaseUrl()))
                 .apiKey(secrets.resolve(new SecretRef(provider.getSecretRef()))).model(profile.modelName())
                 .timeout(Duration.ofSeconds(profile.timeoutSeconds()));
+        if (task) options.maxRetries(0).maxTokens(4096);
         if (profile.temperature() != null) options.temperature(profile.temperature());
         if (profile.maxTokens() != null) options.maxTokens(profile.maxTokens());
         return OpenAiChatModel.builder().options(options.build()).build();

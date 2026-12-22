@@ -1,0 +1,18 @@
+package cc.guyimaple.project.babata.task.domain.repository;
+
+import cc.guyimaple.project.babata.task.domain.entity.TaskEntity;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.Optional;
+
+/** 负责 task 表的账户隔离查询。 */
+public interface TaskRepository extends JpaRepository<TaskEntity, Long> {
+    /** 按账户锁定任务，使同一任务的幂等检查和启动串行提交。 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<TaskEntity> findLockedByOwnerIdAndId(Long ownerId, Long id);
+
+    /** 仅返回归属当前账户的指定记录。 */
+    Optional<TaskEntity> findByOwnerIdAndId(Long ownerId, Long id);
+}

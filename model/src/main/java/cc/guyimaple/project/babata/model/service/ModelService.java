@@ -26,6 +26,9 @@ public interface ModelService {
     /** 按配置标识构建可调用的聊天模型。 */
     ChatModel byId(Long id);
 
+    /** 构建由持久调度器管理重试和生成上限的模型。 */
+    ChatModel forTask(Long id);
+
     /** 验证模型及所属提供方是否同时启用。 */
     boolean available(Long id);
 
