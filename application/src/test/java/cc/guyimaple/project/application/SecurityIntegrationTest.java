@@ -76,6 +76,11 @@ class SecurityIntegrationTest {
     @LocalServerPort int port;
     @Autowired AccountRepository accounts;
     @Autowired TaskRepository tasks;
+    @Autowired cc.guyimaple.project.babata.task.service.WaitService waits;
+    @Autowired cc.guyimaple.project.babata.task.service.TaskMaintenance timers;
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.OutboxRepository outbox;
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.InboxRepository inbox;
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository subscriptions;
     @Autowired StepLeaseService leases;
     @Autowired cc.guyimaple.project.babata.task.StepWorker worker;
     @Autowired cc.guyimaple.project.babata.common.domain.repository.ModelProfileRepository profiles;
@@ -465,9 +470,213 @@ class SecurityIntegrationTest {
         var draft = """
                 {"modelProfileId":"%s","instructions":"test","capabilityRefs":["mock.weather@1"]}
                 """.formatted(model.get("id").asString());
+        if (name.equals("writes")) {
+            api(token, "capabilities/mock-write/enable", "{}", 200);
+            draft = draft.replace("mock.weather@1", "mock.write@1");
+        }
         assertEquals(200, change(token, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(token, agent + "/publish", 1, null).statusCode());
         return agent;
+    }
+
+
+    private HttpResponse<String> revisionRequest(String token, String path, String body, long revision) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/" + path))
+                .timeout(java.time.Duration.ofSeconds(8)).header("Authorization", "Bearer " + token);
+        if (body == null) request.header("Last-Event-ID", Long.toString(revision));
+        else request.header("If-Match", Long.toString(revision)).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    private String configured(String token, String agent, String options) throws Exception {
+        var body = """
+                {"agentId":"%s","objective":"scheduled","options":%s}
+                """.formatted(agent, options);
+        return "tasks/" + JsonMapper.builder().build().readTree(api(token, "tasks", body, 201)).get("id").asString();
+    }
+
+    @Test
+    void milestoneTwoWrites() throws Exception {
+        var alice = jwt("writes", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var bob = jwt("writes-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
+        var agent = publishTaskAgent(alice, "writes");
+        var json = JsonMapper.builder().build();
+        for (String mode : java.util.List.of("TIMEOUT", "ASYNC", "SYNC", "CANCEL", "REJECT", "EXPIRE", "REVOKE")) {
+            var task = configured(alice, agent, """
+                    {"target":"private-target","mode":"%s"}
+                    """.formatted(java.util.Set.of("REJECT", "EXPIRE", "REVOKE").contains(mode) ? "SYNC" : mode));
+            var run = enqueue(alice, task + "/runs", "write", "private-message");
+            var path = "runs/" + run;
+            awaitTask(alice, run, "WAITING_USER");
+            api(bob, path + "/audit", null, 404);
+            var audit = json.readTree(api(alice, path + "/audit", null, 200));
+            assertEquals(0, audit.get("calls").asInt());
+            var approval = json.readTree(api(alice, "approvals?status=PENDING", null, 200)).get(0);
+            var decision = "approvals/" + approval.get("id").asString() + "/decision";
+            var hash = approval.get("payloadHash").asString();
+            var body = """
+                    {"approved":%s,"payloadHash":"%s"}
+                    """.formatted(!mode.equals("REJECT"), hash);
+            assertEquals(404, revisionRequest(bob, decision, body, 0).statusCode());
+            assertEquals(409, revisionRequest(alice, decision, body.replace(hash, "changed"), 0).statusCode());
+            if (mode.equals("EXPIRE")) {
+                var row = subscriptions.findById(Long.parseLong(approval.get("id").asString())).orElseThrow();
+                row.setExpiresAt(Instant.now().minusSeconds(1));
+                subscriptions.saveAndFlush(row);
+                assertEquals(409, revisionRequest(alice, decision, body, 1).statusCode());
+            } else {
+                assertEquals(204, revisionRequest(alice, decision, body, 0).statusCode());
+                assertEquals(409, revisionRequest(alice, decision, body, 0).statusCode());
+            }
+            if (mode.equals("REVOKE")) {
+                changeGrant(Long.valueOf(audit.get("grantId").asString()), g -> g.setRevokedAt(Instant.now()));
+            }
+            waits.deliver();
+            waits.resume();
+            if (mode.equals("TIMEOUT") || mode.equals("ASYNC")) {
+                awaitTask(alice, run, "WAITING_EVENT");
+                assertFalse(waits.resume());
+                try (var other = workerApp(false)) {
+                    var recovered = other.getBean(cc.guyimaple.project.babata.task.service.WaitService.class);
+                    recovered.deliver();
+                    assertTrue(recovered.resume());
+                }
+            }
+            var failed = java.util.Set.of("REJECT", "EXPIRE", "REVOKE").contains(mode);
+            var result = json.readTree(api(alice, path + "/audit", null, 200));
+            assertEquals(failed ? 0 : 1, result.get("calls").asInt());
+            if (failed) {
+                awaitTask(alice, run, "FAILED");
+                api(alice, path + "/retry", "{}", 409);
+            } else if (mode.equals("SYNC")) {
+                assertTrue(worker.poll());
+                awaitTask(alice, run, "SUCCEEDED");
+                assertEquals(1, json.readTree(api(alice, path + "/audit", null, 200)).get("calls").asInt());
+            } else if (!mode.equals("CANCEL")) {
+                awaitTask(alice, run, "QUEUED");
+                api(alice, path + "/cancel", "{}", 204);
+            }
+            assertEquals(404, revisionRequest(bob, path + "/events", null, 0).statusCode());
+            var events = revisionRequest(alice, path + "/events", null, 1).body();
+            assertFalse(events.contains("private-") || events.contains("WAITING_USER"));
+            assertTrue(events.contains(failed ? "FAILED" : mode.equals("SYNC") ? "SUCCEEDED" : "CANCELLED"), events);
+        }
+    }
+
+    @Test
+    void milestoneTwoTimersAndSignals() throws Exception {
+        var alice = jwt("timers", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var agent = publishTaskAgent(alice, "timers");
+        var task = configured(alice, agent, """
+                {"waitType":"USER_INPUT","correlation":"early","cron":"0 0 0 * * *",
+                 "timezone":"Asia/Shanghai","misfire":"ONCE"}
+                """);
+        var json = JsonMapper.builder().build();
+        var detail = json.readTree(api(alice, task, null, 200));
+        var due = Instant.parse(detail.get("nextFireAt").asString());
+        assertEquals(16, due.atZone(java.time.ZoneOffset.UTC).getHour());
+        api(alice, "signals", "{\"correlation\":\"early\"}", 202);
+        waits.deliver();
+        var now = due.plusSeconds(86410);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> timers.fire(now));
+            timers.fire(now);
+            first.get();
+        }
+        var id = Long.parseLong(detail.get("id").asString());
+        var owner = tasks.findById(id).orElseThrow().getOwnerId();
+        var run = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, id, "CRON:" + due).orElseThrow();
+        assertEquals(ExecutionState.WAITING_EVENT, run.getState());
+        var revision = detail.get("version").asLong();
+        assertEquals(204, revisionRequest(alice, task + "/pause", "{}", revision).statusCode());
+        assertEquals(409, revisionRequest(alice, task + "/activate", "{}", revision).statusCode());
+        assertTrue(waits.resume());
+        assertFalse(waits.resume());
+        awaitTask(alice, run.getId(), "QUEUED");
+        api(alice, "runs/" + run.getId() + "/cancel", "{}", 204);
+        assertEquals(204, revisionRequest(alice, task + "/activate", "{}", revision + 1).statusCode());
+        assertEquals(1, json.readTree(api(alice, "tasks?state=ACTIVE&limit=1", null, 200)).size());
+        var second = enqueue(alice, task + "/runs", "second", "input");
+        assertFalse(waits.resume());
+        var wait = subscriptions.findByOwnerIdAndRunId(owner, second).orElseThrow();
+        wait.setExpiresAt(Instant.now().minusSeconds(1));
+        subscriptions.saveAndFlush(wait);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var timeout = pool.submit(waits::resume);
+            api(alice, "runs/" + second + "/cancel", "{}", 204);
+            timeout.get();
+        }
+        assertFalse(waits.resume());
+        var terminal = outbox.findTop100ByOwnerIdAndRunIdAndEventNoGreaterThanOrderByEventNo(owner, second, 1);
+        assertEquals(1, terminal.size());
+        assertTrue(java.util.Set.of("FAILED", "CANCELLED").contains(terminal.getFirst().getKind()));
+        assertEquals(204, revisionRequest(alice, task + "/pause", "{}", revision + 2).statusCode());
+
+        var skipped = configured(alice, agent, """
+                {"cron":"0 0 0 * * *","timezone":"Asia/Shanghai"}
+                """);
+        var original = json.readTree(api(alice, skipped, null, 200));
+        try (var other = workerApp(false)) {
+            other.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class).fire(now);
+        }
+        assertTrue(runs.findByOwnerIdAndTaskIdAndTriggerKey(owner,
+                Long.valueOf(original.get("id").asString()), "CRON:" + due).isEmpty());
+        assertTrue(Instant.parse(json.readTree(api(alice, skipped, null, 200)).get("nextFireAt").asString()).isAfter(now));
+        assertEquals(204, revisionRequest(alice, skipped + "/pause", "{}", original.get("version").asLong()).statusCode());
+    }
+
+
+    @Test
+    void milestoneTwoDeliveryAndRetry() throws Exception {
+        var alice = jwt("delivery", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var agent = publishTaskAgent(alice, "delivery");
+        var run = enqueue(alice, manualPath(alice, agent, 50000), "first", "private-delivery");
+        var owner = runs.findById(run).orElseThrow().getOwnerId();
+        transactions.executeWithoutResult(tx -> {
+            var row = runs.findById(run).orElseThrow();
+            row.setState(ExecutionState.FAILED);
+            runs.saveAndFlush(row);
+            assertEquals(2, outbox.findTop100ByOwnerIdAndRunIdAndEventNoGreaterThanOrderByEventNo(owner, run, 0).size());
+            tx.setRollbackOnly();
+        });
+        var messages = outbox.findTop100ByOwnerIdAndRunIdAndEventNoGreaterThanOrderByEventNo(owner, run, 0);
+        assertEquals(1, messages.size());
+        // 模拟消息已消费但投递确认丢失，重新投递不产生第二条消费记录。
+        for (int i = 0; i < 10; i++) waits.deliver();
+        var event = outbox.findById(messages.getFirst().getId()).orElseThrow();
+        assertTrue(event.isDelivered());
+        event.setDelivered(false);
+        outbox.saveAndFlush(event);
+        waits.deliver();
+        assertEquals(1, inbox.findByConsumerAndEventIdIn("wait", java.util.List.of(event.getId())).size());
+        var attempt = leases.claim("delivery", 60).orElseThrow();
+        assertEquals(run, attempt.runId());
+        assertTrue(leases.finish(attempt, new StepOutcome(ExecutionState.FAILED, null, null, "TEST")));
+        var retry = "runs/" + run + "/retry";
+        var next = api(alice, retry, "{}", 202);
+        assertEquals(next, api(alice, retry, "{}", 202));
+        awaitTask(alice, run, "FAILED");
+        var replay = "runs/" + run + "/events";
+        var stream = revisionRequest(alice, replay, null, 0).body();
+        assertEquals(1, stream.split("FAILED", -1).length - 1);
+        assertFalse(stream.contains("private-delivery"));
+        outbox.delete(event);
+        assertTrue(revisionRequest(alice, replay, null, 0).body().contains("snapshot"));
+        var successor = leases.claim("successor", 60).orElseThrow();
+        assertTrue(next.contains(Long.toString(successor.runId())));
+        assertTrue(leases.finish(successor, new StepOutcome(ExecutionState.SUCCEEDED, "ok", null, null)));
+        var dependent = configured(alice, agent, """
+                {"waitType":"TASK_COMPLETED","correlation":"%d"}
+                """.formatted(successor.runId()));
+        var waiting = enqueue(alice, dependent + "/runs", "dependent", "input");
+        waits.deliver();
+        assertTrue(waits.resume());
+        awaitTask(alice, waiting, "QUEUED");
+        api(alice, "runs/" + waiting + "/cancel", "{}", 204);
     }
 
     private String manualPath(String token, String agent, int budget) throws Exception {

@@ -12,6 +12,12 @@ public interface CapabilityDispatcher {
     /** 筛选有效且仍有额度的授权。 */
     List<GrantedCapability> catalog();
 
+    /** 后台按已锁定任务的账户校验能力，不依赖 HTTP 身份。 */
+    List<GrantedCapability> catalogFor(long owner);
+
+    /** 开通仅可经审批网关使用的模拟写权限。 */
+    GrantedCapability enableMockWrite();
+
     /** 为本地模拟天气创建或复用只读权限。 */
     GrantedCapability enableMockWeather();
 

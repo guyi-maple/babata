@@ -22,6 +22,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.ZoneId;
+import org.springframework.scheduling.support.CronExpression;
+import cc.guyimaple.project.babata.common.OffsetPage;
+import cc.guyimaple.project.babata.domain.task.TaskOptions;
+import cc.guyimaple.project.babata.task.service.TaskMaintenance;
+import cc.guyimaple.project.babata.task.service.WaitService;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -32,7 +38,8 @@ import java.util.stream.Collectors;
 /** 将手动任务的一次触发原子地转换为固定版本的单步计划。 */
 @RequiredArgsConstructor
 @Transactional
-public class ManualTaskServiceImpl implements ManualTaskService {
+public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance {
+    private final WaitService waits;
     private static final Set<ExecutionState> TERMINAL = Set.of(
             ExecutionState.SUCCEEDED, ExecutionState.FAILED, ExecutionState.CANCELLED);
     private static final String MANUAL = "MANUAL";
@@ -52,19 +59,25 @@ public class ManualTaskServiceImpl implements ManualTaskService {
 
     /** 校验目标和已发布版本后，同时创建任务与唯一的手动触发器。 */
     @Override
-    public long create(long agentId, String objective, long tokenBudget) {
+    public long create(long agentId, String objective, long tokenBudget, TaskOptions options) {
         if (tokenBudget < 1 || tokenBudget > 131072) throw new IllegalArgumentException();
         if (agentId <= 0 || objective == null || objective.isBlank() || objective.length() > 2000) {
             throw new IllegalArgumentException();
         }
         var owner = owners.currentId();
-        published(owner, agentId);
+        var agent = published(owner, agentId);
+        var policy = new HashMap<String, Object>();
+        policy.put("timeoutSeconds", 3600);
+        policy.put("tokenBudget", Math.toIntExact(tokenBudget));
+        policy.put("allowOverlap", false);
+        policy.put("autonomy", "L1");
+        var timer = configure(options, policy, agent);
         var task = new TaskEntity();
         task.setOwnerId(owner);
         task.setObjective(objective);
         task.setExecutorRef(AGENT + agentId);
         task.setState(TaskState.DRAFT.transitionTo(TaskState.ACTIVE));
-        task.setPolicySnapshot(Map.of("timeoutSeconds", 3600, "allowOverlap", false, "tokenBudget", tokenBudget));
+        task.setPolicySnapshot(policy);
         task.setTriggerVersion(1);
         tasks.save(task);
 
@@ -74,6 +87,11 @@ public class ManualTaskServiceImpl implements ManualTaskService {
         trigger.setType(MANUAL);
         trigger.setEnabled(true);
         triggers.save(trigger);
+        if (timer != null) {
+            timer.setOwnerId(owner);
+            timer.setTaskId(task.getId());
+            triggers.save(timer);
+        }
         return task.getId();
     }
 
@@ -84,7 +102,12 @@ public class ManualTaskServiceImpl implements ManualTaskService {
                 || text == null || text.isBlank() || text.length() > 32000) throw new IllegalArgumentException();
         var owner = owners.currentId();
         var task = tasks.findLockedByOwnerIdAndId(owner, taskId).orElseThrow();
-        var triggerKey = MANUAL + ":" + key;
+        return launch(task, MANUAL + ":" + key, text, Instant.now(), false);
+    }
+
+    private long launch(TaskEntity task, String triggerKey, String text, Instant now, boolean overlap) {
+        var owner = task.getOwnerId();
+        var taskId = task.getId();
         var hash = fingerprint(text);
         // 先重放历史结果，避免新发布、暂停或权限变化导致同键重试另建运行。
         var existing = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, taskId, triggerKey);
@@ -96,20 +119,25 @@ public class ManualTaskServiceImpl implements ManualTaskService {
         if (task.getState() != TaskState.ACTIVE || !task.getExecutorRef().startsWith(AGENT)
                 || triggers.findByOwnerIdAndTaskIdAndType(owner, taskId, MANUAL)
                         .filter(TaskTriggerEntity::isEnabled).isEmpty()
-                || runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner, taskId, TERMINAL).isPresent()) {
+                || !overlap && runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner, taskId, TERMINAL).isPresent()) {
             throw new TaskConflict();
         }
 
         var agent = published(owner, Long.parseLong(task.getExecutorRef().substring(AGENT.length())));
+        // 新发布版本可能移除了写权限，必须在保存运行前拒绝。
+        if (task.getPolicySnapshot().containsKey("target") && !agent.getCapabilityRefs().contains("mock.write@1"))
+            throw new TaskConflict();
         var executor = task.getExecutorRef() + "@" + agent.getId();
         var snapshot = snapshot(task, agent, executor);
-        var now = Instant.now();
         var run = new TaskRunEntity();
         run.setOwnerId(owner);
         run.setTaskId(taskId);
         run.setTriggerKey(triggerKey);
         run.setRequestHash(hash);
-        run.setState(ExecutionState.QUEUED);
+        // 初始化即进入等待状态，避免出现可被其他实例提前领取的窗口。
+        var policy = task.getPolicySnapshot();
+        run.setState(policy.containsKey("target") ? ExecutionState.WAITING_USER
+                : policy.containsKey("waitType") ? ExecutionState.WAITING_EVENT : ExecutionState.QUEUED);
         run.setVersionSnapshot(snapshot);
         run.setPlanVersion(1);
         run.setTokenBudget(((Number) task.getPolicySnapshot().getOrDefault("tokenBudget", 131072)).longValue());
@@ -133,7 +161,7 @@ public class ManualTaskServiceImpl implements ManualTaskService {
         // 已发布引用包含能力版本；批量校验当前授权，不将授权本身复制成永久权限。
         var refs = agent.getCapabilityRefs();
         if (!refs.isEmpty()) {
-            var allowed = capabilities.catalog().stream()
+            var allowed = capabilities.catalogFor(owner).stream()
                     .map(c -> c.descriptor().code() + "@" + c.descriptor().version()).collect(Collectors.toSet());
             if (!allowed.containsAll(refs)) throw new java.util.NoSuchElementException();
         }
@@ -161,11 +189,128 @@ public class ManualTaskServiceImpl implements ManualTaskService {
         step.setExecutorRef(executor);
         step.setInput(Map.of("text", text));
         step.setDueAt(now);
-        step.setStatus(ExecutionState.QUEUED);
+        waits.register(run, step);
+        step.setStatus(run.getState());
         steps.save(step);
 
         // 初始检查点只引用已持久化的输入，尚未领取时没有尝试或框架状态。
         checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
+    }
+
+    private TaskTriggerEntity configure(TaskOptions options, Map<String, Object> policy, AgentVersionEntity agent) {
+        if (options == null) return null;
+        if (options.target() != null) {
+            if (options.target().isBlank() || options.target().length() > 256 || options.waitType() != null
+                    || !agent.getCapabilityRefs().contains("mock.write@1")) throw new IllegalArgumentException();
+            var mode = options.mode() == null ? "SYNC" : options.mode();
+            if (!Set.of("SYNC", "ASYNC", "TIMEOUT", "CANCEL").contains(mode)) throw new IllegalArgumentException();
+            policy.put("target", options.target());
+            policy.put("mode", mode);
+        } else if (options.mode() != null) throw new IllegalArgumentException();
+        if (options.waitType() != null) {
+            if (!Set.of("USER_INPUT", "TASK_COMPLETED").contains(options.waitType())
+                    || options.correlation() == null || options.correlation().isBlank()
+                    || options.correlation().length() > 128) throw new IllegalArgumentException();
+            policy.put("waitType", options.waitType());
+            policy.put("correlation", options.correlation());
+        } else if (options.correlation() != null) throw new IllegalArgumentException();
+        if (options.cron() == null) {
+            if (options.timezone() != null || options.misfire() != null || options.reentry() != null)
+                throw new IllegalArgumentException();
+            return null;
+        }
+        if (options.timezone() == null || !ZoneId.getAvailableZoneIds().contains(options.timezone()))
+            throw new IllegalArgumentException();
+        var timer = new TaskTriggerEntity();
+        timer.setEnabled(true);
+        timer.setType("CRON");
+        timer.setSchedule(options.cron());
+        timer.setTimezone(options.timezone());
+        if (options.misfire() != null) timer.setMisfire(options.misfire());
+        if (options.reentry() != null) timer.setReentry(options.reentry());
+        if (!Set.of("SKIP", "ONCE").contains(timer.getMisfire())
+                || !Set.of("SKIP", "ALLOW").contains(timer.getReentry())) throw new IllegalArgumentException();
+        timer.setNextFireAt(next(timer, Instant.now()));
+        policy.put("cron", timer.getSchedule());
+        policy.put("timezone", timer.getTimezone());
+        policy.put("misfire", timer.getMisfire());
+        policy.put("allowOverlap", "ALLOW".equals(timer.getReentry()));
+        return timer;
+    }
+
+    private Instant next(TaskTriggerEntity timer, Instant now) {
+        var next = CronExpression.parse(timer.getSchedule()).next(now.atZone(ZoneId.of(timer.getTimezone())));
+        if (next == null) throw new IllegalArgumentException();
+        return next.toInstant();
+    }
+
+    /** 先推进到当前时刻之后，漏掉多个周期最多补一次。允许正常轮询延迟五秒。 */
+    @Override
+    public void fire(Instant now) {
+        var timer = triggers.findFirstByEnabledTrueAndNextFireAtLessThanEqualOrderByNextFireAtAscId(now).orElse(null);
+        if (timer == null) return;
+        var task = tasks.findLockedByOwnerIdAndId(timer.getOwnerId(), timer.getTaskId()).orElseThrow();
+        var due = timer.getNextFireAt();
+        timer.setNextFireAt(next(timer, now));
+        if (task.getState() != TaskState.ACTIVE || due.plusSeconds(5).isBefore(now)
+                && !"ONCE".equals(timer.getMisfire())) return;
+        try {
+            launch(task, "CRON:" + due, task.getObjective(), now, "ALLOW".equals(timer.getReentry()));
+        } catch (TaskConflict | java.util.NoSuchElementException blocked) {
+            // 已有运行或配置失效时跳过本次触发，不阻塞其他任务。
+        }
+    }
+
+    /** 仅允许重试未执行写操作的失败任务，同一失败记录只生成一个后继。 */
+    @Override
+    public long retry(long runId) {
+        var owner = owners.currentId();
+        var old = runs.findByOwnerIdAndId(owner, runId).orElseThrow();
+        var task = tasks.findLockedByOwnerIdAndId(owner, old.getTaskId()).orElseThrow();
+        if (old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
+            throw new TaskConflict();
+        var original = steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(
+                owner, runId, old.getPlanVersion(), "main").orElseThrow();
+        return launch(task, "RETRY:" + runId, (String) original.getInput().get("text"), Instant.now(), false);
+    }
+
+    /** 按账户和状态稳定分页，不加载执行输入。 */
+    @Override
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> list(TaskState state, int limit, int offset) {
+        return tasks.findByOwnerIdAndStateInOrderById(owners.currentId(),
+                state == null ? List.of(TaskState.values()) : List.of(state), new OffsetPage(limit, offset))
+                .stream().map(this::view).toList();
+    }
+
+    private Map<String, Object> view(TaskEntity task) {
+        return Map.of("id", task.getId().toString(), "objective", task.getObjective(), "state", task.getState(),
+                "version", task.getVersion(), "executor", task.getExecutorRef(), "policy", task.getPolicySnapshot());
+    }
+
+    /** 返回指定任务和下一触发时刻。 */
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> detail(long id) {
+        var owner = owners.currentId();
+        var result = new HashMap<>(view(tasks.findByOwnerIdAndId(owner, id).orElseThrow()));
+        triggers.findByOwnerIdAndTaskIdAndType(owner, id, "CRON").ifPresent(t -> result.put("nextFireAt", t.getNextFireAt()));
+        return result;
+    }
+
+    /** 只影响未来触发，恢复时跳过暂停期间的所有周期。 */
+    @Override
+    public void change(long id, long version, TaskState target) {
+        var owner = owners.currentId();
+        var timer = triggers.findLockedByOwnerIdAndTaskIdAndType(owner, id, "CRON");
+        var task = tasks.findLockedByOwnerIdAndId(owner, id).orElseThrow();
+        if (task.getVersion() != version || task.getState() == target
+                || !Set.of(TaskState.ACTIVE, TaskState.PAUSED).contains(task.getState())) throw new TaskConflict();
+        task.setState(target);
+        timer.ifPresent(t -> {
+            t.setEnabled(target == TaskState.ACTIVE);
+            if (t.isEnabled()) t.setNextFireAt(next(t, Instant.now()));
+        });
     }
 
     private String fingerprint(String text) {

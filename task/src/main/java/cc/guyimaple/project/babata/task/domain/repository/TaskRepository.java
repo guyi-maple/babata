@@ -6,9 +6,15 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;
+import java.util.List;
+import org.springframework.data.domain.Pageable;
+import cc.guyimaple.project.babata.domain.task.TaskState;
 
 /** 负责 task 表的账户隔离查询。 */
 public interface TaskRepository extends JpaRepository<TaskEntity, Long> {
+    /** 按账户和状态分页，标识作为稳定排序键。 */
+    List<TaskEntity> findByOwnerIdAndStateInOrderById(Long owner, List<TaskState> states, Pageable page);
+
     /** 按账户锁定任务，使同一任务的幂等检查和启动串行提交。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<TaskEntity> findLockedByOwnerIdAndId(Long ownerId, Long id);

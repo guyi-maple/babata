@@ -19,6 +19,8 @@ public class TaskTriggerEntity extends SuperEntity {
     private Long taskId;
     private String type;
     private String schedule;
+    private String misfire = "SKIP";
+    private String reentry = "SKIP";
     private String timezone;
     private Instant nextFireAt;
     private boolean enabled;

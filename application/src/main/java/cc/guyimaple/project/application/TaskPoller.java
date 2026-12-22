@@ -9,6 +9,20 @@ import org.springframework.scheduling.annotation.Scheduled;
 final class TaskPoller {
     private final StepWorker worker;
 
+    private final cc.guyimaple.project.babata.task.service.TaskMaintenance timers;
+    private final cc.guyimaple.project.babata.task.service.WaitService waits;
+    private final java.time.Clock clock;
+
+    @Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")
+    void maintain() {
+        timers.fire(clock.instant());
+        waits.deliver();
+        // 每条订阅独立提交，限制每轮耗时。
+        for (int i = 0; i < 32; i++) {
+            if (!waits.resume()) break;
+        }
+    }
+
     @Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")
     void poll() {
         worker.poll();

@@ -105,7 +105,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
 
     private static boolean safe(TaskRunEntity run) {
         return run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs
-                && refs.stream().allMatch("mock.weather@1"::equals);
+                && refs.stream().allMatch(Set.of("mock.weather@1", "mock.write@1")::contains);
     }
 
     private static void move(TaskRunEntity run, TaskStepEntity step, ExecutionState target, String reason) {

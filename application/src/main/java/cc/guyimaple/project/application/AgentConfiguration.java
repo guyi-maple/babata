@@ -48,7 +48,8 @@ class AgentConfiguration {
             // 没有工具引用时跳过授权查询，其余情况一次读取目录并按引用顺序装配。
             if (refs.isEmpty()) return List.of();
             var grants = dispatcher.catalog();
-            return refs.stream().<ToolCallback>map(ref -> new GrantedToolCallback(
+            // 写权限仅用于持久任务的审批网关，不能成为模型直接调用的工具。
+            return refs.stream().filter(ref -> !"mock.write@1".equals(ref)).<ToolCallback>map(ref -> new GrantedToolCallback(
                     grants.stream().filter(g -> reference(g).equals(ref)).findFirst().orElseThrow(), dispatcher)).toList();
         });
     }

@@ -28,6 +28,12 @@ public class CapabilityController {
         return dispatcher.enableMockWeather();
     }
 
+    /** 为当前用户开通仍需逐次审批的本地模拟写权限。 */
+    @PostMapping("/mock-write/enable")
+    public GrantedCapability enableMockWrite() {
+        return dispatcher.enableMockWrite();
+    }
+
     /** 传入能力、授权、幂等键及输入并返回调用结果。 */
     @PostMapping("/{id}/invoke")
     public InvocationResult invoke(@PathVariable("id") Long id, @RequestParam("grantId") Long grantId,

@@ -19,6 +19,8 @@ import java.util.Map;
 @EntityListeners(AuditListener.class)
 @Table(name = "task_run")
 public class TaskRunEntity extends SuperEntity {
+    @Column(insertable = false, updatable = false)
+    private long eventNo;
     private Long ownerId;
     private long tokenBudget = 131072;
     private long reservedTokens;

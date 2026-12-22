@@ -106,7 +106,7 @@ pnpm dev
 - 网络错误、超时、限流默认最多尝试 3 次（含首次）。退避上限从 1 秒开始逐次翻倍，最高 60 秒，实际等待时间在上限的 50% 到 100% 之间随机选取。重试保留原截止时间和余额。权限、配置、预算错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
 - 执行中取消由 Worker 定期检查并中断模型流。取消或失败后，可在步骤的 `partialText` 查看最近保存的未确认文本，最多 32000 个 Java 字符。运行的 `text` 只包含已确认结果。
 - 创建任务可传整数 `tokenBudget`，每次新运行可用 1 到 131072 Token，默认 131072。每轮请求以消息 UTF-8 长度、消息开销和生成上限预估额度，未指定生成上限时使用 4096。提供方报告的实际用量计入 `usedTokens`，没有报告的请求保留在 `reservedTokens`。这是调用前的估算，无法保证上游最终账单不超过估算。
-- 以下参数对共享同一数据库的实例应保持一致。并发按有效租约计算。单个任务固定不重入。
+- 以下参数对共享同一数据库的实例应保持一致。并发按有效租约计算。手动启动禁止重入，定时触发可显式允许多个运行排队。
 
 |参数|默认值|含义|
 |---|---:|---|
@@ -114,6 +114,22 @@ pnpm dev
 |`babata.tasks.owner-limit`|3|单账户活跃步骤数|
 |`babata.tasks.model-limit`|2|单模型配置活跃步骤数|
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
+
+### 里程碑二　可靠等待、审批和定时触发
+
+以下路径相对 `/api/v1`。创建任务时可在原请求中添加 `options` 对象。单步计划可以设置一个前置条件，可同时配置定时器。
+
+|用途|options 示例|行为|
+|---|---|---|
+|定时| `{"cron":"0 0 9 * * MON-FRI","timezone":"Asia/Shanghai","misfire":"ONCE"}` |Spring 六字段 Cron，定时输入使用 objective。超过 5 秒视为漏触发，默认 SKIP，ONCE 只补一次。reentry 默认 SKIP，ALLOW 允许重叠排队，执行仍受任务并发限制。|
+|等待用户| `{"waitType":"USER_INPUT","correlation":"request-1"}` |POST `/signals`，正文 `{"correlation":"request-1"}`。每条信号只消费一次，允许提前提交。|
+|等待成功| `{"waitType":"TASK_COMPLETED","correlation":"301"}` |同账户运行 301 成功后恢复。|
+|模拟写入| `{"target":"demo-box","mode":"TIMEOUT"}` |先 POST `/capabilities/mock-write/enable`，再发布引用 `mock.write@1` 的 Agent。可选 SYNC（默认）、ASYNC、TIMEOUT、CANCEL。审批通过前调用次数为零。|
+
+1. GET `/tasks?state=ACTIVE&limit=20` 或 `/approvals?status=PENDING&limit=20`，使用响应头 X-Next-Cursor 翻页。GET `/tasks/{id}` 读取 ETag，作为 If-Match 传给 POST `/tasks/{id}/pause` 或 `/tasks/{id}/activate`。恢复时跳过暂停期间的周期。
+2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标、授权和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。批准后后台复核授权。TIMEOUT 先进入 WAITING_EVENT，再按调用号查询本地回执。审计中的 calls 记录实际模拟调用次数。
+3. GET `/runs/{id}/events` 接收状态 SSE。终态或 25 秒后关闭，非终态重连时携带 Last-Event-ID。保留范围外返回 snapshot。POST `/runs/{id}/retry` 为无写入的失败任务创建唯一后继，按当前发布版本和新运行预算执行，保留原运行。自动重试仍沿用原预算。
+4. JDK 21 和可用的 Testcontainers 环境下运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneTwo*' -Dsurefire.failIfNoSpecifiedTests=false`。测试只使用临时 PostgreSQL 和本地模拟服务。
 
 ### 里程碑一演示
 

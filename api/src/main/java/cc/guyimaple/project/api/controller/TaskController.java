@@ -4,6 +4,15 @@ import cc.guyimaple.project.babata.domain.task.RunStatus;
 import cc.guyimaple.project.babata.domain.task.StepStatus;
 import cc.guyimaple.project.babata.domain.task.service.ManualTaskService;
 import lombok.RequiredArgsConstructor;
+import cc.guyimaple.project.babata.domain.task.TaskOptions;
+import cc.guyimaple.project.babata.domain.task.TaskState;
+import cc.guyimaple.project.babata.domain.task.RunUpdate;
+import cc.guyimaple.project.babata.domain.task.service.RunControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
+import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,6 +26,8 @@ import tools.jackson.databind.JsonNode;
 @RequiredArgsConstructor
 public class TaskController {
     private final ManualTaskService service;
+    private final RunControl control;
+    private final ObjectMapper json;
 
     /** 绑定当前账户内的已发布智能体，返回启用的手动任务标识。 */
     @PostMapping("/tasks")
@@ -26,12 +37,13 @@ public class TaskController {
         if (body.has("tokenBudget") && (!budget.isIntegralNumber() || !budget.canConvertToLong())) {
             throw new IllegalArgumentException();
         }
-        if (body.size() != (body.has("tokenBudget") ? 3 : 2)
+        if (body.size() != (body.has("tokenBudget") ? 3 : 2) + (body.has("options") ? 1 : 0)
+                || body.has("options") && !body.get("options").isObject()
                 || !body.path("agentId").isString() || !body.path("objective").isString()) {
             throw new IllegalArgumentException();
         }
         long id = service.create(id(body.get("agentId").asString()), body.get("objective").asString(),
-                budget.asLong(131072));
+                budget.asLong(131072), body.has("options") ? json.treeToValue(body.get("options"), TaskOptions.class) : null);
         return Map.of("id", Long.toString(id));
     }
 
@@ -55,6 +67,99 @@ public class TaskController {
     @GetMapping("/runs/{id}/steps")
     public List<StepStatus> steps(@PathVariable("id") String runId) {
         return service.steps(id(runId));
+    }
+
+
+    /** 按状态和游标列出所属账户任务。 */
+    @GetMapping("/tasks")
+    public ResponseEntity<List<Map<String, Object>>> list(@RequestParam Map<String, String> params) {
+        var state = params.containsKey("state") ? TaskState.valueOf(params.get("state")) : null;
+        return ApiPage.read(params, (limit, offset) -> service.list(state, limit, offset));
+    }
+
+    /** 返回任务配置并提供后续修改所需的版本标签。 */
+    @GetMapping("/tasks/{id}")
+    public ResponseEntity<Map<String, Object>> detail(@PathVariable("id") String task) {
+        var result = service.detail(id(task));
+        return ResponseEntity.ok().eTag("\"" + result.get("version") + "\"").body(result);
+    }
+
+    /** 按修订号暂停未来触发，保留进行中的运行。 */
+    @PostMapping("/tasks/{id}/pause")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void pause(@PathVariable("id") String task, @RequestHeader("If-Match") String revision) {
+        service.change(id(task), version(revision), TaskState.PAUSED);
+    }
+
+    /** 按修订号重新启用任务。 */
+    @PostMapping("/tasks/{id}/activate")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void activate(@PathVariable("id") String task, @RequestHeader("If-Match") String revision) {
+        service.change(id(task), version(revision), TaskState.ACTIVE);
+    }
+
+    /** 返回安全重试的后继运行地址。 */
+    @PostMapping("/runs/{id}/retry")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String, String> retry(@PathVariable("id") String run) {
+        var next = service.retry(id(run));
+        return Map.of("runId", Long.toString(next), "statusUrl", "/api/v1/runs/" + next);
+    }
+
+    /** 提交本人输入信号，允许早于订阅到达。 */
+    @PostMapping("/signals")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void signal(@RequestBody JsonNode body) {
+        if (body.size() != 1 || !body.path("correlation").isString()) throw new IllegalArgumentException();
+        control.signal(body.get("correlation").asString());
+    }
+
+    /** 分页列出指定状态的审批，默认只显示待决定记录。 */
+    @GetMapping("/approvals")
+    public ResponseEntity<List<Map<String, Object>>> approvals(@RequestParam Map<String, String> params) {
+        return ApiPage.read(params, (limit, offset) ->
+                control.approvals(params.getOrDefault("status", "PENDING"), limit, offset));
+    }
+
+    /** 禁止携带替换参数，只接受原始摘要和明确的布尔决定。 */
+    @PostMapping("/approvals/{id}/decision")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void decide(@PathVariable("id") String approval, @RequestHeader("If-Match") String revision,
+                       @RequestBody JsonNode body) {
+        if (body.size() != 2 || !body.path("payloadHash").isString() || !body.path("approved").isBoolean())
+            throw new IllegalArgumentException();
+        control.decide(id(approval), version(revision), body.get("payloadHash").asString(), body.get("approved").asBoolean());
+    }
+
+    /** 查询调用前的审批原文及调用后的回执。 */
+    @GetMapping("/runs/{id}/audit")
+    public Map<String, Object> audit(@PathVariable("id") String run) {
+        return control.audit(id(run));
+    }
+
+    /** 逐批读取脱敏事件，短连接结束后客户端使用最后序号重连。 */
+    @GetMapping(value = "/runs/{id}/events", produces = "text/event-stream")
+    public Flux<ServerSentEvent<RunUpdate>> events(@PathVariable("id") String run,
+            @RequestHeader(value = "Last-Event-ID", defaultValue = "0") long last) {
+        if (last < 0) throw new IllegalArgumentException();
+        var read = control.stream(id(run));
+        var cursor = new java.util.concurrent.atomic.AtomicLong(last);
+        // 数据库访问移到阻塞调度器，连接断开即取消下一轮查询。
+        return Flux.defer(() -> Flux.fromIterable(read.apply(cursor.get())))
+                .subscribeOn(Schedulers.boundedElastic())
+                .repeatWhen(done -> done.delayElements(java.time.Duration.ofMillis(500)))
+                .take(java.time.Duration.ofSeconds(25))
+                .takeUntil(e -> java.util.Set.of("SUCCEEDED", "FAILED", "CANCELLED").contains(e.state()))
+                .map(e -> {
+                    cursor.set(e.sequence());
+                    return ServerSentEvent.builder(e).id(Long.toString(e.sequence()))
+                            .event(e.snapshot() ? "snapshot" : "state").build();
+                });
+    }
+
+    private long version(String value) {
+        if (!value.matches("\"[0-9]+\"|[0-9]+")) throw new IllegalArgumentException();
+        return Long.parseLong(value.replace("\"", ""));
     }
 
     private long id(String value) {

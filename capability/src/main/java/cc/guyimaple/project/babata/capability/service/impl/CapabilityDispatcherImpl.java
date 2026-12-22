@@ -30,6 +30,8 @@ import java.util.List;
 /** 在同一事务中完成本地只读能力的授权、扣额和结果保存。 */
 public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final CapabilityDescriptor WRITE = new CapabilityDescriptor("mock.write", 1,
+            "审批后模拟写入", JSON.readTree("{\"type\":\"object\"}"), JSON.readTree("{\"type\":\"object\"}"));
     private static final String SCOPE = "mock.weather.read";
     private final AccountRepository accounts;
     private final CapabilityRepository capabilities;
@@ -64,16 +66,32 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     /** 定位内置能力并筛除过期、撤销或耗尽的授权。 */
     @Override
     public List<GrantedCapability> catalog() {
-        var owner = owners.currentId();
-        return capabilities.findByOwnerIdAndCodeAndVersionNo(owner, descriptor.code(), descriptor.version())
-                .map(capability -> available(owner, capability.getId())).orElseGet(List::of);
+        return catalogFor(owners.currentId());
     }
 
-    private List<GrantedCapability> available(Long owner, Long id) {
-        // 当前仅开放内置天气能力，一次加载该资源的授权后筛选剩余额度。
+    /** 目录按版本区分只读回调和必须审批的写入授权。 */
+    @Override
+    public List<GrantedCapability> catalogFor(long owner) {
+        return java.util.stream.Stream.concat(available(owner, descriptor).stream(), available(owner, WRITE).stream()).toList();
+    }
+
+    private List<GrantedCapability> available(Long owner, CapabilityDescriptor descriptor) {
+        return capabilities.findByOwnerIdAndCodeAndVersionNo(owner, descriptor.code(), descriptor.version())
+                .map(capability -> available(owner, capability.getId(), descriptor)).orElseGet(List::of);
+    }
+
+    private List<GrantedCapability> available(Long owner, Long id, CapabilityDescriptor descriptor) {
+        // 一次加载该资源的授权后筛选剩余额度。
         return grants.findByOwnerIdAndResourceId(owner, id).stream()
-                .filter(grant -> active(grant, id) && grant.getUsedCalls() < grant.getMaxCalls())
+                .filter(grant -> (descriptor == WRITE ? validWrite(grant, id) : active(grant, id)) && grant.getUsedCalls() < grant.getMaxCalls())
                 .map(grant -> new GrantedCapability(id, grant.getId(), descriptor)).toList();
+    }
+
+    private boolean validWrite(PermissionGrantEntity grant, Long id) {
+        return grant.getResourceId().equals(id) && "mock.write".equals(grant.getScope())
+                && "local".equals(grant.getOrigin()) && "private".equals(grant.getDataScope())
+                && "REQUIRED".equals(grant.getApprovalMode()) && grant.getRevokedAt() == null
+                && grant.getExpiresAt().isAfter(Instant.now());
     }
 
     private boolean active(PermissionGrantEntity grant, Long id) {
@@ -87,6 +105,17 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     @Transactional
     @Override
     public GrantedCapability enableMockWeather() {
+        return enable(descriptor);
+    }
+
+    /** 锁定账户并复用仍有额度的模拟写权限。 */
+    @Transactional
+    @Override
+    public GrantedCapability enableMockWrite() {
+        return enable(WRITE);
+    }
+
+    private GrantedCapability enable(CapabilityDescriptor descriptor) {
         var owner = owners.currentId();
         // 能力尚不存在时没有可锁的能力行，锁住账户以避免重复开通。
         accounts.findLockedById(owner).orElseThrow();
@@ -99,15 +128,15 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
                     return capabilities.save(created);
                 });
         var id = capability.getId();
-        var existing = available(owner, id);
+        var existing = available(owner, id, descriptor);
         if (!existing.isEmpty()) return existing.getFirst();
         var grant = new PermissionGrantEntity();
         grant.setOwnerId(owner);
         grant.setResourceId(id);
-        grant.setScope(SCOPE);
+        grant.setScope(descriptor == WRITE ? "mock.write" : SCOPE);
         grant.setOrigin("local");
-        grant.setDataScope("public");
-        grant.setApprovalMode("READ_ONLY");
+        grant.setDataScope(descriptor == WRITE ? "private" : "public");
+        grant.setApprovalMode(descriptor == WRITE ? "REQUIRED" : "READ_ONLY");
         grant.setExpiresAt(Instant.now().plusSeconds(3600));
         grant.setMaxCalls(20);
         return new GrantedCapability(id, grants.save(grant).getId(), descriptor);

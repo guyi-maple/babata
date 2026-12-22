@@ -11,7 +11,8 @@ public enum ExecutionState {
             case QUEUED -> next == RUNNING || next == CANCELLED || next == FAILED;
             case RUNNING -> next == WAITING_EVENT || next == WAITING_USER || next == RETRY_WAIT
                     || next == CANCEL_REQUESTED || next == SUCCEEDED || next == FAILED;
-            case WAITING_EVENT, WAITING_USER, RETRY_WAIT -> next == QUEUED || next == CANCELLED || next == FAILED;
+            case WAITING_USER -> next == WAITING_EVENT || next == QUEUED || next == CANCELLED || next == FAILED;
+            case WAITING_EVENT, RETRY_WAIT -> next == QUEUED || next == CANCELLED || next == FAILED;
             case CANCEL_REQUESTED -> next == CANCELLED;
             case SUCCEEDED, FAILED, CANCELLED -> false;
         };

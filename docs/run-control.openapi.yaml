@@ -1,13 +1,21 @@
 openapi: 3.0.3
 info:
   title: Babata 运行控制
-  version: 1.3.0
+  version: 1.4.0
 servers:
   - url: /api/v1
 security:
   - bearer: []
 paths:
   /tasks:
+    get:
+      summary: 列出当前账户任务
+      parameters:
+        - {name: state, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200': {description: 任务列表，下一页偏移见 X-Next-Cursor}
     post:
       operationId: createManualTask
       summary: 创建已启用的手动任务，绑定当前账户内有发布版本的 Agent
@@ -22,6 +30,19 @@ paths:
               properties:
                 agentId:
                   $ref: '#/components/schemas/Id'
+                options:
+                  type: object
+                  additionalProperties: false
+                  description: cron 需要 IANA 时区，waitType 需要 correlation，等待和写入目标互斥
+                  properties:
+                    cron: {type: string, description: Spring 六字段 Cron}
+                    timezone: {type: string, example: Asia/Shanghai}
+                    misfire: {type: string, enum: [SKIP, ONCE], default: SKIP}
+                    reentry: {type: string, enum: [SKIP, ALLOW], default: SKIP}
+                    waitType: {type: string, enum: [USER_INPUT, TASK_COMPLETED]}
+                    correlation: {type: string, maxLength: 128}
+                    target: {type: string, maxLength: 256}
+                    mode: {type: string, enum: [SYNC, ASYNC, TIMEOUT, CANCEL], default: SYNC}
                 tokenBudget:
                   type: integer
                   minimum: 1
@@ -174,6 +195,107 @@ paths:
           description: 运行不存在、不属于当前账户或调试运行已退出
         '409':
           description: 版本冲突或相同幂等请求仍在执行
+  /tasks/{id}:
+    get:
+      summary: 获取任务策略、版本及下一触发时刻
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200': {description: 任务详情，ETag 为修订号}
+  /tasks/{id}/activate:
+    post:
+      summary: 恢复未来触发
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Revision'}
+      responses:
+        '204': {description: 已启用}
+        '409': {description: 版本或状态冲突}
+  /tasks/{id}/pause:
+    post:
+      summary: 暂停未来触发
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Revision'}
+      responses:
+        '204': {description: 已暂停}
+        '409': {description: 版本或状态冲突}
+  /runs/{id}/retry:
+    post:
+      summary: 为无写入的失败任务创建或重放唯一后继运行
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '202': {description: 返回 runId 及 statusUrl}
+        '409': {description: 不允许重试}
+  /runs/{id}/events:
+    get:
+      summary: 回放脱敏状态，游标超出保留范围则返回快照
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: Last-Event-ID, in: header, schema: {type: integer, format: int64, minimum: 0}}
+      responses:
+        '200':
+          description: state 或 snapshot 事件
+          content:
+            text/event-stream:
+              schema: {type: string}
+  /runs/{id}/audit:
+    get:
+      summary: 核对写入原文、审批与调用结果
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200': {description: 包含目标、正文、授权、决策、调用次数和回执}
+  /signals:
+    post:
+      summary: 登记一次用户输入信号
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [correlation]
+              additionalProperties: false
+              properties:
+                correlation: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '202': {description: 信号已保存}
+  /capabilities/mock-write/enable:
+    post:
+      summary: 启用需要逐次审批的模拟写入
+      responses:
+        '200': {description: 返回授权和能力描述}
+  /approvals:
+    get:
+      summary: 查询当前账户的审批
+      parameters:
+        - {name: status, in: query, schema: {type: string, default: PENDING}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200': {description: 审批列表，下一页偏移见 X-Next-Cursor}
+  /approvals/{id}/decision:
+    post:
+      summary: 按审批版本及原始摘要作出一次决定
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Revision'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved, payloadHash]
+              additionalProperties: false
+              properties:
+                approved: {type: boolean}
+                payloadHash: {type: string}
+      responses:
+        '204': {description: 决策已记录}
+        '409': {description: 已决定、过期、版本或摘要不匹配}
 components:
   schemas:
     Id:
@@ -181,6 +303,9 @@ components:
       description: 规范十进制正整数，最大值为 9223372036854775807
       pattern: '^[1-9][0-9]{0,18}$'
   parameters:
+    Revision: {name: If-Match, in: header, required: true, schema: {type: string}}
+    Cursor: {name: cursor, in: query, schema: {type: integer, minimum: 0}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
     Id:
       name: id
       in: path

@@ -3,11 +3,26 @@ package cc.guyimaple.project.babata.domain.task.service;
 import cc.guyimaple.project.babata.domain.task.RunStatus;
 import cc.guyimaple.project.babata.domain.task.StepStatus;
 import java.util.List;
+import java.util.Map;
+import cc.guyimaple.project.babata.domain.task.TaskOptions;
+import cc.guyimaple.project.babata.domain.task.TaskState;
 
 /** 管理当前账户的手动任务与单步运行。 */
 public interface ManualTaskService {
     /** 校验已发布的智能体，创建启用的手动任务并返回标识。 */
-    long create(long agentId, String objective, long tokenBudget);
+    long create(long agentId, String objective, long tokenBudget, TaskOptions options);
+
+    /** 分页列出符合状态的任务。 */
+    List<Map<String, Object>> list(TaskState state, int limit, int offset);
+
+    /** 查询账户内任务的策略和当前修订号。 */
+    Map<String, Object> detail(long id);
+
+    /** 对指定版本启用或暂停后续触发。 */
+    void change(long id, long version, TaskState target);
+
+    /** 保留失败历史并按安全策略创建后继运行。 */
+    long retry(long runId);
 
     /** 固定本次执行配置，同一任务内仅重放输入完全相同的触发请求。 */
     long start(long taskId, String key, String text);
