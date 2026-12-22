@@ -25,4 +25,6 @@ public class AgentEntity extends SuperEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     private Map<String, String> params;
 
+    private String type;
+
 }

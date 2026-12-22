@@ -1,6 +1,8 @@
 package cc.guyimaple.project.agent.trigger;
 
-import cc.guyimaple.project.agent.message.AgentRequest;
+import cc.guyimaple.project.agent.message.ContentBlock;
 
-public record AgentTrigger(String agent, AgentRequest request) {
+import java.util.List;
+
+public record AgentTrigger(String agent, String modelKey, List<ContentBlock> messages, String conversationId) {
 }

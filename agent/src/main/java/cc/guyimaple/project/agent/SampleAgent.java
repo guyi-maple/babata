@@ -1,7 +1,9 @@
 package cc.guyimaple.project.agent;
 
-import cc.guyimaple.project.agent.chat.ChatModelFactory;
-import cc.guyimaple.project.agent.message.*;
+import cc.guyimaple.project.agent.message.ContentBlock;
+import cc.guyimaple.project.agent.message.FinishContentBlock;
+import cc.guyimaple.project.agent.message.MediaContentBlock;
+import cc.guyimaple.project.agent.message.TextContentBlock;
 import io.spring.streamsource.flow.FlowSourceAdapter;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.RunIdentification;
@@ -10,6 +12,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
+import org.springframework.util.CollectionUtils;
 import org.springframework.util.MimeType;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -18,24 +21,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-public record SampleAgent(String code, List<String> system, Map<String, String> params, ChatModelFactory factory) implements Agent {
+public record SampleAgent(List<String> system, Map<String, String> params, ChatClient.Builder builder) implements Agent {
 
     @Override
-    public String getCode() {
-        return this.code;
-    }
+    public Flux<ContentBlock> stream(List<ContentBlock> messages, String conversationId) {
+        if (!CollectionUtils.isEmpty(system)) {
+            builder.defaultSystem(sys -> {
+                sys.text(String.join("\n", system));
+                if (!CollectionUtils.isEmpty(params)) {
+                    params.forEach(sys::param);
+                }
+            });
+        }
+        ChatClient client = builder.build();
 
-    @Override
-    public Flux<ContentBlock> stream(AgentRequest request) {
-        ChatClient client = factory.get(request.model(), request.conversationId(), system, params);
-
-        String text = request.messages()
-                .stream()
+        String text = messages.stream()
                 .filter(block -> block instanceof TextContentBlock)
                 .map(block -> ((TextContentBlock) block).text())
                 .collect(Collectors.joining("\n"));
-        List<Media> medias = request.messages()
-                .stream()
+        List<Media> medias = messages.stream()
                 .filter(block -> block instanceof MediaContentBlock)
                 .map(block -> new Media(MimeType.valueOf(block.contentType()), ((MediaContentBlock) block).uri()))
                 .toList();
@@ -45,7 +49,7 @@ public record SampleAgent(String code, List<String> system, Map<String, String> 
                 .promptInput()
                 .build();
         return Flux.defer(() -> {
-            AgentRun<String> run = agent.run(prompt, RunIdentification.forSession(request.conversationId()));
+            AgentRun<String> run = agent.run(prompt, RunIdentification.forSession(conversationId));
             return JdkFlowAdapter.flowPublisherToFlux(FlowSourceAdapter.toPublisher(run.events()))
                     .doOnCancel(run::cancel)
                     .doOnComplete(run::close)

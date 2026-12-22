@@ -1,55 +1,32 @@
 package cc.guyimaple.project.agent;
 
 
-import cc.guyimaple.project.agent.chat.ChatClientFactory;
-import cc.guyimaple.project.agent.message.AgentRequest;
-import cc.guyimaple.project.agent.message.ContentBlock;
 import cc.guyimaple.project.babata.common.domain.entity.agent.AgentEntity;
 import cc.guyimaple.project.babata.common.domain.repository.agent.AgentRepository;
 import lombok.RequiredArgsConstructor;
-import reactor.core.publisher.Flux;
-
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.ai.chat.client.ChatClient;
 
 @RequiredArgsConstructor
-public class DefaultAgentFactory implements AgentFactory {
+public class SampleAgentFactory implements AgentFactory {
 
-    private static final Agent NONE_AGENT = new Agent() {
-        @Override
-        public String getCode() {
-            return "none";
-        }
-        @Override
-        public Flux<ContentBlock> stream(AgentRequest message) {
-            return null;
-        }
-    };
 
     private final AgentRepository repository;
     private final ChatClientFactory factory;
-    private final Map<String, Agent> agents = new ConcurrentHashMap<>();
+
 
     @Override
-    public Agent get(String code) {
-        Agent agent = this.agents.get(code);
-        if (agent == null) {
-            synchronized (code.intern()) {
-                AgentEntity entity = repository.findByCode(code);
-                if (entity == null) {
-                    agent = NONE_AGENT;
-                } else {
-                    agent = new SampleAgent(entity.getCode(), entity.getSystem(), entity.getParams(), factory);
-                }
-                this.agents.put(code, agent);
-            }
-        }
+    public String forType() {
+        return "Sample-Agent";
+    }
 
-        if (agent == NONE_AGENT) {
+    @Override
+    public Agent create(String code, String conversationId, String modelKey) {
+        AgentEntity entity = repository.findByCode(code);
+        if (entity == null) {
             return null;
         }
-
-        return agent;
+        ChatClient.Builder builder = factory.create(modelKey, conversationId);
+        return new SampleAgent(entity.getSystem(), entity.getParams(), builder);
     }
 
 }

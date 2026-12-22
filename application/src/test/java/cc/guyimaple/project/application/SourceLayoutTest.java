@@ -20,7 +20,7 @@ class SourceLayoutTest extends TreeScanner<Void, Path> {
     void oneNamedTypePerJavaFile() throws IOException {
         Path root = Files.isDirectory(Path.of("application")) ? Path.of(".") : Path.of("..");
         List<Path> sources = new ArrayList<>();
-        for (String dir : List.of("application/src", "protocol/src", "agent/src", "deploy")) {
+        for (String dir : List.of("application/src", "common/src", "agent/src", "collector/src", "domain/src", "security/src", "model/src", "capability/src", "conversation/src", "api/src")) {
             try (var paths = Files.walk(root.resolve(dir))) {
                 paths.filter(path -> path.toString().endsWith(".java")).forEach(sources::add);
             }

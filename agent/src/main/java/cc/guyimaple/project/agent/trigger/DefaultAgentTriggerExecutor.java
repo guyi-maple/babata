@@ -12,7 +12,7 @@ public class DefaultAgentTriggerExecutor implements AgentTriggerExecutor {
 
     @Override
     public Flux<ContentBlock> execute(AgentTrigger trigger) {
-        return this.factory.get(trigger.agent()).stream(trigger.request());
+        return this.factory.create(trigger.agent(), trigger.conversationId(), trigger.modelKey()).stream(trigger.messages(), trigger.conversationId());
     }
 
 }

@@ -5,3 +5,21 @@ databaseChangeLog:
   - include:
       file: changes/002-create-agent.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/003-agent-type.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/004-security.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/005-models.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/006-capability.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/007-agent-versions.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/008-conversation.sql
+      relativeToChangelogFile: true

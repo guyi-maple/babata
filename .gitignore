@@ -40,3 +40,10 @@ build/
 web/node_modules/
 web/dist/
 deploy/.env
+deploy/compose/.env
+web-studio/node_modules/
+web-studio/dist/
+web-studio/test-results/
+web-studio/playwright-report/
+web-studio/.env*.local
+web-studio/dist-e2e/

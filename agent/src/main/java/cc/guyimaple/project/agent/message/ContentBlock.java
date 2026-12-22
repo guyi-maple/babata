@@ -34,7 +34,7 @@ public sealed interface ContentBlock permits TextContentBlock,
             case ModelEvent.ModelFrameEvent e
                     when e.frame() instanceof ChatModelFrame.TextDelta(String text)
                     -> new TextContentBlock(text);
-            case RunEvent.RunCompletedEvent _ -> new FinishContentBlock(
+            case RunEvent.RunCompletedEvent completed -> new FinishContentBlock(
                     FinishReasonCategory.COMPLETED,
                     new TextContentBlock("")
             );
