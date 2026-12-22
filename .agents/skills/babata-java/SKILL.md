@@ -1,0 +1,44 @@
+---
+name: babata-java
+description: 在 Babata 项目生成、修改、重构或审查 Java 后端代码时使用。规范中文注释、Spring Boot 三层架构、包名、PostgreSQL 实体映射和 Spring Data JPA 查询。
+---
+
+# Babata Java 开发规范
+
+先确认目标 Maven 模块和基础包。使用 Spring Boot、Spring Data JPA 和 PostgreSQL。新代码遵守以下规则，即使附近的旧代码采用其他布局。修改既有代码时聚焦本次涉及的类型和方法，避免无关迁移。
+
+## 注释
+
+- 所有注释优先使用中文，保留必要的英文技术名和标识符。
+- 每个 Java 类、接口、枚举、记录及嵌套类型都必须写 Javadoc，说明用途和职责。
+- 每个 public 方法和所有接口方法都必须单独写 Javadoc，说明用途和大致逻辑。覆盖隐式 public 的接口方法、Repository 派生查询、Controller 端点及实现类的重写方法。接口描述业务步骤或查询条件，实现类说明如何完成。不能仅重复方法名或仅写继承标记。
+- 方法体内的关键步骤必须就近写注释，解释业务分支、边界条件、事务与并发处理、批量查询或结果组装的原因。逻辑变更时同步更新注释。
+
+## 分层与包名
+
+按 Controller → Service → Repository 调用。组件的 Java 包名必须以表中指定的完整包段结尾，业务子包放在这些包段之前。
+
+| 组件 | 包名后缀 | 职责 |
+| --- | --- | --- |
+| Controller | `.controller` | 接收和校验请求，调用 Service 接口并返回响应，禁止直接调用 Repository |
+| Service 接口 | `.service` | 定义业务操作契约 |
+| Service 实现类 | `.service.impl` | 实现接口，处理业务规则、事务、查询编排和结果转换 |
+| Entity | `.domain.entity` | 映射 PostgreSQL 表、主键、列及必要的关联 |
+| Repository | `.domain.repository` | 封装 JPA 持久化和查询 |
+
+例如使用 `agent.domain.entity`，禁止使用 `domain.entity.agent`。新增或移动类型时核对源码路径、导入和 Spring 组件、实体及仓库扫描范围。
+
+## 查询决策
+
+所有数据库查询必须通过 JPA，禁止拼接 SQL 或使用 JDBC、JdbcTemplate 等直接查询。每个查询结果必须有对应的 JPA Entity。返回实体或包装实体的类型，如 `Optional<AgentEntity>`、`List<AgentEntity>`、`Page<AgentEntity>`。禁止直接返回 DTO、接口投影、标量、Map 或 Object[]。需要其他业务结构时在 Service 中转换。
+
+按以下顺序选择能满足需求的最简单方案。
+
+1. 简单条件优先用 Spring Data JPA 内置实体查询或方法名派生查询。动态组合条件或方法名过长时使用 `JpaSpecificationExecutor` 和 `Specification`。
+2. 涉及关联表时优先二次查询。先查主实体，收集并去重关联键，键集合为空时跳过查询，否则用 `findAllById` 或 `findBy…In` 批量加载关联实体，在 Service 中按键组装。禁止循环逐条查库。
+3. 当二次查询可能导致性能问题时，说明具体原因，如大量关联键导致多次分批往返。按真实基数选用 Hibernate 支持的 `@OneToMany`、`@ManyToOne`、`@ManyToMany` 或 `@OneToOne`，结合查询控制抓取范围，检查 N+1、重复记录和分页正确性。
+4. 仅当前述方案均无法实现需求时，才允许在 Repository 方法上使用 `@Query(value = "...", nativeQuery = true)`。注释说明限制，使用固定 PostgreSQL SQL 和绑定参数，确保结果列完整映射到对应 Entity。
+
+## 交付检查
+
+逐个检查变更类型的包名、调用方向、类型和方法 Javadoc 及关键步骤注释。沿查询调用链核对实体返回类型、关联加载次数和原生 SQL 的必要性。开发任务中修正本次引入的违规项并运行相关测试。审查任务中列出具体文件、位置和修正建议。
