@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
-import { ArrowRight, Boxes, CloudSun, FlaskConical, KeyRound, Network, Plus } from 'lucide-react'
+import { ArrowRight, Boxes, Clock, Search, FlaskConical, KeyRound, Network, Plus } from 'lucide-react'
 import { api, refresh, useList, type Model, type Provider, type Tool } from './api'
 import { CopyText, Fail, Header, useAction } from './ui'
 import type { Go } from './Workspace'
@@ -222,91 +222,62 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
   )
 }
 
+type SearchHit = { title: string; url: string; snippet: string }
+
+function BuiltinTool({ tool }: { tool: Tool }) {
+  const search = tool.descriptor.code === 'web.search'
+  const { busy, run } = useAction()
+  const [value, setValue] = useState(search ? '' : Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const [now, setNow] = useState('')
+  const [results, setResults] = useState<SearchHit[]>()
+  const label = search ? '网络搜索' : '查询当前时间'
+  const test = () => run('test', async () => {
+    setResults(undefined)
+    setNow('')
+    const path = 'capabilities/' + tool.id + '/invoke'
+    const key = crypto.randomUUID()
+    if (search) {
+      const data = await api<{ output: { results: SearchHit[] } }>(path, { body: { query: value.trim() }, key })
+      setResults(data.output.results)
+    } else {
+      const body = value.trim() ? { timezone: value.trim() } : {}
+      const data = await api<{ output: { dateTime: string; timezone: string } }>(path, { body, key })
+      setNow(data.output.dateTime + ' · ' + data.output.timezone)
+    }
+  })
+  return (
+    <article className="panel tool" style={{ marginBottom: 16 }}>
+      <div className="row">
+        <b className="tile">{search ? <Search /> : <Clock />}</b>
+        <div className="grow"><strong>{label}</strong><p>{tool.descriptor.code}@{tool.descriptor.version}</p></div>
+        <Tag color="green">默认可用</Tag>
+      </div>
+      <p>{search ? '关键词会发送给必应。请勿输入隐私信息或密钥。' : '使用 IANA 时区，默认填入浏览器时区。留空使用服务器时区。'}</p>
+      <form className="row" onSubmit={e => { e.preventDefault(); void test() }}>
+        <Input aria-label={search ? '搜索关键词' : '时区'} value={value} disabled={!!busy}
+          maxLength={search ? 256 : 80} placeholder={search ? '输入公开搜索关键词' : 'Asia/Shanghai'}
+          onChange={e => { setValue(e.target.value); setNow(''); setResults(undefined) }} />
+        <Button htmlType="submit" type="primary" loading={!!busy} disabled={search && !value.trim()}>{label}</Button>
+      </form>
+      {now && <Alert type="success" title={now} />}
+      {results?.length === 0 && <p>未找到相关网页</p>}
+      {results?.map(hit => <div key={hit.url} style={{ overflowWrap: 'anywhere', marginTop: 14 }}>
+        <a href={hit.url} target="_blank" rel="noopener noreferrer">{hit.title}</a>
+        <p>{hit.snippet}</p><small>{hit.url}</small>
+      </div>)}
+    </article>
+  )
+}
+
 export function Tools() {
   const tools = useList<Tool>('capabilities')
   const { busy, run } = useAction()
-  const [city, setCity] = useState('上海')
-  const [result, setResult] = useState('')
   if (tools.isError) return <Fail query={tools} />
   if (tools.isPending) return <Spin />
-  const weather = tools.data?.find((t) => t.descriptor.code === 'mock.weather')
   return (
     <>
-      <Header title="工具与授权" sub="为 Agent 开启可用工具，并检查调用结果。" />
-      <article className="panel tool">
-        <div className="row">
-          <b className="tile">
-            <CloudSun />
-          </b>
-          <div className="grow">
-            <strong>模拟天气</strong>
-            <p>mock.weather@1</p>
-          </div>
-          <Tag color={weather ? 'green' : 'default'}>{weather ? '已授权' : '未授权'}</Tag>
-        </div>
-        <p>返回指定城市的模拟温度，不访问外部天气服务。每次授权有效期为 1 小时，最多调用 20 次。</p>
-        {!weather ? (
-          <Button
-            type="primary"
-            loading={!!busy || tools.isPending}
-            onClick={() =>
-              run(
-                'grant',
-                async () => {
-                  await api('capabilities/mock-weather/enable', { body: {} })
-                  setResult('')
-                  await refresh('capabilities')
-                },
-                '已授权模拟天气',
-              )
-            }
-          >
-            授权使用
-          </Button>
-        ) : (
-          <>
-            <form
-              className="row"
-              onSubmit={(e) => {
-                e.preventDefault()
-                run('test', async () => {
-                  setResult('')
-                  try {
-                    const data = await api<{ output: { city: string; temperatureC: number } }>(
-                      `capabilities/${weather.id}/invoke?grantId=${weather.grantId}`,
-                      { body: { city }, key: crypto.randomUUID() },
-                    )
-                    setResult(data.output.city + ' · ' + data.output.temperatureC + ' °C（模拟）')
-                  } finally {
-                    await refresh('capabilities')
-                  }
-                })
-              }}
-            >
-              <Input
-                aria-label="城市"
-                value={city}
-                maxLength={80}
-                onChange={(e) => setCity(e.target.value)}
-              />
-              <Button htmlType="submit" type="primary" loading={!!busy} disabled={!city.trim()}>
-                试运行
-              </Button>
-            </form>
-            <details>
-              <summary>输入与输出 Schema</summary>
-              <pre>
-                {JSON.stringify(
-                  { input: weather.descriptor.inputSchema, output: weather.descriptor.outputSchema },
-                  null,
-                  2,
-                )}
-              </pre>
-            </details>
-          </>
-        )}
-        {result && <Alert type="success" title={result} />}
-      </article>
+      <Header title="工具与授权" sub="所有 Agent 均可直接使用内置工具，无需单独授权。" />
+      {tools.data.filter(t => !t.grantId).map(tool => <BuiltinTool key={tool.id} tool={tool} />)}
       <article className="panel tool" style={{ marginTop: 16 }}>
         <strong>模拟发布 · mock.write@1</strong>
         <p>开通后可在 Agent 工作室勾选此能力。每次写入仍需在审批中心确认，不连接外部平台。</p>

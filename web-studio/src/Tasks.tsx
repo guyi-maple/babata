@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Form, Input, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
+import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, CalendarClock, ChevronRight, CircleCheck, ListChecks, Play, Plus, ShieldCheck } from 'lucide-react'
 import { api, auth, cache, refresh, request, useList, type Agent } from './api'
@@ -15,7 +15,7 @@ type Task = {
 type History = { runId: string; createdAt: string; state: string; usedTokens: number }
 type Run = History & {
   taskId: string; text?: string; deadline: string; planVersion: number; kind: string; agentVersionId?: string
-  write: boolean; retryable: boolean; tokenBudget: number; reservedTokens: number
+  write: boolean; retryable: boolean; tokenBudget: number | null; reservedTokens: number
 }
 type Step = { logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
 type Node = { id: string; type: string; parents: string[]; executor: string; state: string }
@@ -73,7 +73,7 @@ function TaskList({ go }: { go: Go }) {
   </>
 }
 
-type Draft = { agentId: string; objective: string; schedule: string; cron?: string; timezone?: string; target?: string; mode?: string }
+type Draft = { tokenBudget?: number | null; agentId: string; objective: string; schedule: string; cron?: string; timezone?: string; target?: string; mode?: string }
 function CreateTask({ go, close }: { go: Go; close: () => void }) {
   const agents = useList<Agent>('agents', 15000)
   const { run, busy } = useAction()
@@ -84,7 +84,7 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
   const submit = (values: Draft) => run('create', async () => {
     const options = { ...(timed ? { cron: values.cron, timezone: values.timezone } : {}),
       ...(writing ? { target: values.target } : {}) }
-    const { id } = await api<Task>('tasks', { body: { agentId: values.agentId, objective: values.objective, options } })
+    const { id } = await api<Task>('tasks', { body: { agentId: values.agentId, objective: values.objective, tokenBudget: values.tokenBudget ?? undefined, options } })
     await refresh('tasks')
     go('tasks', detail(id))
   }, '任务已创建')
@@ -107,6 +107,11 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
             rules={[{ required: true, pattern: /^\S+(\s+\S+){5}$/, message:'请填写六个字段' }]}><Input/></Form.Item>
           <Form.Item name="timezone" label="IANA 时区" rules={[{ required: true }]}><Input/></Form.Item>
         </>}
+        <Form.Item name="tokenBudget" label="每次运行 Token 上限" rules={[
+          { type: 'integer', min: 1, max: 131072, message: '请输入 1 到 131072 之间的整数，或留空' },
+        ]}>
+          <InputNumber style={{ width: '100%' }} placeholder="不限额（可选）"/>
+        </Form.Item>
         <Form.Item name="mode" label="执行前操作"><Select options={[
           { value:'normal', label:'直接执行' }, { value:'write', label:'审批后模拟发布' }]}/></Form.Item>
         {writing && <Form.Item name="target" label="发布目标" extra="所选 Agent 需已发布 mock.write@1 权限。每次运行均需审批。"
@@ -242,7 +247,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
     {(offline || q.isError) && <p role="status">连接中断，正在重新同步。当前显示上次获取的状态。</p>}
     <div className="panel taskStats">
       {[[ '已用 Token', r.usedTokens ], ['预留 Token', r.reservedTokens], ['总预算', r.tokenBudget]].map(([label, value]) =>
-        <div key={label}><small>{label}</small><strong>{Number(value).toLocaleString()}</strong></div>)}
+        <div key={label}><small>{label}</small><strong>{value == null ? '不限额' : Number(value).toLocaleString()}</strong></div>)}
     </div>
     {receipt && <section className="panel taskNote">
       <div className="row"><ShieldCheck size={18}/><strong className="grow">模拟发布 · {receipt.target}</strong><State value={receipt.status}/></div>

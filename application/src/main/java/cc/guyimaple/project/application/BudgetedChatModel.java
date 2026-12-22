@@ -25,17 +25,17 @@ final class BudgetedChatModel implements ChatModel {
     private final ExecutionJournal journal;
     private final AtomicInteger sequence = new AtomicInteger();
 
-    /** 为未指定输出上限的持久任务设置默认生成上限。 */
+    /** 沿用模型配置，仅在用户指定时限制单轮输出。 */
     @Override
     public ChatOptions getOptions() {
-        var options = delegate.getOptions();
-        return options.getMaxTokens() == null ? options.mutate().maxTokens(4096).build() : options;
+        return delegate.getOptions();
     }
 
     private int reserve(Prompt prompt) {
         int call = sequence.incrementAndGet();
-        // 采用消息的 UTF-8 长度预估输入，加上输出上限，模型报告实际用量后释放差额。
-        long amount = getOptions().getMaxTokens();
+        // 未配置时的 4096 仅用于预估输出成本，不作为请求参数传给模型。
+        var maxTokens = getOptions().getMaxTokens();
+        long amount = maxTokens == null ? 4096 : maxTokens;
         for (var message : prompt.getInstructions()) {
             amount += 16L + message.toString().getBytes(StandardCharsets.UTF_8).length;
         }

@@ -7,7 +7,9 @@ import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.session.compaction.TurnCountTrigger;
 import org.springframework.ai.session.compaction.WindowCompactionStrategy;
+import org.springframework.ai.tool.ToolCallback;
 
+import java.util.List;
 import java.util.Optional;
 
 /** 为聊天客户端绑定模型、会话及历史压缩策略。 */
@@ -16,6 +18,12 @@ public class DefaultChatClientFactory implements ChatClientFactory {
 
     private final ChatModelFactory factory;
     private final SessionService sessions;
+    private final List<ToolCallback> tools;
+
+    /** 兼容单独使用示例模块且未装配工具的调用方。 */
+    public DefaultChatClientFactory(ChatModelFactory factory, SessionService sessions) {
+        this(factory, sessions, List.of());
+    }
 
     /** 解析模型键，找不到模型时拒绝创建客户端。 */
     @Override
@@ -28,7 +36,9 @@ public class DefaultChatClientFactory implements ChatClientFactory {
     /** 注册会话顾问并将压缩窗口限制在最近十轮。 */
     @Override
     public ChatClient.Builder create(ChatModel model, String conversationId) {
-        return ChatClient.builder(model)
+        var client = ChatClient.builder(model);
+        if (!tools.isEmpty()) client.defaultToolCallbacks(tools);
+        return client
                 .defaultAdvisors(SessionAdvisors.builder(sessions)
                         .compaction(new TurnCountTrigger(10), WindowCompactionStrategy.builder().lastTurns(10).build())
                         .build())

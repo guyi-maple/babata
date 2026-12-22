@@ -38,11 +38,9 @@ public final class ChatClientAgentFactory implements AgentFactory {
     public ChatAgentHandle build(ResolvedAgentDefinition definition) {
         if (!supports(definition.kind())) throw new IllegalArgumentException("Unsupported agent kind");
         var client = ChatClient.builder(models.apply(definition.modelProfileId()));
-        if (!definition.capabilityRefs().isEmpty()) {
-            // 仅声明审批权限时不会生成任何可交给模型的直接回调。
-            var callbacks = tools.apply(definition.capabilityRefs());
-            if (!callbacks.isEmpty()) client.defaultToolCallbacks(callbacks);
-        }
+        // 未勾选额外权限的版本同样需要装配默认工具。
+        var callbacks = tools.apply(definition.capabilityRefs());
+        if (!callbacks.isEmpty()) client.defaultToolCallbacks(callbacks);
         var builder = ChatClientAgent.builder(client.build()).promptInput();
         var store = checkpoints.get();
         if (store != null) builder.enable(new CheckpointFeature(store));

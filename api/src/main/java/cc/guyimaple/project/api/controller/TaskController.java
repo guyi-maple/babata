@@ -43,7 +43,8 @@ public class TaskController {
             throw new IllegalArgumentException();
         }
         long id = service.create(id(body.get("agentId").asString()), body.get("objective").asString(),
-                budget.asLong(131072), body.has("options") ? json.treeToValue(body.get("options"), TaskOptions.class) : null);
+                body.has("tokenBudget") ? budget.asLong() : null,
+                body.has("options") ? json.treeToValue(body.get("options"), TaskOptions.class) : null);
         return Map.of("id", Long.toString(id));
     }
 

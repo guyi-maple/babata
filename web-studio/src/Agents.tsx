@@ -141,7 +141,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
   }
   const [dialog, holder] = Modal.useModal()
   const leave = () => (dirty ? dialog.confirm({ title: '放弃尚未保存的修改？', onOk: close }) : close())
-  const available = tools.data?.map(ref) || []
+  const available = tools.data?.filter(t => t.grantId).map(ref) || []
   const [extra, setExtra] = useState<string[]>([])
   const refs = Array.from(new Set([...available, ...(config?.capabilityRefs || []), ...extra]))
   return (
@@ -194,12 +194,12 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                   <Input.TextArea maxLength={32000} rows={6} placeholder="描述助手的角色、目标和工作方式…" />
                 </Form.Item>
                 <Form.Item
-                  label="可用工具"
+                  label="额外授权"
                   name="capabilityRefs"
                   extra={
                     !refs.length
-                      ? '暂无授权，请先在「工具与授权」中启用。'
-                      : '不可用的工具需要重新授权或移除。'
+                      ? '所有 Agent 均可查询当前时间和搜索网络。其他工具可在「工具与授权」中启用。'
+                      : '查询当前时间和网络搜索默认可用。不可用的额外工具需要重新授权或移除。'
                   }
                 >
                   <Checkbox.Group
@@ -316,7 +316,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                 <Alert
                   showIcon
                   type="warning"
-                  title="实际调用已配置模型，可能产生费用。模拟天气工具仅返回测试数据。"
+                  title="实际调用已配置模型，可能产生费用。网络搜索会将关键词发送给必应。"
                 />
                 <Select
                   aria-label="调试版本"

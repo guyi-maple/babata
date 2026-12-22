@@ -20,7 +20,7 @@ docker compose up -d --wait
 
 检查脚本需要 Bash、curl（支持 AWS SigV4）、OpenSSL 和 Python 3。当前 Compose 发布 PostgreSQL 5432、MinIO 9000、Keycloak 18080 到所有网卡，开发配置仅适合受信任的本机环境。首次启动导入 babata 认证域。使用 `docker compose down` 停止服务并保留数据。
 
-IDEA 运行 Application 时使用 JDK 21、application 模块，默认使用 application.yml 中的本地数据库配置。cli profile 单独使用 BABATA_MODEL_URL、BABATA_MODEL_NAME 和 BABATA_MODEL_KEY，仍需 test Agent 记录。
+IDEA 运行 Application 时使用 JDK 21、application 模块，默认使用 application.yml 中的本地数据库配置。cli profile 单独使用 BABATA_MODEL_URL、BABATA_MODEL_NAME 和 BABATA_MODEL_KEY，仍需 test Agent 记录。命令行使用同一组内置只读工具，不创建工作台账户或授权记录。
 
 ## Web 工作台
 
@@ -37,7 +37,7 @@ pnpm dev
 - 登录使用 `babata-web` 授权码与 PKCE。令牌保存在内存中。刷新时按当前标签页的登录标记重新检查单点登录。
 - Vite 将 `/api` 代理给 `http://127.0.0.1:8080`。如需调整，在前端运行配置中设置 `BABATA_API_URL`。认证地址可通过 `web-studio/.env.local` 中的 `VITE_OIDC_ISSUER` 修改，需与后端 issuer 一致。生产部署需将 `/api` 反向代理到后端，并关闭 SSE 响应缓冲。
 - 在「模型管理」添加提供商，复制页面生成的变量名，在后端 IDEA 运行配置的环境变量中为它设置 API Key，重启后端。前端只填写别名，切勿把密钥放入 VITE_ 变量。在模型配置中填写模型 ID 后测试连接，调用真实模型可能计费。
-- 可在「工具与授权」开启模拟天气并试运行。进入「Agent 工作室」创建助手，选择模型、填写系统指令、按需勾选工具并发布。在「调试」中测试版本，或开始对话。会话顶部的 Token 按钮展示输入、输出和完成轮次，切换版本只影响新会话。
+- 可在「工具与授权」直接试用当前时间和网络搜索。进入「Agent 工作室」创建助手，选择模型、填写系统指令、按需勾选工具并发布。在「调试」中测试版本，或开始对话。会话顶部的 Token 按钮展示输入、输出和完成轮次，切换版本只影响新会话。
 
 在 `web-studio` 下执行 `pnpm test` 运行事件流测试，`pnpm build` 执行类型检查并构建到 `dist/`。
 
@@ -73,7 +73,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 可通过 BABATA_OIDC_ISSUER、BABATA_OIDC_JWKS、BABATA_OIDC_AUDIENCE 修改配置。默认 issuer 为 http://127.0.0.1:18080/realms/babata。改变端口时需要同步调整 issuer。
 - GET /api/v1/me 返回当前账户的 ownerId。未登录返回 401。服务端按 issuer 与 sub 绑定 Long 类型的账户 ID，不接受请求指定账户。
 - 环境密钥名称由 BABATA_SECRET_、十进制账户 ID、下划线和大写别名拼成。解析器仅查当前账户的命名空间。
-- 只读授权按账户、作用域、资源、来源和数据范围精确匹配。默认需要审批，当前只允许显式 READ_ONLY 且未过期、未撤销、有余额的授权。工具实际接入见 CAP-01。
+- 时间查询与网络搜索免授权。其他只读授权按账户、作用域、资源、来源和数据范围精确匹配。默认需要审批，当前只允许显式 READ_ONLY 且未过期、未撤销、有余额的授权。工具实际接入见 CAP-01。
 
 ## HTTP 接口约定
 
@@ -115,13 +115,13 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 领取事务提交后才调用 AgentRuntime。成功后可用 statusUrl 查询最终文本，步骤记录包含模型报告的 Token 用量。失败时仅记录脱敏原因。轮询期间可观察到 QUEUED、RUNNING 和终态，较快的任务可能直接返回终态。
 
-过期接管当前仅支持无工具或仅含只读 `mock.weather@1` 的单步 Agent。接管后旧线程不能续租或覆盖结果。已经发出的模型请求仍可能计费，租约不能保证外部调用只发生一次。工具轮次完成后，Spring AI 的恢复状态与工具调用序号一起写入 PostgreSQL。恢复会沿用已完成的轮次。模型流中途断开时，未确认文本只作进度展示，无法从某个 Token 位置续写。
+只读内置工具支持租约过期后的接管重试。接管后旧线程不能续租或覆盖结果。已经发出的模型请求仍可能计费，租约不能保证外部调用只发生一次。工具轮次完成后，Spring AI 的恢复状态与工具调用序号一起写入 PostgreSQL。恢复会沿用已完成的轮次。模型流中途断开时，未确认文本只作进度展示，无法从某个 Token 位置续写。
 
 ### 重试、取消和预算
 
 - 网络错误、超时、限流默认最多尝试 3 次（含首次）。退避上限从 1 秒开始逐次翻倍，最高 60 秒，实际等待时间在上限的 50% 到 100% 之间随机选取。重试保留原截止时间和余额。权限、配置、预算错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
 - 执行中取消由 Worker 定期检查并中断模型流。取消或失败后，可在步骤的 `partialText` 查看最近保存的未确认文本，最多 32000 个 Java 字符。运行的 `text` 只包含已确认结果。
-- 创建任务可传整数 `tokenBudget`，每次新运行可用 1 到 131072 Token，默认 131072。每轮请求以消息 UTF-8 长度、消息开销和生成上限预估额度，未指定生成上限时使用 4096。提供方报告的实际用量计入 `usedTokens`，没有报告的请求保留在 `reservedTokens`。这是调用前的估算，无法保证上游最终账单不超过估算。
+- 新建手动或定时任务时，留空「每次运行 Token 上限」或省略 `tokenBudget` 即不限额，运行详情返回 `tokenBudget: null`。需要限制时传入 1 到 131072 的整数。旧任务已保存的预算保持不变，旧版未记录 131072 是手动填写还是自动填入。每轮请求以消息 UTF-8 长度、消息开销和生成上限预估用量。未指定模型输出上限时仅用 4096 估算，不向模型发送此上限。模型本身的上下文、输出限制与任务截止时间仍然生效。提供方报告的实际用量计入 `usedTokens`，没有报告的请求保留在 `reservedTokens`。这是调用前的估算，无法保证上游最终账单不超过估算。
 - 以下参数对共享同一数据库的实例应保持一致。并发按有效租约计算。手动启动禁止重入，定时触发可显式允许多个运行排队。
 
 |参数|默认值|含义|
@@ -133,7 +133,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 ### 里程碑三　Workflow 与 Supervisor
 
-使用 `/api/v1` 下的 [编排接口](docs/run-control.openapi.yaml)。下例中 `101` 为 Agent ID，`202` 为发布响应的 id（版本主键），请换成当前账户实际值。示例 Agent 只引用已授权的 `mock.weather@1`，发布前另需开通 `POST /capabilities/mock-write/enable`。
+使用 `/api/v1` 下的 [编排接口](docs/run-control.openapi.yaml)。下例中 `101` 为 Agent ID，`202` 为发布响应的 id（版本主键），请换成当前账户实际值。示例 Agent 使用默认工具，发布前另需开通 `POST /capabilities/mock-write/enable`。
 
 1. POST `/workflows` 提交下方定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。团队使用同样的 `/teams` 路径。
 2. POST `/workflows/{id}/publish` 携带 If-Match，验证通过后追加不可变版本。GET `/workflows/{id}/versions/{revision}` 按发布序号查询。GET `/workflows` 与 GET `/teams` 支持游标分页。
@@ -155,15 +155,15 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
     {"from":"asr","to":"summary"},{"from":"summary","to":"approve"},
     {"from":"approve","to":"publish","when":"approved"}
   ],
-  "policy":{"allow":["mock.weather@1","mock.write@1"],"target":"demo-box","maxSteps":20,"timeoutSeconds":3600}
+  "policy":{"allow":["mock.write@1"],"target":"demo-box","maxSteps":20,"timeoutSeconds":3600}
 }
 ```
 
-- 工作流和团队的 `policy.tokenBudget` 指定所有分支共享的 Token 预算，范围为 1 到 131072，默认 131072。分支最终失败后停止派发，保留已完成的输出。
+- 工作流和团队的 `policy.tokenBudget` 指定所有分支共享的 Token 预算，省略时不限额，显式设置时范围为 1 到 131072。分支最终失败后停止派发，保留已完成的输出。
 - `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。审批与最终发布必须使用完全相同的 draft 路径。
 - `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
-- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent:101@202","keyword":"合同"}],"policy":{"allow":["mock.weather@1"],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。P2 只允许一层委派。并行上限同时受调度器额度约束。
-- 团队及本地模拟转写在发布时获得按版本隔离的只读授权，默认有效 24 小时、最多 100 次。真实外部服务未接入。可运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneThree*' -Dsurefire.failIfNoSpecifiedTests=false` 验证以上行为。
+- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent:101@202","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。P2 只允许一层委派。并行上限同时受调度器额度约束。
+- 团队及本地模拟转写在发布时获得按版本隔离的只读授权，默认有效 24 小时、最多 100 次。转写和发布仍使用模拟服务。可运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneThree*' -Dsurefire.failIfNoSpecifiedTests=false` 验证以上行为。
 
 ### 里程碑二　可靠等待、审批和定时触发
 
@@ -211,23 +211,30 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 2. `POST /model-providers` 提交 `{"name":"openai","baseUrl":"https://api.openai.com/v1","secretRef":"CHAT"}`。默认允许 OpenAI 和 DeepSeek，BABATA_MODEL_BASE_URLS 可覆盖为逗号分隔的完整地址。只允许 HTTPS，回环地址可用 HTTP。
 3. `POST /model-profiles` 提交 `{"providerId":"101","name":"assistant","modelName":"模型名称","timeoutSeconds":30}`。temperature 和 maxTokens 可省略。两个资源均可用 GET 列表查询，page 从 1 开始，size 默认 20，最大 100。
 4. `POST /model-profiles/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
-5. `POST /capabilities/mock-weather/enable` 仅启用本人的模拟天气，授权一小时内最多 20 次。用 `GET /capabilities` 查询可用授权。
-6. `POST /capabilities/{id}/invoke?grantId={grantId}` 携带请求头 `Idempotency-Key: weather-001` 和 JSON `{"city":"上海"}`。同一账户重复相同请求会返回原结果，换参数复用键返回 409。只读模拟工具在数据库事务中执行，输入输出会保存在调用记录中，请勿提交敏感数据。
+5. `GET /capabilities` 返回内置工具和有效授权。内置工具的 `grantId` 为空。所有 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史版本里的模拟天气引用在读取时忽略。
+6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`，无需传 grantId。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。
+
+|工具|模型函数名|请求示例|行为|
+|---|---|---|---|
+|当前时间 `current.time@1`|`current_time`|`{"timezone":"Asia/Shanghai"}`|返回带时区偏移的日期时间、星期、时区及毫秒时间戳。传 `{}` 使用服务器时区。|
+|网络搜索 `web.search@1`|`web_search`|`{"query":"上海博物馆 官网","limit":5}`|返回标题、来源链接和摘要，默认 5 条，可设 1 到 10 条。关键词最多 256 个字符。|
+
+网络搜索使用必应公开搜索页面，无需密钥。服务器须可通过 HTTPS 访问 www.bing.com 和区域站点 cn.bing.com。仅向搜索服务发送关键词，不抓取结果链接。不要在查询中包含凭据或私人数据。搜索结果属于外部不可信内容。网络异常、验证页或页面结构变化可能导致接口返回 502。
 
 ## Agent 草稿、发布和调试
 
-以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型配置。如需模拟天气，请先启用 `mock.weather@1`，否则将 capabilityRefs 设为空数组。
+以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型配置。只使用默认工具时将 capabilityRefs 设为空数组。
 
 | 操作 | 请求 | 请求体或条件 |
 |---|---|---|
-| 创建 | POST /agents | `{"name":"天气助手","kind":"CHAT_CLIENT","description":"模拟天气演示"}` |
+| 创建 | POST /agents | `{"name":"查询助手","kind":"CHAT_CLIENT","description":"时间与搜索演示"}` |
 | 列表与详情 | GET /agents、GET /agents/{id} | 列表支持 page 和 size，详情返回当前修订号 version、currentVersionId、hasDraft |
-| 保存草稿 | PUT /agents/{id}/draft | `{"modelProfileId":"102","instructions":"使用工具查询模拟天气","capabilityRefs":["mock.weather@1"]}` |
+| 保存草稿 | PUT /agents/{id}/draft | `{"modelProfileId":"102","instructions":"使用工具查询时间和公开资料，搜索时附上来源","capabilityRefs":[]}` |
 | 查看草稿 | GET /agents/{id}/draft | 草稿不存在时返回 404 |
 | 发布 | POST /agents/{id}/publish | 无请求体。返回不可变版本，清除已发布草稿 |
 | 查看版本 | GET /agents/{id}/versions、GET /agents/{id}/versions/{versionId} | 列表按发布序号倒序，支持 page 和 size |
 | 切换版本 | POST /agents/{id}/versions/{versionId}/activate | 无请求体。保留未发布草稿 |
-| 调试 | POST /agents/{id}/test-runs | `{"text":"上海的天气如何？"}`。可另传 versionId 指定历史版本 |
+| 调试 | POST /agents/{id}/test-runs | `{"text":"请搜索上海博物馆官网"}`。可另传 versionId 指定历史版本 |
 
 保存、发布和切换需提交最近一次写操作或详情返回的 ETag，例如 `If-Match: "0"`。修订号随每次写操作递增，与发布序号 versionNo 分开。发生 409 后重新获取详情，核对修改再提交。首次发布后可从历史版本的 configuration 复制出新草稿。
 
@@ -241,7 +248,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 curl -N -X POST "http://127.0.0.1:8080/api/v1/agents/$AGENT_ID/test-runs/stream" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
-  -d '{"text":"上海的模拟天气如何？"}'
+  -d '{"text":"现在上海几点？"}'
 ```
 
 每个 SSE 事件的 id 为本次运行内的 sequence，data 包含 runId、sequence、type、payload 和 usage。首个 run.started 携带运行 ID。message.delta 为文本预览，tool.started、tool.completed、tool.failed 只返回工具名。usage.updated 提供模型报告的累计 Token 统计。成功时以 run.completed 的完整文本为准。失败或取消分别以 run.failed 或 run.cancelled 结束。
@@ -259,10 +266,10 @@ curl -i -X POST "http://127.0.0.1:8080/api/v1/runs/$RUN_ID/cancel" \
 
 | 请求 | 用途 |
 |---|---|
-| POST /api/v1/conversations | 请求体 `{"agentId":"103","title":"天气咨询"}`。title 可选，也可传 agentVersionId 指定历史版本 |
+| POST /api/v1/conversations | 请求体 `{"agentId":"103","title":"时间查询"}`。title 可选，也可传 agentVersionId 指定历史版本 |
 | GET /api/v1/conversations | 按最近发送时间倒序列出自己的会话 |
 | GET /api/v1/conversations/{id} | 读取标题、Agent 和绑定的版本 |
-| POST /api/v1/conversations/{id}/messages | 发送 `{"text":"上海天气如何？"}`，返回本轮终态事件 |
+| POST /api/v1/conversations/{id}/messages | 发送 `{"text":"现在上海几点？"}`，返回本轮终态事件 |
 | POST /api/v1/conversations/{id}/messages/stream | 同样的消息请求体，通过 SSE 返回增量和终态 |
 | GET /api/v1/conversations/{id}/messages | 按 sequence 正序读取消息、运行状态和助手回复的用量 |
 | GET /api/v1/conversations/{id}/usage | 汇总成功轮数和模型报告的输入、输出、总 Token 数 |
@@ -274,7 +281,7 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Idempotency-Key: $MESSAGE_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"text":"上海天气如何？"}'
+  -d '{"text":"现在上海几点？"}'
 ```
 
 会话发送会调用所选模型，可能产生费用。用量为成功轮次的模型报告值，不代表实际账单。失败、取消时保留用户消息及状态，不把增量文本当作助手回复。服务重启后仍能查询和使用已完成历史。异常退出留下的运行中记录，在创建时间满 150 秒后的下次发送时标记为中断。

@@ -9,8 +9,8 @@ import cc.guyimaple.project.babata.domain.task.TaskState;
 
 /** 管理当前账户的手动任务与单步运行。 */
 public interface ManualTaskService {
-    /** 校验已发布的智能体，创建启用的手动任务并返回标识。 */
-    long create(long agentId, String objective, long tokenBudget, TaskOptions options);
+    /** 校验已发布的智能体，创建任务并返回标识，未指定预算时不限额。 */
+    long create(long agentId, String objective, Long tokenBudget, TaskOptions options);
 
     /** 分页列出符合状态的任务。 */
     List<Map<String, Object>> list(TaskState state, int limit, int offset);

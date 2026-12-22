@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
+import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.domain.entity.AgentVersionEntity;
 import cc.guyimaple.project.babata.common.domain.repository.AgentDefinitionRepository;
@@ -59,8 +60,8 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
 
     /** 校验目标和已发布版本后，同时创建任务与唯一的手动触发器。 */
     @Override
-    public long create(long agentId, String objective, long tokenBudget, TaskOptions options) {
-        if (tokenBudget < 1 || tokenBudget > 131072) throw new IllegalArgumentException();
+    public long create(long agentId, String objective, Long tokenBudget, TaskOptions options) {
+        if (tokenBudget != null && (tokenBudget < 1 || tokenBudget > 131072)) throw new IllegalArgumentException();
         if (agentId <= 0 || objective == null || objective.isBlank() || objective.length() > 2000) {
             throw new IllegalArgumentException();
         }
@@ -68,7 +69,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var agent = published(owner, agentId);
         var policy = new HashMap<String, Object>();
         policy.put("timeoutSeconds", 3600);
-        policy.put("tokenBudget", Math.toIntExact(tokenBudget));
+        if (tokenBudget != null) policy.put("tokenBudget", Math.toIntExact(tokenBudget));
         policy.put("allowOverlap", false);
         policy.put("autonomy", "L1");
         var timer = configure(options, policy, agent);
@@ -140,7 +141,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                 : policy.containsKey("waitType") ? ExecutionState.WAITING_EVENT : ExecutionState.QUEUED);
         run.setVersionSnapshot(snapshot);
         run.setPlanVersion(1);
-        run.setTokenBudget(((Number) task.getPolicySnapshot().getOrDefault("tokenBudget", 131072)).longValue());
+        if (policy.get("tokenBudget") instanceof Number budget) run.setTokenBudget(budget.longValue());
         run.setDeadline(now.plusSeconds(((Number) task.getPolicySnapshot().get("timeoutSeconds")).longValue()));
         runs.save(run);
         enqueue(run, executor, text, now);
@@ -159,7 +160,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var provider = providers.findByOwnerIdAndId(owner, model.getProviderId()).orElseThrow();
         if (!model.isEnabled() || !provider.isEnabled()) throw new TaskConflict();
         // 已发布引用包含能力版本；批量校验当前授权，不将授权本身复制成永久权限。
-        var refs = agent.getCapabilityRefs();
+        var refs = BuiltinTools.active(agent.getCapabilityRefs());
         if (!refs.isEmpty()) {
             var allowed = capabilities.catalogFor(owner).stream()
                     .map(c -> c.descriptor().code() + "@" + c.descriptor().version()).collect(Collectors.toSet());

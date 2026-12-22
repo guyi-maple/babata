@@ -27,8 +27,10 @@ public class ExecutionJournalImpl implements ExecutionJournal {
         var step = locked(a);
         if (step == null || step.getStatus() != ExecutionState.RUNNING) return false;
         var run = runs.findByOwnerIdAndId(a.ownerId(), a.runId()).orElseThrow();
+        // 无上限时仍按轮次预留和结算，保留租约、截止时间与重复请求检查。
+        var budget = run.getTokenBudget();
         if (!run.getDeadline().isAfter(Instant.now())
-                || tokens > run.getTokenBudget() - run.getUsedTokens() - run.getReservedTokens()
+                || (budget != null && tokens > budget - run.getUsedTokens() - run.getReservedTokens())
                 || reservations.findByOwnerIdAndStepIdAndAttemptNoAndCallNo(
                         a.ownerId(), a.stepId(), a.attemptNo(), call).isPresent()) return false;
         var row = new UsageReservationEntity();
@@ -39,7 +41,7 @@ public class ExecutionJournalImpl implements ExecutionJournal {
         row.setCallNo(call);
         row.setReserved(tokens);
         reservations.save(row);
-        run.setReservedTokens(run.getReservedTokens() + tokens);
+        run.setReservedTokens(Math.addExact(run.getReservedTokens(), tokens));
         return true;
     }
 

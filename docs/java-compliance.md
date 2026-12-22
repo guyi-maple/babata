@@ -19,7 +19,7 @@
 | --- | --- |
 | [OwnerContextImpl](../security/src/main/java/cc/guyimaple/project/babata/security/service/impl/OwnerContextImpl.java) | 按签发方和主体定位账户，首次注册遇到并发冲突时先独立回滚再读取已提交记录 |
 | [PolicyEngineImpl](../security/src/main/java/cc/guyimaple/project/babata/security/service/impl/PolicyEngineImpl.java) | 锁住授权行，在同一事务内复核资源、范围、时效和剩余额度 |
-| [CapabilityDispatcherImpl](../capability/src/main/java/cc/guyimaple/project/babata/capability/service/impl/CapabilityDispatcherImpl.java) | 按账户串行处理幂等键，核对授权后重放同一输入或执行本地能力 |
+| [CapabilityDispatcherImpl](../capability/src/main/java/cc/guyimaple/project/babata/capability/service/impl/CapabilityDispatcherImpl.java) | 按账户分发默认只读工具，事务外执行搜索，按幂等键保存结果，单独校验审批写入权限 |
 | [ModelServiceImpl](../model/src/main/java/cc/guyimaple/project/babata/model/service/impl/ModelServiceImpl.java) | 分开按标识和名称查询模型实体，再按账户加载提供方，响应排除密钥引用 |
 | [AgentRegistryImpl](../agent/src/main/java/cc/guyimaple/project/agent/registry/service/impl/AgentRegistryImpl.java) | 按本页智能体标识批量加载草稿，持有定义锁完成版本发布及指针切换 |
 | [ConversationServiceImpl](../conversation/src/main/java/cc/guyimaple/project/babata/conversation/service/impl/ConversationServiceImpl.java) | 批量匹配消息和轮次，预留与结算使用独立事务，模型推理期间不持锁 |

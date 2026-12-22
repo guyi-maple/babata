@@ -1,4 +1,12 @@
 spring:
+  task:
+    execution:
+      # 已有定时调度器时仍为 MVC 的 SSE 写入创建独立线程池。
+      mode: force
+      pool:
+        core-size: 8
+        max-size: 32
+        queue-capacity: 256
   mvc:
     async:
       request-timeout: 130s

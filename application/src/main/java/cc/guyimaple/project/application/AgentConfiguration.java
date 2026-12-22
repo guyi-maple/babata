@@ -5,6 +5,7 @@ import cc.guyimaple.project.agent.registry.service.AgentRegistry;
 import cc.guyimaple.project.agent.registry.service.RunService;
 import cc.guyimaple.project.agent.registry.service.impl.AgentRegistryImpl;
 import cc.guyimaple.project.agent.registry.service.impl.DefaultAgentRuntime;
+import cc.guyimaple.project.babata.capability.BuiltinTool;
 import cc.guyimaple.project.babata.capability.GrantedCapability;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.domain.repository.AgentDefinitionRepository;
@@ -44,14 +45,10 @@ class AgentConfiguration {
                         ? new TaskCheckpointStore(task, journal) : null, id -> {
             return SecurityContextHolder.getContext().getAuthentication() instanceof TaskAuthentication task
                     ? new BudgetedChatModel(models.forTask(id), task, journal) : models.byId(id);
-        }, refs -> {
-            // 没有工具引用时跳过授权查询，其余情况一次读取目录并按引用顺序装配。
-            if (refs.isEmpty()) return List.of();
-            var grants = dispatcher.catalog();
-            // 写权限仅用于持久任务的审批网关，不能成为模型直接调用的工具。
-            return refs.stream().filter(ref -> !"mock.write@1".equals(ref)).<ToolCallback>map(ref -> new GrantedToolCallback(
-                    grants.stream().filter(g -> reference(g).equals(ref)).findFirst().orElseThrow(), dispatcher)).toList();
-        });
+        }, refs -> dispatcher.catalog().stream()
+                // 所有版本都获得内置工具，显式授权的写入只能经过任务审批网关。
+                .filter(tool -> tool.grantId() == null && BuiltinTool.catalog().containsKey(tool.descriptor().code()))
+                .<ToolCallback>map(tool -> new GrantedToolCallback(tool, dispatcher)).toList());
     }
 
     @Bean

@@ -9,7 +9,7 @@ import {
   ChartNoAxesColumn,
   Check,
   ChevronRight,
-  CloudSun,
+  Search,
   FileText,
   Lightbulb,
   LoaderCircle,
@@ -58,7 +58,7 @@ function Reply({ text }: { text: string }) {
 const starters = [
   [Lightbulb, '整理思路', '帮我梳理一个新想法，先向我提出三个问题。'],
   [FileText, '起草周报', '帮我整理本周工作，按进展、风险和下周计划组织。'],
-  [CloudSun, '查询天气', '请使用模拟天气工具查询上海的天气。'],
+  [Search, '网络搜索', '请搜索上海博物馆官方网站并附上来源链接。'],
 ] as const
 
 export function ChatView({
@@ -248,7 +248,7 @@ export function ChatView({
                     [
                       ['models', Boxes, '连接模型', '添加提供商与模型配置', !!models.data?.length],
                       ['agents', Bot, '发布 Agent', '编写指令并选择模型', false],
-                      ['tools', Wrench, '启用工具', '可选 · 授权模拟天气', false],
+                      ['tools', Wrench, '查看工具', '时间与搜索默认可用', false],
                     ] as const
                   ).map(([page, Icon, label, sub, ok]) => (
                     <button className="step" key={page} onClick={() => go(page)}>

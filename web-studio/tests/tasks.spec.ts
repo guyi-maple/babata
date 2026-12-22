@@ -40,12 +40,11 @@ async function seed(page: Page) {
   const name = '验收' + Date.now()
   const provider = await api('model-providers', { name, baseUrl:'http://127.0.0.1:18999/v1', secretRef:'CHAT' })
   const profile = await api('model-profiles',{ providerId:provider.id, name, modelName:'demo', maxTokens:512 })
-  await api('capabilities/mock-weather/enable', {})
   await api('capabilities/mock-write/enable', {})
   const agent = await api('agents', { name })
   const publish = async (instructions:string, version:number) => {
     await api('agents/' + agent.id + '/draft', {modelProfileId:profile.id, instructions,
-      capabilityRefs:['mock.weather@1','mock.write@1']}, {version})
+      capabilityRefs:['mock.write@1']}, {version})
     return api('agents/' + agent.id + '/publish', {}, {version:version+1})
   }
   const first = await publish('原始指令',0)
@@ -63,10 +62,11 @@ test('任务中心 · 手动、定时、刷新恢复、工具调用和越权拒�
   await page.getByLabel('执行 Agent').click()
   await page.locator('.ant-select-item-option').filter({hasText:name}).click()
   await click('创建任务')
-  await page.getByLabel('本次输入').fill('演示天气工具')
+  await page.getByLabel('本次输入').fill('演示时间工具')
   await click('立即运行')
-  await expect(page.locator('.taskStep')).toContainText('天气工具返回 22°C', {timeout:20000})
+  await expect(page.locator('.taskStep')).toContainText('时间查询成功', {timeout:20000})
   await expect(page.locator('.taskStats')).toContainText('已用 Token')
+  await expect(page.locator('.taskStats')).toContainText('不限额')
   await page.reload()
   await expect(page.getByRole('heading',{name:'运行详情'})).toBeVisible({timeout:15000})
   await page.screenshot({path:info.outputPath('run.png')})
@@ -105,7 +105,7 @@ test('模拟会议 · 等待重启、版本固定、断线续传、移动端审�
       {id:'publish',type:'TOOL',ref:'mock.write@1',input:{draft:'${steps.summary.output}'}},
     ],edges:[{from:'asr',to:'wait'},{from:'wait',to:'summary'},{from:'summary',to:'review'},
       {from:'review',to:'publish',when:'approved'}],
-    policy:{allow:['mock.weather@1','mock.write@1'],target:'会议室 A'},
+    policy:{allow:['mock.write@1'],target:'会议室 A'},
   })
   const path = 'workflows/' + workflow.id
   await api(path + '/publish', {}, {version:workflow.version})
@@ -198,7 +198,7 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
       {id:'large',type:'AGENT',ref,input:{text:'${input.large}'}},
       {id:'join',type:'JOIN'},
     ],edges:[{from:'fork',to:'small'},{from:'fork',to:'large'},{from:'small',to:'join'},{from:'large',to:'join'}],
-    policy:{allow:['mock.weather@1','mock.write@1'],tokenBudget:4096,maxParallel:2},
+    policy:{allow:['mock.write@1'],tokenBudget:4096,maxParallel:2},
   })
   const path = 'workflows/'+def.id
   await api(path+'/publish',{}, {version:def.version})
@@ -207,6 +207,7 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
   await button(page,'任务中心').click()
   await page.getByText('并行'+name,{exact:true}).click()
   await page.locator('.taskRow').filter({hasText:runId}).click()
+  await expect(page.locator('.taskStats')).toContainText((4096).toLocaleString())
   await expect(page.locator('.taskStep').filter({hasText:'small ·'})).toContainText('测试回复')
   await expect(page.locator('.taskStep').filter({hasText:'large ·'})).toContainText('Token 预算不足')
   await expect(page.locator('.taskStep').filter({hasText:'join ·'})).toContainText('等待前序步骤')
@@ -223,13 +224,22 @@ test('受控重试保留历史，超时发布对账后只调用一次', async ({
     const {runId} = await api(path,{text:'模拟正文'},{key:label})
     return {runId,path}
   }
-  const failed = await create('失败',{tokenBudget:1})
-  await expect.poll(async () => (await api('runs/'+failed.runId)).state).toBe('FAILED')
   await click('任务中心')
-  await page.getByText('失败'+name).click()
-  await page.locator('.taskRow').filter({hasText:failed.runId}).click()
+  await click('新建任务')
+  await page.getByLabel('任务目标').fill('失败'+name)
+  await page.getByLabel('执行 Agent').click()
+  await page.locator('.ant-select-item-option').filter({hasText:name}).click()
+  await page.getByLabel('每次运行 Token 上限').fill('1')
+  await click('创建任务')
+  await page.getByLabel('本次输入').fill('模拟正文')
+  await click('立即运行')
+  await expect(page.locator('.taskStep')).toContainText('Token 预算不足')
+  const task = (await api('tasks')).find((t:{objective:string}) => t.objective === '失败'+name)
+  const failedPath = 'tasks/'+task.id+'/runs'
+  const [failed] = await api(failedPath)
+  expect((await api('runs/'+failed.runId)).tokenBudget).toBe(1)
   await click('重试运行')
-  await expect.poll(async () => (await api(failed.path)).length).toBe(2)
+  await expect.poll(async () => (await api(failedPath)).length).toBe(2)
   await expect(page.locator('.pageHead')).toContainText('失败')
   await click('任务详情')
   await expect(page.locator('.taskRow')).toHaveCount(2)

@@ -1,5 +1,6 @@
 package cc.guyimaple.project.agent.registry.service.impl;
 
+import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.agent.registry.AgentConflict;
 import cc.guyimaple.project.agent.registry.AgentDefinition;
 import cc.guyimaple.project.agent.registry.AgentDraft;
@@ -114,7 +115,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     }
 
     private AgentDraft configuration(AgentDraftEntity draft) {
-        return new AgentDraft(draft.getModelProfileId(), draft.getInstructions(), draft.getCapabilityRefs());
+        return new AgentDraft(draft.getModelProfileId(), draft.getInstructions(), BuiltinTools.active(draft.getCapabilityRefs()));
     }
 
     /** 读取所属账户的草稿并还原能力引用列表。 */
@@ -178,7 +179,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     }
 
     private PublishedAgent published(AgentVersionEntity row) {
-        var config = new AgentDraft(row.getModelProfileId(), row.getInstructions(), row.getCapabilityRefs());
+        var config = new AgentDraft(row.getModelProfileId(), row.getInstructions(), BuiltinTools.active(row.getCapabilityRefs()));
         return new PublishedAgent(row.getId(), row.getAgentId(), row.getVersionNo(), AgentKind.valueOf(row.getKind()),
                 config, row.getCreateAt());
     }

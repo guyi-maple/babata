@@ -63,6 +63,7 @@ public final class ApiErrors implements AuthenticationEntryPoint, AccessDeniedHa
             case IdempotencyConflict conflict -> HttpStatus.CONFLICT;
             case org.springframework.dao.OptimisticLockingFailureException conflict -> HttpStatus.CONFLICT;
             case DataIntegrityViolationException duplicate -> HttpStatus.CONFLICT;
+            case cc.guyimaple.project.babata.capability.SearchUnavailable unavailable -> HttpStatus.BAD_GATEWAY;
             case AgentTestFailure failed -> HttpStatus.BAD_GATEWAY;
             case UpstreamFailure failed -> HttpStatus.BAD_GATEWAY;
             case TypeMismatchException invalid -> HttpStatus.BAD_REQUEST;

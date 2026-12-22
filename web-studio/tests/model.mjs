@@ -7,9 +7,9 @@ createServer(async (req, res) => {
   const body = JSON.parse(raw)
   const base = { id: 'test', created: 123, model: body.model }
   const usage = { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 }
-  const tool = raw.includes('演示天气工具')
-  const called = body.messages?.some(m => m.role === 'tool' && String(m.content).includes('22'))
-  const content = tool && called ? '天气工具返回 22°C' : raw.includes('新版指令') ? '新版摘要' : '测试回复'
+  const tool = raw.includes('演示时间工具')
+  const called = body.messages?.some(m => m.role === 'tool' && String(m.content).includes('epochMillis'))
+  const content = tool && called ? '时间查询成功' : raw.includes('新版指令') ? '新版摘要' : '测试回复'
   const message = { role: 'assistant', content }
   if (raw.includes('预算分支') && raw.includes('不应调用')) return res.writeHead(400).end()
   if (!body.stream)
@@ -29,8 +29,8 @@ createServer(async (req, res) => {
       'data: ' + JSON.stringify({ ...base, object: 'chat.completion.chunk', choices, ...extra }) + '\n\n',
     )
   if (tool && !called) {
-    send([{ index: 0, delta: { role:'assistant', tool_calls:[{index:0, id:'weather', type:'function',
-      function:{ name:'mock_weather', arguments:JSON.stringify({city:'上海'}) }}] }, finish_reason:null }])
+    send([{ index: 0, delta: { role:'assistant', tool_calls:[{index:0, id:'time', type:'function',
+      function:{ name:'current_time', arguments:'{}' }}] }, finish_reason:null }])
     send([{ index:0, delta:{}, finish_reason:'tool_calls' }])
     return res.end('data: [DONE]\n\n')
   }

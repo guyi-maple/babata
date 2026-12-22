@@ -1,5 +1,6 @@
 package cc.guyimaple.project.application;
 
+import cc.guyimaple.project.babata.capability.CapabilityDescriptor;
 import cc.guyimaple.project.babata.capability.GrantedCapability;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.security.TaskAuthentication;
@@ -14,7 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Instant;
 import java.util.UUID;
 
-/** 将账户已授权的能力适配为 Spring AI 工具。 */
+/** 将账户可用的只读能力适配为 Spring AI 工具。 */
 final class GrantedToolCallback implements ToolCallback {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final GrantedCapability grant;
@@ -34,7 +35,10 @@ final class GrantedToolCallback implements ToolCallback {
     /** 从能力描述提取工具名、说明和输入模式。 */
     @Override
     public ToolDefinition getToolDefinition() {
-        var descriptor = grant.descriptor();
+        return definition(grant.descriptor());
+    }
+
+    static ToolDefinition definition(CapabilityDescriptor descriptor) {
         return ToolDefinition.builder().name(descriptor.code().replace('.', '_'))
                 .description(descriptor.description()).inputSchema(descriptor.inputSchema().toString()).build();
     }

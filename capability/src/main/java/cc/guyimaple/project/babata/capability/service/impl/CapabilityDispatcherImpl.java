@@ -1,11 +1,10 @@
 package cc.guyimaple.project.babata.capability.service.impl;
 
+import cc.guyimaple.project.babata.capability.BuiltinTool;
 import cc.guyimaple.project.babata.capability.CapabilityDescriptor;
-import cc.guyimaple.project.babata.capability.CapabilityProvider;
 import cc.guyimaple.project.babata.capability.GrantedCapability;
 import cc.guyimaple.project.babata.capability.IdempotencyConflict;
 import cc.guyimaple.project.babata.capability.InvocationResult;
-import cc.guyimaple.project.babata.capability.MockWeatherProvider;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.domain.entity.CapabilityEntity;
 import cc.guyimaple.project.babata.common.domain.entity.CapabilityInvocationEntity;
@@ -16,63 +15,66 @@ import cc.guyimaple.project.babata.common.domain.repository.CapabilityRepository
 import cc.guyimaple.project.babata.common.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.security.service.PolicyEngine;
-import com.networknt.schema.Schema;
-import com.networknt.schema.SchemaRegistry;
-import com.networknt.schema.SpecificationVersion;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
-/** 在同一事务中完成本地只读能力的授权、扣额和结果保存。 */
+/** 按账户分发内置工具与授权能力，网络查询在数据库事务外执行。 */
+@RequiredArgsConstructor
 public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final CapabilityDescriptor WRITE = new CapabilityDescriptor("mock.write", 1,
             "审批后模拟写入", JSON.readTree("{\"type\":\"object\"}"), JSON.readTree("{\"type\":\"object\"}"));
-    private static final String SCOPE = "mock.weather.read";
+    private static final List<String> CODES = List.copyOf(BuiltinTool.catalog().keySet());
+    private final TransactionTemplate transactions;
     private final AccountRepository accounts;
     private final CapabilityRepository capabilities;
     private final PermissionGrantRepository grants;
     private final CapabilityInvocationRepository invocations;
     private final OwnerContext owners;
     private final PolicyEngine policy;
-    private final CapabilityProvider provider;
-    private final CapabilityDescriptor descriptor;
-    private final Schema inputSchema;
-    private final Schema outputSchema;
 
-    public CapabilityDispatcherImpl(AccountRepository accounts,
-            CapabilityRepository capabilities,
-            PermissionGrantRepository grants,
-            CapabilityInvocationRepository invocations,
-            OwnerContext owners,
-            PolicyEngine policy) {
-        this.accounts = accounts;
-        this.capabilities = capabilities;
-        this.grants = grants;
-        this.invocations = invocations;
-        this.owners = owners;
-        this.policy = policy;
-        this.provider = new MockWeatherProvider();
-        this.descriptor = provider.descriptor();
-        var registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
-        this.inputSchema = registry.getSchema(descriptor.inputSchema());
-        this.outputSchema = registry.getSchema(descriptor.outputSchema());
-    }
-
-    /** 定位内置能力并筛除过期、撤销或耗尽的授权。 */
+    /** 当前账户首次发现工具时只登记能力标识，无需创建授权。 */
     @Override
+    @Transactional
     public List<GrantedCapability> catalog() {
         return catalogFor(owners.currentId());
     }
 
-    /** 目录按版本区分只读回调和必须审批的写入授权。 */
+    /** 批量装配只读工具，再附加有效的审批写入权限。 */
     @Override
+    @Transactional
     public List<GrantedCapability> catalogFor(long owner) {
-        return java.util.stream.Stream.concat(available(owner, descriptor).stream(), available(owner, WRITE).stream()).toList();
+        var rows = capabilities.findByOwnerIdAndVersionNoAndCodeIn(owner, 1, CODES);
+        if (rows.size() != CODES.size()) {
+            // 并发首次访问时锁定账户并复查，避免重复插入。
+            accounts.findLockedById(owner).orElseThrow();
+            rows = new ArrayList<>(capabilities.findByOwnerIdAndVersionNoAndCodeIn(owner, 1, CODES));
+            var missing = new ArrayList<CapabilityEntity>();
+            for (var code : CODES) {
+                if (rows.stream().anyMatch(row -> code.equals(row.getCode()))) continue;
+                var row = new CapabilityEntity();
+                row.setOwnerId(owner);
+                row.setCode(code);
+                row.setVersionNo(1);
+                missing.add(row);
+            }
+            rows.addAll(capabilities.saveAll(missing));
+        }
+        var result = new ArrayList<GrantedCapability>();
+        rows.stream().sorted(Comparator.comparing(CapabilityEntity::getCode)).forEach(row ->
+                result.add(new GrantedCapability(row.getId(), null, BuiltinTool.catalog().get(row.getCode()).descriptor())));
+        result.addAll(available(owner, WRITE));
+        return result;
     }
 
     private List<GrantedCapability> available(Long owner, CapabilityDescriptor descriptor) {
@@ -83,7 +85,7 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     private List<GrantedCapability> available(Long owner, Long id, CapabilityDescriptor descriptor) {
         // 一次加载该资源的授权后筛选剩余额度。
         return grants.findByOwnerIdAndResourceId(owner, id).stream()
-                .filter(grant -> (descriptor == WRITE ? validWrite(grant, id) : active(grant, id)) && grant.getUsedCalls() < grant.getMaxCalls())
+                .filter(grant -> validWrite(grant, id) && grant.getUsedCalls() < grant.getMaxCalls())
                 .map(grant -> new GrantedCapability(id, grant.getId(), descriptor)).toList();
     }
 
@@ -92,20 +94,6 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
                 && "local".equals(grant.getOrigin()) && "private".equals(grant.getDataScope())
                 && "REQUIRED".equals(grant.getApprovalMode()) && grant.getRevokedAt() == null
                 && grant.getExpiresAt().isAfter(Instant.now());
-    }
-
-    private boolean active(PermissionGrantEntity grant, Long id) {
-        return grant.getResourceId().equals(id) && SCOPE.equals(grant.getScope())
-                && "local".equals(grant.getOrigin()) && "public".equals(grant.getDataScope())
-                && "READ_ONLY".equals(grant.getApprovalMode()) && grant.getRevokedAt() == null
-                && grant.getExpiresAt().isAfter(Instant.now());
-    }
-
-    /** 锁定账户并复用有效授权，必要时创建一小时的只读额度。 */
-    @Transactional
-    @Override
-    public GrantedCapability enableMockWeather() {
-        return enable(descriptor);
     }
 
     /** 锁定账户并复用仍有额度的模拟写权限。 */
@@ -133,16 +121,16 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         var grant = new PermissionGrantEntity();
         grant.setOwnerId(owner);
         grant.setResourceId(id);
-        grant.setScope(descriptor == WRITE ? "mock.write" : SCOPE);
+        grant.setScope("mock.write");
         grant.setOrigin("local");
-        grant.setDataScope(descriptor == WRITE ? "private" : "public");
-        grant.setApprovalMode(descriptor == WRITE ? "REQUIRED" : "READ_ONLY");
+        grant.setDataScope("private");
+        grant.setApprovalMode("REQUIRED");
         grant.setExpiresAt(Instant.now().plusSeconds(3600));
         grant.setMaxCalls(20);
         return new GrantedCapability(id, grants.save(grant).getId(), descriptor);
     }
 
-    /** 各版本的本地能力独立授权，禁止通过普通天气接口调用。 */
+    /** 各版本的本地能力独立授权，禁止通过内置工具接口调用。 */
     @Override
     @Transactional
     public long registerPlan(long definition, int revision, boolean team) {
@@ -212,40 +200,39 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         invocations.save(row);
     }
 
-    /** 校验输入并锁定授权，同键重放已存结果或扣额执行并保存。 */
-    @Transactional
+    /** 仅允许当前账户的内置只读能力，拒绝使用写入或其他授权绕过审批。 */
     @Override
     public InvocationResult invoke(Long capabilityId, Long grantId, String key, JsonNode input) {
-        if (key == null || key.isBlank() || key.length() > 128 || input == null || !inputSchema.validate(input).isEmpty()) {
+        if (key == null || key.isBlank() || key.length() > 128 || input == null)
             throw new IllegalArgumentException("Invalid invocation");
-        }
         var owner = owners.currentId();
-        // 幂等键在账户内唯一，跨授权的同键请求也必须按相同顺序加锁。
-        accounts.findLockedById(owner).orElseThrow();
-        var grant = grants.findLockedByOwnerIdAndId(owner, grantId)
-                .filter(g -> active(g, capabilityId))
-                .orElseThrow(() -> new AccessDeniedException("Permission denied"));
-        capabilities.findByOwnerIdAndCodeAndVersionNo(owner, descriptor.code(), descriptor.version())
-                .filter(c -> c.getId().equals(grant.getResourceId()))
-                .orElseThrow(() -> new AccessDeniedException("Permission denied"));
-        // 重放也验证授权有效期，但不重复扣减额度。
-        var previous = invocations.findByOwnerIdAndIdempotencyKey(owner, key);
-        if (previous.isPresent()) {
-            var saved = previous.get();
-            if (!capabilityId.equals(saved.getCapabilityId()) || !grantId.equals(saved.getGrantId())
-                    || !input.equals(JSON.readTree(saved.getInput()))) throw new IdempotencyConflict();
-            return new InvocationResult(saved.getId(), JSON.readTree(saved.getOutput()));
-        }
-        policy.reserveRead(grantId, SCOPE, capabilityId, "local", "public");
-        var output = provider.invoke(input);
-        if (!outputSchema.validate(output).isEmpty()) throw new IllegalStateException("Invalid provider response");
-        var invocation = new CapabilityInvocationEntity();
-        invocation.setOwnerId(owner);
-        invocation.setCapabilityId(capabilityId);
-        invocation.setGrantId(grantId);
-        invocation.setIdempotencyKey(key);
-        invocation.setInput(input.toString());
-        invocation.setOutput(output.toString());
-        return new InvocationResult(invocations.save(invocation).getId(), output);
+        if (grantId != null) throw new AccessDeniedException("Unexpected grant");
+        var capability = capabilities.findByIdAndOwnerId(capabilityId, owner)
+                .filter(row -> row.getVersionNo() == 1 && BuiltinTool.catalog().containsKey(row.getCode()))
+                .orElseThrow(() -> new AccessDeniedException("Unknown tool"));
+        var saved = replay(owner, capabilityId, key, input);
+        if (saved != null) return saved;
+        var output = BuiltinTool.catalog().get(capability.getCode()).invoke(input);
+        // 不在网络请求期间持有账户锁。并发只读请求以首次提交的结果为准。
+        return transactions.execute(status -> {
+            accounts.findLockedById(owner).orElseThrow();
+            var existing = replay(owner, capabilityId, key, input);
+            if (existing != null) return existing;
+            var row = new CapabilityInvocationEntity();
+            row.setOwnerId(owner);
+            row.setCapabilityId(capabilityId);
+            row.setIdempotencyKey(key);
+            row.setInput(input.toString());
+            row.setOutput(output.toString());
+            return new InvocationResult(invocations.save(row).getId(), output);
+        });
+    }
+
+    private InvocationResult replay(long owner, Long id, String key, JsonNode input) {
+        var saved = invocations.findByOwnerIdAndIdempotencyKey(owner, key).orElse(null);
+        if (saved == null) return null;
+        if (!id.equals(saved.getCapabilityId()) || saved.getGrantId() != null
+                || !input.equals(JSON.readTree(saved.getInput()))) throw new IdempotencyConflict();
+        return new InvocationResult(saved.getId(), JSON.readTree(saved.getOutput()));
     }
 }

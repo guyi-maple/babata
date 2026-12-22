@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.orchestration.service.impl;
 
+import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.OffsetPage;
 import cc.guyimaple.project.babata.common.domain.entity.*;
@@ -184,7 +185,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         run.setGraphReady(true);
         run.setState(ExecutionState.QUEUED);
         // 所有分支共享同一运行预算，重试不会重置余额。
-        run.setTokenBudget(limit(policy, "tokenBudget", 131072, 131072));
+        if (policy.get("tokenBudget") instanceof Number budget) run.setTokenBudget(budget.longValue());
         run.setDeadline(Instant.now().plusSeconds(limit(policy, "timeoutSeconds", 3600, 3600)));
         run.setVersionSnapshot(Map.of("kind", kind, "versionId", version.getId().toString(), "policy", policy,
                 "plan", plan, "input", input, "exit", plan.getLast().get("id"),
@@ -210,7 +211,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
                 .map(g -> g.descriptor().code() + "@" + g.descriptor().version()).collect(Collectors.toSet());
         if ("teams".equals(kind) && allow.contains("mock.write@1"))
             throw new AccessDeniedException("Read-only delegation");
-        if (!current.containsAll(allow)) throw new AccessDeniedException("Grant unavailable");
+        if (allow.stream().anyMatch(ref -> !BuiltinTools.implicit(ref) && !current.contains(ref))) throw new AccessDeniedException("Grant unavailable");
         // 每一层去重后批量读取，所有节点共享同一份版本和模型查询结果。
         var ids = plan.stream().filter(n -> "AGENT".equals(n.get("type")))
                 .map(n -> Long.valueOf(n.get("ref").toString().split("@")[1])).collect(Collectors.toSet());
@@ -229,7 +230,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         return plan.stream().map(node -> {
             if (!"AGENT".equals(node.get("type"))) return node;
             var agent = Optional.ofNullable(members.get(node.get("ref"))).orElseThrow();
-            if (!allow.containsAll(agent.getCapabilityRefs())) throw new AccessDeniedException("Scope expansion");
+            if (agent.getCapabilityRefs().stream().anyMatch(ref -> !BuiltinTools.implicit(ref) && !allow.contains(ref))) throw new AccessDeniedException("Scope expansion");
             var model = models.get(agent.getModelProfileId());
             Map<String, Object> fixed = new HashMap<>(node);
             fixed.put("model", ModelSnapshot.of(model, sources.get(model.getProviderId())));

@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.orchestration;
 
+import cc.guyimaple.project.babata.domain.BuiltinTools;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -15,13 +16,15 @@ public final class PlanCompiler {
         require(Integer.valueOf(1).equals(body.get("schemaVersion")));
         var policy = object(body.get("policy"));
         keys(policy, "tokenBudget", "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "maxCalls", "allow", "target");
-        limit(policy, "tokenBudget", 131072, 131072);
+        if (policy.containsKey("tokenBudget")) {
+            require(policy.get("tokenBudget") instanceof Integer n && n > 0 && n <= 131072);
+        }
         limit(policy, "timeoutSeconds", 3600, 3600);
         limit(policy, "maxParallel", 2, 8);
         var max = limit(policy, "maxSteps", 20, 64);
         var allow = policy.getOrDefault("allow", List.of());
         require(allow instanceof List<?> list && list.stream().allMatch(ref -> ref instanceof String
-                && Set.of("mock.weather@1", "mock.write@1").contains(ref)));
+                && (BuiltinTools.implicit(ref) || "mock.write@1".equals(ref))));
         if (team) return supervisor(body, policy, request, max);
         keys(body, "schemaVersion", "id", "version", "entry", "nodes", "edges", "policy");
         if (body.containsKey("id")) string(body, "id");

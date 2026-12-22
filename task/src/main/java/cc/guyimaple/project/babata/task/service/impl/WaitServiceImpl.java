@@ -75,7 +75,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
         return "mock.write@1".equals(wait.getKind()) && wait.getInvocationId().equals(run.getId())
                 && wait.getCorrelation().equals(policy.get("target"))
                 && run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs && refs.contains(wait.getKind())
-                && capabilities.catalogFor(run.getOwnerId()).stream().anyMatch(g -> g.grantId().equals(wait.getGrantId())
+                && capabilities.catalogFor(run.getOwnerId()).stream().anyMatch(g -> g.grantId() != null && g.grantId().equals(wait.getGrantId())
                     && g.descriptor().code().equals("mock.write") && g.descriptor().version() == 1);
     }
 

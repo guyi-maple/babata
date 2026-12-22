@@ -22,7 +22,8 @@ public class TaskRunEntity extends SuperEntity {
     @Column(insertable = false, updatable = false)
     private long eventNo;
     private Long ownerId;
-    private long tokenBudget = 131072;
+    // 空值表示本次运行未设置 Token 总额限制。
+    private Long tokenBudget;
     private long reservedTokens;
     private long usedTokens;
     private Long taskId;

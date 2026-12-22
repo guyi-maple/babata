@@ -11,7 +11,7 @@ import java.util.function.BiFunction;
 /** 约定可用能力查询、显式开通和授权执行操作。 */
 public interface CapabilityDispatcher {
 
-    /** 筛选有效且仍有额度的授权。 */
+    /** 列出默认内置工具和仍有额度的授权能力。 */
     List<GrantedCapability> catalog();
 
     /** 后台按已锁定任务的账户校验能力，不依赖 HTTP 身份。 */
@@ -19,9 +19,6 @@ public interface CapabilityDispatcher {
 
     /** 开通仅可经审批网关使用的模拟写权限。 */
     GrantedCapability enableMockWrite();
-
-    /** 为本地模拟天气创建或复用只读权限。 */
-    GrantedCapability enableMockWeather();
 
     /** 为当前账户的已验证编排开通仅该版本可用的本地只读能力。 */
     long registerPlan(long definition, int revision, boolean team);
@@ -33,6 +30,6 @@ public interface CapabilityDispatcher {
     BiFunction<String, String, Map<String, Object>> transcriber(
             long owner, long grantId, long definition, int revision, long runId);
 
-    /** 检查授权与幂等键后执行能力并记录结果。 */
+    /** 校验账户和幂等键后调用内置工具，显式授权不能用于此入口。 */
     InvocationResult invoke(Long capabilityId, Long grantId, String key, JsonNode input);
 }

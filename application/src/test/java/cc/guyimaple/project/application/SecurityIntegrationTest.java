@@ -125,8 +125,17 @@ class SecurityIntegrationTest {
                      "choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}
                     """ : "{\"error\":{\"message\":\"private upstream error\"}}";
             String payload = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            // 从实际 HTTP 请求验证预估值不会变成模型输出上限。
+            if (ok && payload.contains("stream-case-unlimited")) {
+                var request = JsonMapper.builder().build().readTree(payload);
+                if (request.hasNonNull("max_tokens") || request.hasNonNull("max_completion_tokens")) {
+                    exchange.sendResponseHeaders(400, -1);
+                    exchange.close();
+                    return;
+                }
+            }
             if (ok && payload.contains("stream-case-tools-restart")) {
-                if (!payload.contains("temperatureC")) toolRequests.incrementAndGet();
+                if (!payload.contains("epochMillis")) toolRequests.incrementAndGet();
                 else if (restartCalls.incrementAndGet() == 1) {
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(503, 0);
@@ -159,9 +168,9 @@ class SecurityIntegrationTest {
                         String answer = payload.contains("original-instructions") ? "V1" : "V2";
                         data = data.replace("hello", answer).replace(" world", remembered ? " purple" : " unknown");
                     }
-                    if (payload.contains("stream-case-tools") && !payload.contains("22")) {
+                    if (payload.contains("stream-case-tools") && !payload.contains("epochMillis")) {
                         data = """
-                                data: {"id":"s","object":"chat.completion.chunk","created":123,"model":"demo","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"mock_weather","arguments":"{\\\"city\\\":\\\"Shanghai\\\"}"}}]}}]}
+                                data: {"id":"s","object":"chat.completion.chunk","created":123,"model":"demo","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"current_time","arguments":"{}"}}]}}]}
 
                                 data: {"id":"s","object":"chat.completion.chunk","created":123,"model":"demo","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 
@@ -186,18 +195,18 @@ class SecurityIntegrationTest {
                 json = "{\"error\":{\"message\":\"private upstream error\"}}";
             }
             if (ok && payload.contains("historical-test")) {
-                json = json.replace("OK", payload.contains("v1 instructions") && payload.contains("mock_weather") ? "v1" : "v2");
+                json = json.replace("OK", payload.contains("v1 instructions") && payload.contains("current_time") && payload.contains("web_search") ? "v1" : "v2");
             }
             if (ok && payload.contains("tool-round-trip")) {
-                if (!payload.contains("temperatureC") || !payload.contains("22")) {
+                if (!payload.contains("epochMillis")) {
                     json = """
                             {"id":"test","object":"chat.completion","created":123,"model":"demo",
                              "choices":[{"index":0,"message":{"role":"assistant","content":null,
-                             "tool_calls":[{"id":"weather_call","type":"function","function":{"name":"mock_weather",
-                             "arguments":"{\\\"city\\\":\\\"Shanghai\\\"}"}}]},"finish_reason":"tool_calls"}]}
+                             "tool_calls":[{"id":"time_call","type":"function","function":{"name":"current_time",
+                             "arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
                             """;
                 } else {
-                    json = json.replace("OK", "tool returned 22");
+                    json = json.replace("OK", "tool returned time");
                 }
             }
             byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
@@ -257,9 +266,8 @@ class SecurityIntegrationTest {
                 """.formatted(agent);
         api(alice, "tasks", create, 409);
         api(bob, "tasks", create, 404);
-        api(alice, "capabilities/mock-weather/enable", "{}", 200);
         String draft = """
-                {"modelProfileId":"%s","instructions":"v1","capabilityRefs":["mock.weather@1"]}
+                {"modelProfileId":"%s","instructions":"v1","capabilityRefs":[]}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, agent + "/draft", 0, draft).statusCode());
         var first = json.readTree(change(alice, agent + "/publish", 1, null).body()).get("id").asString();
@@ -315,7 +323,7 @@ class SecurityIntegrationTest {
         var old = runs.findByOwnerIdAndId(owner, id).orElseThrow();
         var snapshot = old.getVersionSnapshot();
         assertEquals(first, snapshot.get("agentVersionId"));
-        assertEquals(java.util.List.of("mock.weather@1"), snapshot.get("capabilityRefs"));
+        assertEquals(java.util.List.of(), snapshot.get("capabilityRefs"));
         assertEquals(512, ((java.util.Map<?, ?>) snapshot.get("model")).get("maxTokens"));
         assertEquals(ExecutionState.CANCELLED, old.getState());
         assertThrows(IllegalStateException.class, () -> old.setState(ExecutionState.QUEUED));
@@ -339,9 +347,9 @@ class SecurityIntegrationTest {
                 {"providerId":"%s","name":"worker","modelName":"demo"}
                 """.formatted(provider.get("id").asString()), 201));
         var agent = json.readTree(api(alice, "agents", "{\"name\":\"worker\"}", 201)).get("id").asString();
-        api(alice, "capabilities/mock-weather/enable", "{}", 200);
+        api(alice, "capabilities/mock-write/enable", "{}", 200);
         var draft = """
-                {"modelProfileId":"%s","instructions":"original-instructions","capabilityRefs":["mock.weather@1"]}
+                {"modelProfileId":"%s","instructions":"original-instructions","capabilityRefs":["mock.write@1"]}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(alice, agent + "/publish", 1, null).statusCode());
@@ -350,7 +358,7 @@ class SecurityIntegrationTest {
                 {"agentId":"%s","objective":"执行测试"}
                 """.formatted(agent);
         var path = "tasks/" + json.readTree(api(alice, "tasks", create, 201)).get("id").asString() + "/runs";
-        String input = "{\"text\":\"stream-case-tools\"}";
+        String input = "{\"text\":\"stream-case-tools stream-case-unlimited\"}";
         long id = Long.parseLong(json.readTree(api(alice, path, input, 202, "race")).get("runId").asString());
         try (var other = workerApp(false); var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var peer = other.getBean(StepLeaseService.class);
@@ -477,13 +485,12 @@ class SecurityIntegrationTest {
                 {"providerId":"%s","name":"%s","modelName":"demo","maxTokens":512}
                 """.formatted(provider.get("id").asString(), name), 201));
         var agent = json.readTree(api(token, "agents", "{\"name\":\"" + name + "\"}", 201)).get("id").asString();
-        api(token, "capabilities/mock-weather/enable", "{}", 200);
         var draft = """
-                {"modelProfileId":"%s","instructions":"test","capabilityRefs":["mock.weather@1"]}
+                {"modelProfileId":"%s","instructions":"test","capabilityRefs":[]}
                 """.formatted(model.get("id").asString());
         if (name.equals("writes")) {
             api(token, "capabilities/mock-write/enable", "{}", 200);
-            draft = draft.replace("mock.weather@1", "mock.write@1");
+            draft = draft.replace("[]", "[\"mock.write@1\"]");
         }
         assertEquals(200, change(token, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(token, agent + "/publish", 1, null).statusCode());
@@ -602,6 +609,7 @@ class SecurityIntegrationTest {
         var owner = tasks.findById(id).orElseThrow().getOwnerId();
         var run = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, id, "CRON:" + due).orElseThrow();
         assertEquals(ExecutionState.WAITING_EVENT, run.getState());
+        assertNull(run.getTokenBudget());
         var revision = detail.get("version").asLong();
         assertEquals(204, revisionRequest(alice, task + "/pause", "{}", revision).statusCode());
         assertEquals(409, revisionRequest(alice, task + "/activate", "{}", revision).statusCode());
@@ -736,7 +744,7 @@ class SecurityIntegrationTest {
                   {"id":"publish","type":"TOOL","ref":"feishu.doc.publish@1","input":{"draft":"${steps.summary.output}"}}],
                  "edges":[{"from":"wait","to":"asr"},{"from":"asr","to":"summary"},{"from":"summary","to":"approve"},
                           {"from":"approve","to":"publish","when":"approved"}],
-                 "policy":{"allow":["mock.weather@1","mock.write@1"],"target":"demo-box"}}
+                 "policy":{"allow":["mock.write@1"],"target":"demo-box"}}
                 """.formatted(agent);
         publishPlan(alice, "workflows", definition.replace("meeting", "tampered")
                 .replace("feishu.doc.publish@1\",\"input\":{\"draft\":\"${steps.summary.output}",
@@ -802,7 +810,7 @@ class SecurityIntegrationTest {
                   {"id":"merge","type":"JOIN"}],
                  "edges":[{"from":"fork","to":"left"},{"from":"fork","to":"right"},
                           {"from":"left","to":"merge"},{"from":"right","to":"merge"}],
-                 "policy":{"allow":["mock.weather@1"],"maxParallel":2}}
+                 "policy":{"allow":[],"maxParallel":2}}
                 """.formatted(ref, ref);
         publishPlan(token, "workflows", definition.replace("fanout", "missing-join").replace("JOIN", "PARALLEL"), 400);
         publishPlan(token, "workflows", definition.replace("fanout", "cross-read")
@@ -813,6 +821,7 @@ class SecurityIntegrationTest {
         var left = awaitBranch("left");
         var right = awaitBranch("right");
         assertEquals(run, left.runId());
+        assertNull(runs.findById(run).orElseThrow().getTokenBudget());
         assertEquals(run, right.runId());
         assertNotEquals(left.stepId(), right.stepId());
         assertTrue(leases.finish(left, new StepOutcome(ExecutionState.SUCCEEDED, "first", null, null)));
@@ -873,11 +882,11 @@ class SecurityIntegrationTest {
         var definition = """
                 {"name":"experts","schemaVersion":1,"members":[
                  {"ref":"%s","keyword":"legal"},{"ref":"%s","keyword":"legal"},{"ref":"%s","keyword":"legal"}],
-                 "policy":{"allow":["mock.weather@1"],"maxDepth":1,"maxCalls":2,"maxParallel":1}}
+                 "policy":{"allow":[],"maxDepth":1,"maxCalls":2,"maxParallel":1}}
                 """.formatted(specialist(token, "first"), specialist(token, "second"), specialist(token, "third"));
         publishPlan(token, "teams", definition.replace("experts", "deep").replace("Depth\":1", "Depth\":2"), 400);
         publishPlan(token, "teams", definition.replace("experts", "loop").replace("agent:", "team:"), 400);
-        publishPlan(token, "teams", definition.replace("experts", "denied").replace("\"mock.weather@1\"", ""), 403);
+        publishPlan(token, "teams", definition.replace("experts", "denied").replace("[]", "[\"mock.write@1\"]"), 403);
         var team = publishPlan(token, "teams", definition, 201);
         var path = "capabilities/" + team + "/invoke";
         api(other, path, "{\"text\":\"legal\"}", 404, "other");
@@ -888,6 +897,7 @@ class SecurityIntegrationTest {
         var calls = invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId());
         assertEquals(1, calls.size());
         assertEquals("team:" + run, calls.getFirst().getIdempotencyKey());
+        assertNull(runs.findById(run).orElseThrow().getTokenBudget());
         var tree = "runs/" + run + "/tree";
         api(other, tree, null, 404);
         var trace = api(token, tree, null, 200);
@@ -973,7 +983,7 @@ class SecurityIntegrationTest {
                 assertNotNull(saved.getFrameworkKey());
                 assertEquals(1, saved.getAttemptNo());
                 assertEquals(50000, saved.getTokenBudget());
-                assertTrue(saved.getFrameworkState().contains("temperatureC"));
+                assertTrue(saved.getFrameworkState().contains("epochMillis"));
                 assertEquals(1, toolRequests.get());
                 System.out.println("首次启动，模型在工具返回后暂时不可用，已保存工具轮次。Run " + id);
             }
@@ -999,6 +1009,35 @@ class SecurityIntegrationTest {
         } finally {
             port = original;
         }
+    }
+
+    @Test
+    void omittedBudgetKeepsAccountingBeyondFormerLimit() throws Exception {
+        var token = jwt("unlimited-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var agent = publishTaskAgent(token, "unlimited");
+        var json = JsonMapper.builder().build();
+        var task = json.readTree(api(token, "tasks", """
+                {"agentId":"%s","objective":"不限额"}
+                """.formatted(agent), 201)).get("id").asString();
+        var path = "tasks/" + task;
+        assertFalse(json.readTree(api(token, path, null, 200)).get("policy").has("tokenBudget"));
+        var id = enqueue(token, path + "/runs", "unlimited", "stream-case");
+        var attempt = awaitBranch("unlimited");
+        assertEquals(id, attempt.runId());
+        assertTrue(journal.reserve(attempt, 1, 200000));
+        assertFalse(journal.reserve(attempt, 1, 200000));
+        journal.settle(attempt, 1, 160000);
+        assertTrue(journal.reserve(attempt, 2, 80000));
+        var state = json.readTree(api(token, "runs/" + id, null, 200));
+        assertTrue(state.get("tokenBudget").isNull());
+        assertEquals(160000, state.get("usedTokens").asLong());
+        assertEquals(80000, state.get("reservedTokens").asLong());
+        journal.settle(attempt, 2, 70000);
+        assertTrue(leases.finish(attempt, new StepOutcome(ExecutionState.SUCCEEDED, "done", null, null)));
+        var checkpoint = checkpoints.findFirstByOwnerIdAndRunIdAndStepIdOrderByCommittedAtDescIdDesc(
+                attempt.ownerId(), id, attempt.stepId()).orElseThrow();
+        assertNull(checkpoint.getTokenBudget());
+        assertEquals(230000, checkpoint.getUsedTokens());
     }
 
     @Test
@@ -1322,37 +1361,43 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    void capabilityValidatesScopeAndReplaysOnlyIdenticalInputs() throws Exception {
+    void builtinToolsAreAvailableWithoutGrantsAndReplayPerOwner() throws Exception {
         var expiry = Instant.now().plusSeconds(120);
-        var alice = jwt("weather-user", ISSUER, AUD, expiry, signingKey);
-        var bob = jwt("other-weather-user", ISSUER, AUD, expiry, signingKey);
+        var alice = jwt("tools-user", ISSUER, AUD, expiry, signingKey);
+        var bob = jwt("other-tools-user", ISSUER, AUD, expiry, signingKey);
         var json = JsonMapper.builder().build();
-        assertEquals("[]", api(alice, "capabilities", null, 200));
-        String enable = "capabilities/mock-weather/enable";
-        var grant = json.readTree(api(alice, enable, "{}", 200));
-        assertEquals(grant, json.readTree(api(alice, enable, "{}", 200)));
-        assertTrue(api(alice, "capabilities", null, 200).contains("mock.weather"));
-        assertEquals("[]", api(bob, "capabilities", null, 200));
-        var grantId = Long.valueOf(grant.get("grantId").asString());
-        var path = "capabilities/" + grant.get("id").asString() + "/invoke?grantId=" + grantId;
-        var input = "{\"city\":\"上海\"}";
+        var catalog = json.readTree(api(alice, "capabilities", null, 200));
+        assertEquals(2, catalog.size());
+        assertEquals("current.time", catalog.get(0).get("descriptor").get("code").asString());
+        assertEquals("web.search", catalog.get(1).get("descriptor").get("code").asString());
+        assertEquals(catalog, json.readTree(api(alice, "capabilities", null, 200)));
+        var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "tools-user").orElseThrow().getId();
+        assertTrue(grants.findByOwnerId(owner).isEmpty());
+        var path = "capabilities/" + catalog.get(0).get("id").asString() + "/invoke";
+        var search = "capabilities/" + catalog.get(1).get("id").asString() + "/invoke";
+        var input = "{\"timezone\":\"Asia/Shanghai\"}";
         api(bob, path, input, 403, "a");
-        api(alice, path, "{}", 400, "a");
-        api(alice, path, "{\"city\":\"   \"}", 400, "a");
-        api(alice, path, "{\"city\":\"上海\",\"extra\":true}", 400, "a");
-        changeGrant(grantId, g -> g.setMaxCalls(1));
+        api(alice, path, "{\"timezone\":\"not-a-zone\"}", 400, "a");
+        api(alice, path, "{\"extra\":true}", 400, "a");
+        api(alice, search, "{\"query\":\"   \"}", 400, "a");
+        api(alice, search, "{\"query\":\"demo\",\"limit\":11}", 400, "a");
+        api(alice, search, "{\"query\":\"demo\",\"url\":\"other\"}", 400, "a");
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var one = pool.submit(() -> api(alice, path, input, 200, "a"));
             var two = pool.submit(() -> api(alice, path, input, 200, "a"));
-            assertEquals(one.get(), two.get());
-            assertEquals(22, json.readTree(one.get()).get("output").get("temperatureC").asInt());
+            // PostgreSQL JSONB 可能调整字段顺序，按结构比较整个响应。
+            assertEquals(json.readTree(one.get()), json.readTree(two.get()));
+            var output = json.readTree(one.get()).get("output");
+            assertEquals("Asia/Shanghai", output.get("timezone").asString());
+            assertTrue(output.get("dateTime").asString().endsWith("+08:00"));
         }
-        api(alice, path, "{\"city\":\"杭州\"}", 409, "a");
-        api(alice, path, input, 403, "b");
-        assertEquals(1, invocations.findByGrantId(grantId).size());
-        assertEquals(1, grants.findById(grantId).orElseThrow().getUsedCalls());
-        changeGrant(grantId, g -> g.setRevokedAt(Instant.now()));
-        api(alice, path, input, 403, "a");
+        api(alice, path, "{}", 409, "a");
+        api(alice, search, "{\"query\":\"demo\"}", 409, "a");
+        var history = invocations.findByOwnerId(owner);
+        assertEquals(1, history.size());
+        assertNull(history.getFirst().getGrantId());
+        var write = json.readTree(api(alice, "capabilities/mock-write/enable", "{}", 200));
+        api(alice, "capabilities/" + write.get("id").asString() + "/invoke", "{}", 403, "b");
     }
 
     private HttpResponse<String> change(String token, String path, long revision, String draft) throws Exception {
@@ -1379,21 +1424,20 @@ class SecurityIntegrationTest {
         var model = json.readTree(api(alice, "model-profiles", """
                 {"providerId":"%s","name":"chat","modelName":"demo"}
                 """.formatted(provider.get("id").asString()), 201));
-        String create = "{\"name\":\"weather agent\"}";
+        String create = "{\"name\":\"time agent\"}";
         var id = json.readTree(api(alice, "agents", create, 201)).get("id").asString();
         api(alice, "agents", create, 409);
         api(bob, "agents/" + id, null, 404);
         assertEquals("[]", api(bob, "agents", null, 200));
         assertEquals(409, change(alice, id + "/publish", 0, null).statusCode());
         String draft = """
-                {"modelProfileId":"%s","instructions":"v1 instructions","capabilityRefs":["mock.weather@1"]}
+                {"modelProfileId":"%s","instructions":"v1 instructions","capabilityRefs":["mock.write@1"]}
                 """.formatted(model.get("id").asString());
         String save = id + "/draft";
         assertEquals(404, change(alice, save, 0, draft).statusCode());
-        api(alice, "capabilities/mock-weather/enable", "{}", 200);
+        api(alice, "capabilities/mock-write/enable", "{}", 200);
         assertEquals(404, change(bob, save, 0, draft).statusCode());
         var other = json.readTree(api(bob, "agents", create, 201)).get("id").asString();
-        api(bob, "capabilities/mock-weather/enable", "{}", 200);
         assertEquals(404, change(bob, other + "/draft", 0, draft).statusCode());
         var saved = change(alice, save, 0, draft);
         assertEquals(200, saved.statusCode(), saved.body());
@@ -1421,7 +1465,7 @@ class SecurityIntegrationTest {
         api(bob, history + "/" + v1, null, 404);
         // 通过实体更新触发数据库的版本不可变约束。
         var snapshot = snapshots.findById(Long.valueOf(v1)).orElseThrow();
-        assertEquals(java.util.List.of("mock.weather@1"), snapshot.getCapabilityRefs());
+        assertEquals(java.util.List.of("mock.write@1"), snapshot.getCapabilityRefs());
         snapshot.setInstructions("changed");
         assertThrows(DataIntegrityViolationException.class, () -> snapshots.saveAndFlush(snapshot));
         var ownerId = Long.valueOf(json.readTree(me(alice).body()).get("ownerId").asString());
@@ -1453,7 +1497,7 @@ class SecurityIntegrationTest {
         assertEquals(tool, api(alice, debugPath, "{\"text\":\"tool-round-trip\"}", 200, "paid"));
         api(alice, debugPath, debug, 409, "paid");
         api(bob, debugPath, debug, 404, "paid");
-        assertEquals("tool returned 22", json.readTree(tool).get("output").asString());
+        assertEquals("tool returned time", json.readTree(tool).get("output").asString());
         assertEquals(1, invocations.findByOwnerId(ownerId).size());
         assertEquals(200, change(alice, save, 5, draft).statusCode());
         var permissions = grants.findByOwnerId(ownerId);
@@ -1487,9 +1531,8 @@ class SecurityIntegrationTest {
                 {"providerId":"%s","name":"chat","modelName":"demo"}
                 """.formatted(provider.get("id").asString()), 201));
         var id = json.readTree(api(alice, "agents", "{\"name\":\"stream\"}", 201)).get("id").asString();
-        api(alice, "capabilities/mock-weather/enable", "{}", 200);
         var draft = """
-                {"modelProfileId":"%s","instructions":"test","capabilityRefs":["mock.weather@1"]}
+                {"modelProfileId":"%s","instructions":"test","capabilityRefs":[]}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, id + "/draft", 0, draft).statusCode());
         assertEquals(201, change(alice, id + "/publish", 1, null).statusCode());

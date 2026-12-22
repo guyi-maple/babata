@@ -180,7 +180,7 @@ public class ModelServiceImpl implements ModelService {
         var options = OpenAiChatOptions.builder().baseUrl(checkedUrl(provider.getBaseUrl()))
                 .apiKey(secrets.resolve(new SecretRef(provider.getSecretRef()))).model(profile.modelName())
                 .timeout(Duration.ofSeconds(profile.timeoutSeconds()));
-        if (task) options.maxRetries(0).maxTokens(4096);
+        if (task) options.maxRetries(0);
         if (profile.temperature() != null) options.temperature(profile.temperature());
         if (profile.maxTokens() != null) options.maxTokens(profile.maxTokens());
         return OpenAiChatModel.builder().options(options.build()).build();

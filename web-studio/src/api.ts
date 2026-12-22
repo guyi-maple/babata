@@ -30,7 +30,7 @@ export type Model = {
 }
 export type Tool = {
   id: string
-  grantId: string
+  grantId: string | null
   descriptor: {
     code: string
     description: string
@@ -57,7 +57,7 @@ export class ApiError extends Error {
       403: '授权已失效或调用额度不足',
       404: '资源不存在或授权已失效',
       409: '记录冲突或请求正在执行，请刷新后再试',
-      502: '模型调用失败，请检查地址、模型名和服务端密钥',
+      502: '上游服务不可用，请检查网络或服务配置后重试',
     }
     super((hint[status] || '无法连接服务，请确认后端已启动') + (id ? ' · 请求 ' + id : ''))
     this.status = status

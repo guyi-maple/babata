@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
+import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.domain.task.StepAttempt;
 import cc.guyimaple.project.babata.domain.task.StepOutcome;
@@ -105,7 +106,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
 
     private static boolean safe(TaskRunEntity run) {
         return run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs
-                && refs.stream().allMatch(Set.of("mock.weather@1", "mock.write@1")::contains);
+                && refs.stream().allMatch(ref -> BuiltinTools.implicit(ref) || "mock.write@1".equals(ref));
     }
 
     private static void move(TaskRunEntity run, TaskStepEntity step, ExecutionState target, String reason) {
