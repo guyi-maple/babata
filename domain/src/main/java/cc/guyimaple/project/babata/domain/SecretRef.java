@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.domain;
 
-/** Opaque alias within the authenticated owner's secret namespace. */
+/** 在已认证账户的命名空间内引用密钥别名。 */
 public record SecretRef(String alias) {
     public SecretRef {
         if (alias == null || !alias.matches("[A-Z][A-Z0-9_]{0,62}")) {

@@ -1,6 +1,6 @@
 package cc.guyimaple.project.application.service;
 
-/** Only a live attempt may consume a late worker result. */
+/** 判断迟到的工作结果是否仍属于可接收结果的执行尝试。 */
 final class Dispatcher {
     private Dispatcher() {}
 

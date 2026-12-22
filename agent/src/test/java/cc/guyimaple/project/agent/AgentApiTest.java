@@ -29,14 +29,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** 通过脚本模型验证图执行、工具调用、中断恢复和取消。 */
 @Timeout(15)
 class AgentApiTest {
     private final ChatModel model = new ChatModel() {
+        /** 构造固定文本的模型响应供断言。 */
         @Override
         public ChatResponse call(Prompt prompt) {
             return new ChatResponse(List.of(new Generation(new AssistantMessage("scripted"))));
         }
 
+        /** 将脚本响应封装为单元素流。 */
         @Override
         public Flux<ChatResponse> stream(Prompt prompt) {
             return Flux.just(call(prompt));

@@ -21,8 +21,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/** 将系统提示、文本与媒体消息转换为 Spring AI 请求。 */
 public record SampleAgent(List<String> system, Map<String, String> params, ChatClient.Builder builder) implements Agent {
 
+    /** 组装提示和媒体输入，逐个转换运行事件为响应内容块。 */
     @Override
     public Flux<ContentBlock> stream(List<ContentBlock> messages, String conversationId) {
         if (!CollectionUtils.isEmpty(system)) {
@@ -48,6 +50,7 @@ public record SampleAgent(List<String> system, Map<String, String> params, ChatC
         var agent = ChatClientAgent.builder(client)
                 .promptInput()
                 .build();
+        // 延迟到订阅时启动运行，取消订阅时同时停止模型调用。
         return Flux.defer(() -> {
             AgentRun<String> run = agent.run(prompt, RunIdentification.forSession(conversationId));
             return JdkFlowAdapter.flowPublisherToFlux(FlowSourceAdapter.toPublisher(run.events()))

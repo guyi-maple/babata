@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+/** 携带目标会话、本轮文本及已完成的历史问答。 */
 public record AgentInput(UUID conversationId, String text, List<ChatTurn> history) {
     public AgentInput {
         Objects.requireNonNull(conversationId, "conversationId");

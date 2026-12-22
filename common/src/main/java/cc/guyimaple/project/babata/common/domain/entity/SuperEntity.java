@@ -8,6 +8,7 @@ import lombok.Data;
 
 import java.time.Instant;
 
+/** 为使用长整型主键的实体提供标识和审计时间映射。 */
 @Data
 @MappedSuperclass
 public class SuperEntity {

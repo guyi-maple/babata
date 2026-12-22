@@ -10,6 +10,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+/** 在显式启用时验证真实模型端点返回非空内容。 */
 class LiveModelTest {
     @Test
     @Timeout(60)

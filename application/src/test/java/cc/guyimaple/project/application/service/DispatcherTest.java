@@ -1,8 +1,10 @@
 package cc.guyimaple.project.application.service;
 
 import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
+/** 验证调度器对过期尝试和终态结果的处理。 */
 class DispatcherTest {
     @Test
     void lateResultsCannotReplaceANewAttemptOrTerminalState() {

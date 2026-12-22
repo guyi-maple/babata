@@ -1,0 +1,21 @@
+package cc.guyimaple.project.babata.capability.service;
+
+import cc.guyimaple.project.babata.capability.GrantedCapability;
+import cc.guyimaple.project.babata.capability.InvocationResult;
+import tools.jackson.databind.JsonNode;
+
+import java.util.List;
+import java.util.UUID;
+
+/** 约定可用能力查询、显式开通和授权执行操作。 */
+public interface CapabilityDispatcher {
+
+    /** 筛选有效且仍有额度的授权。 */
+    List<GrantedCapability> catalog();
+
+    /** 为本地模拟天气创建或复用只读权限。 */
+    GrantedCapability enableMockWeather();
+
+    /** 检查授权与幂等键后执行能力并记录结果。 */
+    InvocationResult invoke(UUID capabilityId, UUID grantId, String key, JsonNode input);
+}

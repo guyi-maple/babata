@@ -10,12 +10,14 @@ import org.springframework.ai.session.compaction.WindowCompactionStrategy;
 
 import java.util.Optional;
 
+/** 为聊天客户端绑定模型、会话及历史压缩策略。 */
 @RequiredArgsConstructor
 public class DefaultChatClientFactory implements ChatClientFactory {
 
     private final ChatModelFactory factory;
     private final SessionService sessions;
 
+    /** 解析模型键，找不到模型时拒绝创建客户端。 */
     @Override
     public ChatClient.Builder create(String modelKey, String conversationId) {
         ChatModel model = Optional.ofNullable(this.factory.get(modelKey))
@@ -23,6 +25,7 @@ public class DefaultChatClientFactory implements ChatClientFactory {
         return this.create(model, conversationId);
     }
 
+    /** 注册会话顾问并将压缩窗口限制在最近十轮。 */
     @Override
     public ChatClient.Builder create(ChatModel model, String conversationId) {
         return ChatClient.builder(model)

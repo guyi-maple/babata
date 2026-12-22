@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 
+/** 按已发布的配置装配模型和授权工具。 */
 public final class ChatClientAgentFactory implements AgentFactory {
     private final Function<UUID, ChatModel> models;
     private final Function<List<String>, List<ToolCallback>> tools;
@@ -21,11 +22,13 @@ public final class ChatClientAgentFactory implements AgentFactory {
         this.tools = tools;
     }
 
+    /** 仅接受聊天客户端类型的智能体。 */
     @Override
     public boolean supports(AgentKind kind) {
         return kind == AgentKind.CHAT_CLIENT;
     }
 
+    /** 解析模型与工具回调后构建绑定版本的聊天句柄。 */
     @Override
     public ChatAgentHandle build(ResolvedAgentDefinition definition) {
         if (!supports(definition.kind())) throw new IllegalArgumentException("Unsupported agent kind");

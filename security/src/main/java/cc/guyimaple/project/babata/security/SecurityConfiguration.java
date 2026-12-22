@@ -1,19 +1,28 @@
 package cc.guyimaple.project.babata.security;
 
+import cc.guyimaple.project.babata.common.domain.repository.AccountRepository;
+import cc.guyimaple.project.babata.common.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.SecretResolver;
+import cc.guyimaple.project.babata.security.service.OwnerContext;
+import cc.guyimaple.project.babata.security.service.PolicyEngine;
+import cc.guyimaple.project.babata.security.service.impl.OwnerContextImpl;
+import cc.guyimaple.project.babata.security.service.impl.PolicyEngineImpl;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.*;
-import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.transaction.PlatformTransactionManager;
 
+import java.time.Instant;
+
+/** 配置无状态认证、令牌校验及账户授权服务。 */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfiguration {
     @Bean
@@ -21,7 +30,7 @@ public class SecurityConfiguration {
                                     AccessDeniedHandler forbidden) throws Exception {
         return http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a.requestMatchers("/api/v1/**").authenticated().anyRequest().denyAll())
-                // Only this stateless API authenticates exclusively with an Authorization header.
+                // 无状态接口仅通过授权头认证，限制免校验路径。
                 .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/**"))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults())
@@ -43,8 +52,8 @@ public class SecurityConfiguration {
     }
 
     @Bean
-    OwnerContext ownerContext(JdbcTemplate jdbc) {
-        return new OwnerContext(jdbc);
+    OwnerContext ownerContext(AccountRepository accounts, PlatformTransactionManager manager) {
+        return new OwnerContextImpl(accounts, manager);
     }
 
     @Bean
@@ -53,7 +62,7 @@ public class SecurityConfiguration {
     }
 
     @Bean
-    PolicyEngine policyEngine(JdbcTemplate jdbc, OwnerContext owner) {
-        return new PolicyEngine(jdbc, owner);
+    PolicyEngine policyEngine(PermissionGrantRepository grants, OwnerContext owner) {
+        return new PolicyEngineImpl(grants, owner);
     }
 }

@@ -1,15 +1,16 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.security.PolicyEngine;
-import cc.guyimaple.project.agent.registry.AgentRegistry;
 import cc.guyimaple.project.agent.registry.ChatAgentHandle;
+import cc.guyimaple.project.agent.registry.service.AgentRegistry;
+import cc.guyimaple.project.babata.common.domain.entity.PermissionGrantEntity;
+import cc.guyimaple.project.babata.common.domain.repository.AccountRepository;
+import cc.guyimaple.project.babata.common.domain.repository.AgentVersionRepository;
+import cc.guyimaple.project.babata.common.domain.repository.CapabilityInvocationRepository;
+import cc.guyimaple.project.babata.common.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.AgentVersionRef;
-import org.springframework.dao.DataIntegrityViolationException;
-import cc.guyimaple.project.babata.domain.SecretResolver;
 import cc.guyimaple.project.babata.domain.SecretRef;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import tools.jackson.databind.json.JsonMapper;
-import static org.mockito.Mockito.when;
+import cc.guyimaple.project.babata.domain.SecretResolver;
+import cc.guyimaple.project.babata.security.service.PolicyEngine;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -24,14 +25,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -43,9 +46,12 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 
+/** 使用临时 PostgreSQL 和模拟身份端点验证账户隔离及业务接口。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SecurityIntegrationTest {
     private static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:17");
@@ -54,7 +60,16 @@ class SecurityIntegrationTest {
     private static HttpServer keys;
     private static RSAKey signingKey;
     @LocalServerPort int port;
-    @Autowired JdbcTemplate jdbc;
+    @Autowired AccountRepository accounts;
+    @Autowired PermissionGrantRepository grants;
+    @Autowired CapabilityInvocationRepository invocations;
+    @Autowired AgentVersionRepository snapshots;
+
+    private void changeGrant(UUID id, Consumer<PermissionGrantEntity> mutation) {
+        var grant = grants.findById(id).orElseThrow();
+        mutation.accept(grant);
+        grants.saveAndFlush(grant);
+    }
     @Autowired JwtDecoder decoder;
     @Autowired PolicyEngine policy;
     @Autowired AgentRegistry registry;
@@ -200,23 +215,40 @@ class SecurityIntegrationTest {
     }
 
     @Test
+    void concurrentFirstLoginUsesOneAccount() throws Exception {
+        var token = jwt("first-login", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> me(token));
+            var second = pool.submit(() -> me(token));
+            assertEquals(200, first.get().statusCode());
+            assertEquals(200, second.get().statusCode());
+            assertEquals(first.get().body(), second.get().body());
+        }
+    }
+
+    @Test
     void isolatesAccountsAndAtomicallyReservesTheLastCall() throws Exception {
         var expiry = Instant.now().plusSeconds(120);
         String alice = jwt("alice", ISSUER, AUD, expiry, signingKey);
         String bob = jwt("bob", ISSUER, AUD, expiry, signingKey);
         var response = me(alice);
         assertEquals(200, response.statusCode());
-        var owner = jdbc.queryForObject("SELECT id FROM account WHERE oidc_subject='alice'", UUID.class);
+        var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "alice").orElseThrow().getId();
         assertTrue(response.body().contains(owner.toString()));
         assertEquals(response.body(), me(alice).body());
         assertNotEquals(response.body(), me(bob).body());
         var resource = UUID.randomUUID();
-        var grant = jdbc.queryForObject("""
-                INSERT INTO permission_grant(owner_id, scope, resource_id, origin, data_scope, expires_at, max_calls)
-                VALUES (?, 'weather.read', ?, 'local', 'public', now()+interval '1 hour', 1) RETURNING id
-                """, UUID.class, owner, resource);
+        var permission = new PermissionGrantEntity();
+        permission.setOwnerId(owner);
+        permission.setScope("weather.read");
+        permission.setResourceId(resource);
+        permission.setOrigin("local");
+        permission.setDataScope("public");
+        permission.setExpiresAt(Instant.now().plusSeconds(3600));
+        permission.setMaxCalls(1);
+        var grant = grants.saveAndFlush(permission).getId();
         assertFalse(reserve(alice, grant, resource));
-        jdbc.update("UPDATE permission_grant SET approval_mode='READ_ONLY' WHERE id=?", grant);
+        changeGrant(grant, g -> g.setApprovalMode("READ_ONLY"));
         assertFalse(reserve(bob, grant, resource));
         assertThrows(AccessDeniedException.class, () ->
                 policy.reserveRead(grant, "weather.read", resource, "local", "public"));
@@ -240,9 +272,15 @@ class SecurityIntegrationTest {
             assertNotEquals(one.get(), two.get());
         }
         assertFalse(reserve(alice, grant, resource));
-        jdbc.update("UPDATE permission_grant SET max_calls=2, expires_at=now() WHERE id=?", grant);
+        changeGrant(grant, g -> {
+            g.setMaxCalls(2);
+            g.setExpiresAt(Instant.now());
+        });
         assertFalse(reserve(alice, grant, resource));
-        jdbc.update("UPDATE permission_grant SET expires_at=now()+interval '1 hour', revoked_at=now() WHERE id=?", grant);
+        changeGrant(grant, g -> {
+            g.setExpiresAt(Instant.now().plusSeconds(3600));
+            g.setRevokedAt(Instant.now());
+        });
         assertFalse(reserve(alice, grant, resource));
     }
 
@@ -320,7 +358,7 @@ class SecurityIntegrationTest {
         api(alice, path, "{}", 400, "a");
         api(alice, path, "{\"city\":\"   \"}", 400, "a");
         api(alice, path, "{\"city\":\"上海\",\"extra\":true}", 400, "a");
-        jdbc.update("UPDATE permission_grant SET max_calls=1 WHERE id=?", grantId);
+        changeGrant(grantId, g -> g.setMaxCalls(1));
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var one = pool.submit(() -> api(alice, path, input, 200, "a"));
             var two = pool.submit(() -> api(alice, path, input, 200, "a"));
@@ -329,10 +367,9 @@ class SecurityIntegrationTest {
         }
         api(alice, path, "{\"city\":\"杭州\"}", 409, "a");
         api(alice, path, input, 403, "b");
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM capability_invocation WHERE grant_id=?",
-                Integer.class, grantId));
-        assertEquals(1, jdbc.queryForObject("SELECT used_calls FROM permission_grant WHERE id=?", Integer.class, grantId));
-        jdbc.update("UPDATE permission_grant SET revoked_at=now() WHERE id=?", grantId);
+        assertEquals(1, invocations.findByGrantId(grantId).size());
+        assertEquals(1, grants.findById(grantId).orElseThrow().getUsedCalls());
+        changeGrant(grantId, g -> g.setRevokedAt(Instant.now()));
         api(alice, path, input, 403, "a");
     }
 
@@ -400,8 +437,10 @@ class SecurityIntegrationTest {
         assertEquals(2, json.readTree(api(alice, history, null, 200)).size());
         assertTrue(api(alice, history + "/" + v1, null, 200).contains("v1 instructions"));
         api(bob, history + "/" + v1, null, 404);
-        assertThrows(DataIntegrityViolationException.class, () ->
-                jdbc.update("UPDATE agent_version SET instructions='changed' WHERE id=?", UUID.fromString(v1)));
+        // 通过实体更新触发数据库的版本不可变约束。
+        var snapshot = snapshots.findById(UUID.fromString(v1)).orElseThrow();
+        snapshot.setInstructions("changed");
+        assertThrows(DataIntegrityViolationException.class, () -> snapshots.saveAndFlush(snapshot));
         var ownerId = UUID.fromString(json.readTree(me(alice).body()).get("ownerId").asString());
         var ref = new AgentVersionRef(ownerId, UUID.fromString(id), UUID.fromString(v1));
         when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
@@ -432,10 +471,11 @@ class SecurityIntegrationTest {
         api(alice, debugPath, debug, 409, "paid");
         api(bob, debugPath, debug, 404, "paid");
         assertEquals("tool returned 22", json.readTree(tool).get("output").asString());
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM capability_invocation WHERE owner_id=?",
-                Integer.class, ownerId));
+        assertEquals(1, invocations.findByOwnerId(ownerId).size());
         assertEquals(200, change(alice, save, 5, draft).statusCode());
-        jdbc.update("UPDATE permission_grant SET revoked_at=now() WHERE owner_id=?", ownerId);
+        var permissions = grants.findByOwnerId(ownerId);
+        permissions.forEach(g -> g.setRevokedAt(Instant.now()));
+        grants.saveAllAndFlush(permissions);
         api(alice, debugPath, debug, 404);
         assertEquals(404, change(alice, publish, 6, null).statusCode());
         assertEquals(2, json.readTree(api(alice, history, null, 200)).size());

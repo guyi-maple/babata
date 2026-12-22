@@ -4,8 +4,8 @@ import cc.guyimaple.project.agent.message.FinishContentBlock;
 import cc.guyimaple.project.agent.message.TextContentBlock;
 import cc.guyimaple.project.agent.trigger.AgentTrigger;
 import cc.guyimaple.project.agent.trigger.DefaultAgentTriggerExecutor;
-import cc.guyimaple.project.babata.common.domain.entity.agent.AgentEntity;
-import cc.guyimaple.project.babata.common.domain.repository.agent.AgentRepository;
+import cc.guyimaple.project.babata.common.agent.domain.entity.AgentEntity;
+import cc.guyimaple.project.babata.common.agent.domain.repository.AgentRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -23,18 +23,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证多轮调用的历史保留和会话间隔离。 */
 class AgentConversationTest {
 
     @Test
     void replaysOnlyTurnsFromTheSameConversation() {
         List<List<String>> inputs = new ArrayList<>();
         ChatModel model = new ChatModel() {
+            /** 记录模型收到的历史并按调用顺序生成回复。 */
             @Override
             public ChatResponse call(Prompt prompt) {
                 inputs.add(prompt.getInstructions().stream().map(Message::getText).toList());
                 return new ChatResponse(List.of(new Generation(new AssistantMessage("reply-" + inputs.size()))));
             }
 
+            /** 将记录输入后的回复作为单个流事件发出。 */
             @Override
             public Flux<ChatResponse> stream(Prompt prompt) {
                 return Flux.just(call(prompt));
@@ -44,7 +47,7 @@ class AgentConversationTest {
         when(repository.findByCode("test")).thenReturn(new AgentEntity());
         var config = new AgentAutoConfiguration();
         var clients = config.chatClientFactory(key -> model, config.sessionService());
-        var executor = new DefaultAgentTriggerExecutor(new SampleAgentFactory(repository, clients));
+        var executor = new DefaultAgentTriggerExecutor(new SampleAgentFactory(config.sampleAgentService(repository, clients)));
 
         send(executor, "a", "remember blue");
         send(executor, "b", "remember red");

@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** 验证环境凭据的账户隔离及缺失凭据的处理。 */
 class EnvironmentSecretResolverTest {
     @Test
     void restrictsLookupsToTheCurrentOwnersNamespace() {

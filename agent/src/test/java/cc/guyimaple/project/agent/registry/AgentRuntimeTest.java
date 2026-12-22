@@ -1,6 +1,14 @@
 package cc.guyimaple.project.agent.registry;
 
-import cc.guyimaple.project.babata.domain.*;
+import cc.guyimaple.project.agent.registry.service.AgentRegistry;
+import cc.guyimaple.project.agent.registry.service.impl.DefaultAgentRuntime;
+import cc.guyimaple.project.babata.domain.AgentHandle;
+import cc.guyimaple.project.babata.domain.AgentInput;
+import cc.guyimaple.project.babata.domain.AgentKind;
+import cc.guyimaple.project.babata.domain.AgentVersionRef;
+import cc.guyimaple.project.babata.domain.ResolvedAgentDefinition;
+import cc.guyimaple.project.babata.domain.RunContext;
+import cc.guyimaple.project.babata.domain.RunEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.ai.chat.model.ChatModel;
@@ -18,6 +26,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
+/** 验证运行超时、账户隔离和终态清理。 */
 @Timeout(15)
 class AgentRuntimeTest {
     private final UUID owner = UUID.randomUUID();
@@ -25,11 +34,13 @@ class AgentRuntimeTest {
 
     private AgentHandle blockedAgent() {
         var model = new ChatModel() {
+            /** 拒绝同步调用以确保测试走流式路径。 */
             @Override
             public ChatResponse call(Prompt prompt) {
                 throw new AssertionError("Expected streaming");
             }
 
+            /** 模拟持续阻塞的模型以验证取消及截止时间。 */
             @Override
             public Flux<ChatResponse> stream(Prompt prompt) {
                 return Flux.never();

@@ -7,6 +7,7 @@ import java.time.Instant;
 import static java.util.UUID.randomUUID;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+/** 验证运行上下文拒绝跨账户和不匹配的运行引用。 */
 class RunContextTest {
     @Test
     void rejectsForeignVersionsAndUnrelatedRuns() {
