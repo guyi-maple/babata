@@ -33,7 +33,7 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
       # 本地 Podman 虚拟机与 PostgreSQL、MinIO 共享内存，限制堆和启动期编译开销。
-      JAVA_OPTS_KC_HEAP: "-Xms64m -Xmx384m"
+      JAVA_OPTS_KC_HEAP: "-Xms1024m -Xmx1024m"
       JAVA_OPTS_APPEND: "-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"
     volumes:
       - ./babata-realm.json:/opt/keycloak/data/import/babata-realm.json:ro
