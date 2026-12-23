@@ -105,19 +105,24 @@ public class DeviceServiceImpl implements DeviceService {
         var caps = new HashMap<Long, DeviceCapabilityEntity>();
         capabilities.findByOwnerId(owner).forEach(c -> caps.put(c.getDeviceId(), c));
         var valid = new HashSet<Long>();
-        grants.findByOwnerId(owner).stream().filter(g -> gateway.valid(g, g.getResourceId()))
+        grants.findByOwnerId(owner).stream().filter(g -> (gateway.valid(g, g.getResourceId()) || gateway.valid(g, g.getResourceId(), CommandGateway.AUDIO)))
                 .forEach(g -> valid.add(g.getId()));
         return devices.findByOwnerIdOrderById(owner).stream().map(d -> {
             var cap = caps.get(d.getId());
             return Map.<String, Object>of("id", d.getId().toString(), "name", d.getName(),
                     "state", d.isRevoked() ? "REVOKED" : online(d) ? "ONLINE" : "OFFLINE",
                     "tag", d.getTag(), "lastSeen", Objects.toString(d.getLastSeen(), ""), "declared", cap.isDeclared(),
-                    "allowed", valid.contains(cap.getGrantId()), "scope", CommandGateway.SCOPE);
+                    "allowed", valid.contains(cap.getGrantId()), "scope", cap.getScope());
         }).toList();
     }
 
-    /** 用户显式授予模拟站点能力，撤销时同时清除凭据和会话。 */
+    /** 用户显式授予对应设备能力，撤销时同时清除凭据和会话。 */
     public void change(long id, boolean revoke) {
+        change(id, revoke, CommandGateway.SCOPE);
+    }
+
+    /** 按页面确认的能力校验，防止设备切换声明后误授权。 */
+    public void change(long id, boolean revoke, String scope) {
         var owner = owners.currentId();
         var d = devices.findLockedByOwnerIdAndId(owner, id).orElseThrow();
         var cap = capabilities.findByOwnerIdAndDeviceId(owner, id).orElseThrow();
@@ -131,13 +136,14 @@ public class DeviceServiceImpl implements DeviceService {
             d.setSessionId(null);
             return;
         }
-        if (!cap.isDeclared() || old.filter(g -> gateway.valid(g, id)).isPresent()) throw new TaskConflict();
+        if (!cap.isDeclared() || !cap.getScope().equals(scope) || old.filter(g -> gateway.valid(g, id, scope)).isPresent()) throw new TaskConflict();
         var g = new PermissionGrantEntity();
         g.setOwnerId(owner);
         g.setResourceId(id);
-        g.setOrigin(CommandGateway.ORIGIN);
-        g.setScope(CommandGateway.SCOPE);
-        g.setDataScope("synthetic");
+        boolean audio = CommandGateway.AUDIO.equals(scope);
+        g.setOrigin(audio ? CommandGateway.LOCAL : CommandGateway.ORIGIN);
+        g.setScope(scope);
+        g.setDataScope(audio ? "private" : "synthetic");
         g.setExpiresAt(clock.instant().plus(Duration.ofDays(30)));
         g.setMaxCalls(1000);
         cap.setGrantId(grants.save(g).getId());
@@ -162,7 +168,10 @@ public class DeviceServiceImpl implements DeviceService {
             String tag = Objects.toString(data.get("tag"),d.getTag());
             if (!tag.matches("[a-zA-Z0-9_-]{1,32}")) throw new IllegalArgumentException();
             d.setTag(tag);
-            cap.setDeclared(List.of(CommandGateway.SCOPE).equals(data.get("capabilities")));
+            String scope = List.of(CommandGateway.AUDIO).equals(data.get("capabilities")) ? CommandGateway.AUDIO : CommandGateway.SCOPE;
+            if (cap.getGrantId() != null && !scope.equals(cap.getScope())) throw new TaskConflict();
+            cap.setScope(scope);
+            cap.setDeclared(List.of(scope).equals(data.get("capabilities")));
             return Map.of("type", type.equals("HELLO") ? "WELCOME" : "EVENT_ACK",
                     "heartbeat", heartbeat, "offline", offline);
         }

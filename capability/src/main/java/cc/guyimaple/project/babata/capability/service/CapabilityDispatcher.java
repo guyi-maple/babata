@@ -32,4 +32,10 @@ public interface CapabilityDispatcher {
 
     /** 校验账户和幂等键后调用内置工具，显式授权不能用于此入口。 */
     InvocationResult invoke(Long capabilityId, Long grantId, String key, JsonNode input);
+
+    /** 为已审批的单次纪要写入预留业务键，禁止重发。 */
+    void reserveMinutes(long owner, long grant, long meeting, String target, String businessKey);
+
+    /** 将发布或人工核对结果关联到已预留的调用。 */
+    void settleMinutes(long owner, String businessKey, String status, String documentId);
 }

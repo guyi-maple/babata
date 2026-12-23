@@ -22,4 +22,6 @@ public interface DeviceService {
     void disconnect(String connection, long id);
     /** 处理一条已经超时或被取消的命令。 */
     void expire();
+    /** 用户确认指定设备声明的能力后授予权限。 */
+    void change(long id, boolean revoke, String scope);
 }

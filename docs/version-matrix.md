@@ -52,3 +52,9 @@ Agent 定义持有当前版本指针和乐观锁修订号，每个定义最多�
 api 模块承载控制器、分页、SSE 编码和错误处理，application 负责装配。ArchUnit 限制 api 直接访问数据库。无状态 Bearer 接口不使用 Cookie 认证，Spring Security 的认证和授权失败与 MVC 共用同一个错误编码器。请求标识由服务端生成，不回显用户提交的请求标识或底层异常信息。
 
 分页以 cursor/limit 为主并兼容 page/size。临时测试与取消使用 Caffeine 进程内短期防重，持久会话与能力调用仍由数据库保证幂等。P1 SSE 可返回已结束运行的终态，持久事件日志及 Last-Event-ID 补发属于 P2。
+
+## ADR 008 手机录音、私有资产和纪要发布
+
+P4 在 device 模块扩展现有设备通道和 ExternalApproval，复用任务等待、审批摘要和 CapabilityDispatcher。录音与发布分别使用独立运行。首版内置 meeting-notes@1，固定服务端模型及处理地址的版本标识，配置改变时停止旧运行。转写使用分段作业轮询，模拟模式不对外发送数据。飞书使用单账户自建应用，逐次审批，不启用预授权或多租户 OAuth。
+
+Android 客户端使用原生 Java、OkHttp 4.12 和本地 SharedPreferences 命令日志，凭据由 Android Keystore 保护。分片使用 MinIO Java 9.0.2、OkHttp JVM 5.3.2。临时地址只允许覆盖指定分片，成品由服务端校验后单独写入。服务端组装需预留单文件大小的临时空间。录音最长受 256 MiB 和四小时运行期限约束。保留期默认七天，可选一至三十天。暂存区应配置独立的过期策略作为异常清理的补充。

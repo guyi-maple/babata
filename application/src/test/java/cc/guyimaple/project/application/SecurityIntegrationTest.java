@@ -102,10 +102,22 @@ class SecurityIntegrationTest {
     @Autowired AgentRegistry registry;
     private static final java.util.concurrent.atomic.AtomicInteger modelRequests = new java.util.concurrent.atomic.AtomicInteger();
 
+    private static final org.testcontainers.containers.GenericContainer<?> AUDIO =
+            new org.testcontainers.containers.GenericContainer<>("minio/minio:RELEASE.2025-04-22T22-12-26Z")
+                    .withCommand("server","/data").withExposedPorts(9000);
+
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry props) throws Exception {
         props.add("babata.tasks.enabled", () -> "false");
         DB.start();
+        AUDIO.start();
+        var endpoint = "http://"+AUDIO.getHost()+":"+AUDIO.getMappedPort(9000);
+        props.add("babata.audio.endpoint", () -> endpoint);
+        props.add("babata.audio.access", () -> "minioadmin");
+        props.add("babata.audio.secret", () -> "minioadmin");
+        try (var client = io.minio.MinioClient.builder().endpoint(endpoint).credentials("minioadmin","minioadmin").build()) {
+            client.makeBucket(io.minio.MakeBucketArgs.builder().bucket("babata").build());
+        }
         signingKey = new RSAKeyGenerator(2048).keyID("test").generate();
         byte[] jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
         keys = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -227,6 +239,7 @@ class SecurityIntegrationTest {
     @AfterAll
     static void close() {
         if (keys != null) keys.stop(0);
+        AUDIO.close();
         DB.close();
     }
 
@@ -1309,6 +1322,7 @@ class SecurityIntegrationTest {
                 .getSchema(json.readTree(dir.resolve("v1.schema.json").toFile()));
         var frame = (tools.jackson.databind.node.ObjectNode) json.readTree(dir.resolve("command.json").toFile());
         assertTrue(schema.validate(frame).isEmpty());
+        assertTrue(schema.validate(json.readTree(dir.resolve("record.json").toFile())).isEmpty());
         frame.put("protocolVersion",2);
         assertFalse(schema.validate(frame).isEmpty());
         frame.put("protocolVersion",1);
@@ -2009,5 +2023,133 @@ class SecurityIntegrationTest {
                     + UUID.randomUUID() + "/cancel")).POST(HttpRequest.BodyPublishers.noBody()).build();
             assertError(client.send(cancel, HttpResponse.BodyHandlers.ofString()), 401);
         }
+    }
+    @Autowired cc.guyimaple.project.babata.device.domain.repository.ArtifactRepository audioAssets;
+    @Autowired cc.guyimaple.project.babata.device.service.MeetingService meetingService;
+    @Autowired cc.guyimaple.project.babata.device.service.impl.MeetingWorker meetingWorker;
+
+    @Test
+    void meetingResumeReviewAndApprove() throws Exception {
+        var json = JsonMapper.builder().build();
+        var user = jwt("meeting-phone",ISSUER,AUD,Instant.now().plusSeconds(300),signingKey);
+        var other = jwt("meeting-other",ISSUER,AUD,Instant.now().plusSeconds(300),signingKey);
+        var ticket = json.readTree(api(user,"devices/pair-tickets","{}",200)).get("ticket").asString();
+        var cred = devices.link(ticket,"phone");
+        long id = Long.parseLong(cred.get("deviceId").toString());
+        var caps = java.util.List.of("meeting.record@1");
+        devices.receive("first",id,"HELLO",java.util.Map.of("access",cred.get("access"),"capabilities",caps));
+        api(user,"devices/"+id+"/allow","{}",409);
+        api(user,"devices/"+id+"/allow-recording","{}",200);
+        String mid = json.readTree(api(user,"meetings","{\"deviceId\":\""+id+"\"}",200)).get("id").asString();
+        assertTrue(json.readTree(api(other,"meetings",null,200)).isEmpty());
+        var command = new java.util.HashMap<>(devices.poll("first",id));
+        command.put("recordingId",mid);
+        devices.receive("first",id,"COMMAND_ACK",command);
+        byte[] audio = new byte[4194404];
+        var body = new java.util.HashMap<String,String>();
+        body.put("deviceId",""+id);
+        body.put("commandId",command.get("commandId").toString());
+        body.put("recordingId",mid);
+        body.put("fenceToken","1");
+        body.put("start",Instant.now().minusSeconds(130).toString());
+        body.put("end",Instant.now().toString());
+        body.put("action","prepare");
+        body.put("size",""+audio.length);
+        body.put("sha256",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(audio)));
+        var client = HttpClient.newHttpClient();
+        var urls = (java.util.Map<?,?>)meetingService.upload("first",body).get("missing");
+        assertEquals(2,urls.size());
+        putPart(client,urls.get("0"),audio,0,4194304);
+        // 更换连接后旧凭据不可用，已上传的分片无需重传。
+        var refreshed = devices.refresh(cred.get("refresh").toString());
+        devices.receive("second",id,"HELLO",java.util.Map.of("access",refreshed.get("access"),"capabilities",caps));
+        var replay = new java.util.HashMap<>(devices.poll("second",id));
+        assertEquals(command.get("commandId"),replay.get("commandId"));
+        replay.put("recordingId",mid);
+        devices.receive("second",id,"COMMAND_ACK",replay);
+        assertThrows(RuntimeException.class,()->meetingService.upload("first",body));
+        body.put("fenceToken","2");
+        urls = (java.util.Map<?,?>)meetingService.upload("second",body).get("missing");
+        assertEquals(1,urls.size());
+        audio[4194304]=1;
+        putPart(client,urls.get("1"),audio,4194304,100);
+        body.put("action","complete");
+        assertThrows(RuntimeException.class,()->meetingService.upload("second",body));
+        body.put("action","prepare");
+        urls = (java.util.Map<?,?>)meetingService.upload("second",body).get("missing");
+        assertEquals(2,urls.size());
+        putPart(client,urls.get("0"),audio,0,4194304);
+        body.put("action","complete");
+        audio[4194304]=0;
+        putPart(client,urls.get("1"),audio,4194304,100);
+        var ready = meetingService.upload("second",body);
+        assertEquals(ready,meetingService.upload("second",body));
+        meetingWorker.tick();
+        meetingWorker.tick();
+        var m = json.readTree(api(user,"meetings",null,200)).get(0);
+        assertEquals("REVIEW",m.get("phase").asString());
+        assertEquals(ready.get("artifactId"),m.get("artifactId").asString());
+        String path = "meetings/"+mid+"/";
+        var file = json.readTree(api(user,path+"download","{}",200));
+        assertArrayEquals(audio,client.send(HttpRequest.newBuilder(URI.create(file.get("url").asString())).build(),
+                HttpResponse.BodyHandlers.ofByteArray()).body());
+        var notes = m.get("notes").asString();
+        api(user,path+"submit",json.writeValueAsString(java.util.Map.of("target","mock-folder","notes",notes.replace("[1]","[9]"))),400);
+        // 拒绝和过期不能预留任何发布调用，重新送审需绑定新审批。
+        for (boolean reject : java.util.List.of(true,false)) {
+            var submission = json.readTree(api(user,path+"submit",json.writeValueAsString(
+                    java.util.Map.of("target","mock-folder","notes",notes)),200));
+            var pending = json.readTree(api(user,"approvals",null,200)).get(0);
+            if (reject) {
+                var res = revisionRequest(user,"approvals/"+pending.get("id").asString()+"/decision",
+                        "{\"approved\":false,\"payloadHash\":\""+pending.get("payloadHash").asString()+"\"}",pending.get("version").asLong());
+                assertEquals(204,res.statusCode());
+            } else {
+                var expiring = subscriptions.findById(Long.valueOf(pending.get("id").asString())).orElseThrow();
+                expiring.setExpiresAt(Instant.now().minusSeconds(10));
+                subscriptions.saveAndFlush(expiring);
+                for (int i=0;i<32 && waits.resume();i++) { /* 处理已过期的审批。 */ }
+            }
+            meetingWorker.tick();
+            var audit = json.readTree(api(user,"runs/"+submission.get("runId").asString()+"/audit",null,200));
+            assertEquals(0,audit.get("calls").asInt());
+            assertEquals("REVIEW",json.readTree(api(user,"meetings",null,200)).at("/0/phase").asString());
+        }
+        for (var target : java.util.List.of("mock-folder","mock-other")) {
+            api(user,path+"submit",json.writeValueAsString(java.util.Map.of("target",target,"notes",notes)),200);
+            var a = json.readTree(api(user,"approvals",null,200)).get(0);
+            if ("mock-folder".equals(target)) {
+                api(user,path+"submit",json.writeValueAsString(java.util.Map.of("target","mock-other","notes",notes)),200);
+            }
+            var res = revisionRequest(user,"approvals/"+a.get("id").asString()+"/decision",
+                    "{\"approved\":true,\"payloadHash\":\""+a.get("payloadHash").asString()+"\"}",a.get("version").asLong());
+            assertEquals("mock-folder".equals(target)?409:204,res.statusCode(),res.body());
+        }
+        for(int i=0;i<10;i++) {
+            waits.deliver();
+            while(waits.resume()) { /* 消费已提交事件。 */ }
+        }
+        meetingWorker.tick();
+        meetingWorker.tick();
+        var published = json.readTree(api(user,"meetings",null,200)).get(0);
+        assertEquals("PUBLISHED",published.get("phase").asString());
+        var audit = json.readTree(api(user,"runs/"+published.get("publicationId").asString()+"/audit",null,200));
+        assertEquals(1,audit.get("calls").asInt());
+        api(other,path+"download","{}",404);
+        // 模拟签名到期后触发清理，验证之前的下载地址不再能取得对象。
+        var asset = audioAssets.findById(Long.valueOf(ready.get("artifactId").toString())).orElseThrow();
+        asset.setCleanupAt(Instant.now().minusSeconds(1));
+        audioAssets.saveAndFlush(asset);
+        api(user,path+"delete","{}",200);
+        meetingWorker.cleanup();
+        assertEquals(404,client.send(HttpRequest.newBuilder(URI.create(file.get("url").asString())).build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode());
+        assertTrue(json.readTree(api(user,"meetings",null,200)).isEmpty());
+    }
+
+    private void putPart(HttpClient client,Object url,byte[] audio,int start,int size) throws Exception {
+        var res = client.send(HttpRequest.newBuilder(URI.create(url.toString()))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(audio,start,size)).build(),HttpResponse.BodyHandlers.ofString());
+        assertEquals(200,res.statusCode());
     }
 }

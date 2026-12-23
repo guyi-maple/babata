@@ -9,6 +9,7 @@ import { labels } from './taskState'
 import './devices.css'
 
 type Device = {
+  scope: string
   tag: string
   id: string
   name: string
@@ -78,10 +79,11 @@ export function Devices({ go }: { go: Go }) {
     })
   return (
     <>
-      <Header title="设备中心" sub="配对电脑后，单独授权可访问的模拟站点。">
+      <Header title="设备中心" sub="配对手机或电脑后，单独授权设备能力。">
         <Button type="primary" icon={<Plus size={16} />} loading={busy === 'pair'} onClick={pair}>
           配对电脑
         </Button>
+        <Button onClick={pair} disabled={!!busy}>配对手机</Button>
       </Header>
       {devices.isError ? (
         <Fail query={devices} />
@@ -105,10 +107,14 @@ export function Devices({ go }: { go: Go }) {
               <p>
                 {d.tag} · 最近连接 · {d.lastSeen ? time(d.lastSeen) : '等待客户端连接'}
               </p>
-              <p>{d.declared ? '受限浏览器 · 本地模拟招聘站' : '等待客户端声明浏览器能力'}</p>
+              <p>{d.scope === 'meeting.record@1' ? '手机录音 · 每次由本机确认' : d.declared ? '受限浏览器 · 本地模拟招聘站' : '等待客户端声明浏览器能力'}</p>
               {d.state !== 'REVOKED' && (
                 <div className="row">
-                  {d.allowed ? (
+                  {d.scope === 'meeting.record@1' ? (d.allowed ?
+                    <Button onClick={() => go('meetings')}>会议纪要</Button> :
+                    <Popconfirm title="允许这台手机接收录音请求？" description="授权 30 天，最多 1000 次。每次仍需在本机确认。" onConfirm={() => change(d.id, 'allow-recording')}>
+                      <Button disabled={!d.declared}>授权录音请求</Button>
+                    </Popconfirm>) : d.allowed ? (
                     <Button onClick={() => go('jobs')}>进入求职模拟</Button>
                   ) : (
                     <Popconfirm
@@ -138,7 +144,7 @@ export function Devices({ go }: { go: Go }) {
         </div>
       )}
       <Modal
-        title="配对电脑"
+        title="配对设备"
         open={!!ticket}
         footer={null}
         onCancel={() => setTicket(undefined)}
@@ -147,7 +153,7 @@ export function Devices({ go }: { go: Go }) {
         {ticket && (
           <div className="pairCode">
             <QRCode value={ticket.ticket} />
-            <p>在本机桌面客户端输入配对码和设备名，核对后输入 YES。</p>
+            <p>手机端输入服务地址和配对码。桌面端输入设备名、配对码并确认 YES。</p>
             <code>{ticket.ticket}</code>
             <CopyText text={ticket.ticket} />
             <p>仅限本人使用一次，{time(ticket.expiresAt)} 失效。</p>
@@ -169,7 +175,7 @@ export function Recruitment({ go }: { go: Go }) {
   if (devices.isError) return <Fail query={devices} />
   if (!query.data || !devices.data) return <Spin />
   const { plans, items, commands } = query.data
-  const available = devices.data.filter((d) => d.allowed && d.declared)
+  const available = devices.data.filter((d) => d.allowed && d.declared && d.scope !== 'meeting.record@1')
   const action = (id: string, op: string) =>
     run(id, async () => {
       await request('recruitment/' + id + '/' + op, { body: {} })

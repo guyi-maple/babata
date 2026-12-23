@@ -235,4 +235,35 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
                 || !input.equals(JSON.readTree(saved.getInput()))) throw new IdempotencyConflict();
         return new InvocationResult(saved.getId(), JSON.readTree(saved.getOutput()));
     }
+
+    /** 在领取事务内核对已消费的授权，写入调用凭据后才允许发送。 */
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void reserveMinutes(long owner, long grant, long meeting, String target, String businessKey) {
+        var g = grants.findLockedByOwnerIdAndId(owner,grant).orElseThrow();
+        if (!"feishu.minutes@1".equals(g.getScope()) || !g.getResourceId().equals(meeting)
+                || !"minutes".equals(g.getDataScope()) || !target.equals(g.getOrigin())
+                || !"REQUIRED".equals(g.getApprovalMode()) || g.getUsedCalls()!=1 || g.getMaxCalls()!=1
+                || g.getRevokedAt()!=null || !g.getExpiresAt().isAfter(Instant.now()))
+            throw new AccessDeniedException("Publication unavailable");
+        accounts.findLockedById(owner).orElseThrow();
+        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner,"feishu.minutes",1).orElseGet(() -> {
+            var row = new CapabilityEntity();
+            row.setOwnerId(owner);
+            row.setCode("feishu.minutes");
+            row.setVersionNo(1);
+            return capabilities.save(row);
+        });
+        // 业务键中仅含摘要，数据库唯一约束会拦截重复派发。
+        recordPlan(owner,grant,capability.getId(),businessKey,Map.of("meetingId",Long.toString(meeting),"target",target),
+                Map.of("status","PUBLISHING"));
+    }
+
+    /** 仅回填原调用，无论结果如何都不创建第二个调用。 */
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void settleMinutes(long owner, String businessKey, String status, String documentId) {
+        var row = invocations.findByOwnerIdAndIdempotencyKey(owner,businessKey).orElseThrow();
+        row.setOutput(JSON.writeValueAsString(Map.of("status",status,"documentId",java.util.Objects.toString(documentId,""))));
+    }
 }

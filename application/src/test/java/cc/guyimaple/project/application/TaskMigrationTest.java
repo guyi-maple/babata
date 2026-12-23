@@ -37,6 +37,15 @@ class TaskMigrationTest {
                         new JdbcConnection(postgres.createConnection("")))) {
                     fixture.update(contexts, labels);
                 }
+                // 单独验证从 P3 最后一个变更集升级到 P4。
+                var rest = db.listUnrunChangeSets(contexts,labels);
+                int p3 = 0;
+                for (var change : rest) {
+                    p3++;
+                    if ("017-devices".equals(change.getId())) break;
+                }
+                db.update(p3,contexts,labels);
+                assertEquals("018-meetings",db.listUnrunChangeSets(contexts,labels).getFirst().getId());
                 db.update(contexts, labels);
                 db.update(contexts, labels);
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());

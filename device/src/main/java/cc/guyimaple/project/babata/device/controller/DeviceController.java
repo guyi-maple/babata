@@ -38,6 +38,10 @@ public class DeviceController {
     @PostMapping("/devices/{id}/allow")
     public void allow(@PathVariable("id") long id) { devices.change(id, false); }
 
+    /** 单独批准手机接收请求，实际录音仍需本地确认。 */
+    @PostMapping("/devices/{id}/allow-recording")
+    public void allowRecording(@PathVariable("id") long id) { devices.change(id, false, "meeting.record@1"); }
+
     /** 撤销设备凭据并阻止后续投递。 */
     @PostMapping("/devices/{id}/revoke")
     public void revoke(@PathVariable("id") long id) { devices.change(id, true); }

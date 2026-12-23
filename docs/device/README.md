@@ -40,3 +40,30 @@ COMMAND 的 action 仅允许 scan、send、receipt。站点固定为 `https://re
 5. 在任务中心查看运行和步骤。停止计划取消未完成的运行，撤销设备会使原凭据失效。浏览器或机器断电后，只能根据已确认记录判断写入是否完成。未确认写入不可重新送审。
 
 仅在本地运行合成场景。个人事实缺失时生成待人工补充的固定提示，不调用外部招聘网站、真实 HR 或付费模型。桌面首版面向 Linux 图形会话，未提供 Android 或多网关路由。
+
+## P4 手机会议
+
+手机用同一套票据、刷新和 WSS 协议，声明唯一能力 `meeting.record@1`。首次授权走 `allow-recording`，桌面端的 `allow` 不能授予录音权限。已授权设备不能切换能力类型。参见[命令样例](record.json)、[设备接口](api.openapi.yaml)和[客户端](../../clients/android-worker/README.md)。
+
+|事件|本机动作|服务端状态|
+|---|---|---|
+|COMMAND record|核对能力、来源、设备、连接，落盘后发送 COMMAND_ACK|REQUESTED|
+|COMMAND_PROGRESS USER_ACTION_REQUIRED|展示处理范围、保留时间和参与者确认，等待用户操作|USER_ACTION_REQUIRED|
+|COMMAND_PROGRESS RECORDING|前台服务启动通知和停止入口|RECORDING|
+|拒绝、取消或采集失败|删除本机文件，COMMAND_RESULT 只允许 CANCELLED 或 FAILED|CANCELLED 或 FAILED|
+|停止或选取文件|COMMAND_PROGRESS UPLOADING，分片上传|UPLOADING|
+|complete|收到 artifactId 后清除本机文件|资产 READY，与 Outbox、命令回执、ASR 进度同事务提交|
+|分段转写、生成纪要|无需保持设备连接|ASR → NOTES → REVIEW|
+|用户编辑、送审和批准|审批绑定完整正文及目录|PENDING → PUBLISH → PUBLISHING → PUBLISHED|
+|审批拒绝、过期或内容变更|旧审批不可复用|回到 REVIEW 或生成新审批|
+|写入回执丢失|先人工核查目标目录，再提供文档 ID 读取原文比对|UNKNOWN_EFFECT，禁止自动重发|
+
+每个 ACK、进度和结果都携带 commandId、fenceToken 和 recordingId。重连保留 commandId 和 recordingId，使用新 connectionId 及服务端递增的 fenceToken。连接标识作为上传会话凭据，禁止记录原始帧或请求头。上传请求示例如下，使用 `POST /api/v1/device-upload` 和 `X-Device-Session`。示例摘要仅说明格式。
+
+```json
+{"action":"prepare","commandId":"102","deviceId":"101","recordingId":"104","fenceToken":1,
+ "size":320044,"sha256":"0000000000000000000000000000000000000000000000000000000000000000",
+ "start":"2026-12-23T02:01:00Z","end":"2026-12-23T02:01:10Z"}
+```
+
+按响应中的 partSize 分片，向 missing 中的短期地址逐一 PUT 原始字节。签名五分钟有效，断网或过期后用原文件重新 prepare。把 action 改为 complete 提交校验，校验不通过时重新申请。相同会话重复完成返回原 artifactId。取消可发送 abort。服务端每次复核设备、命令、运行、授权和截止时间。音频通过私有存储传输，禁止放入 WSS、模型提示或事件正文。

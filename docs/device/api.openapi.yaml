@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Babata 设备与本地招聘模拟
+  title: Babata 设备、手机会议与本地招聘模拟
   version: 1.0.0
 servers:
   - url: /api/v1
@@ -40,7 +40,7 @@ paths:
                     tag: {type: string}
                     state: {enum: [ONLINE, OFFLINE, REVOKED]}
                     lastSeen: {type: string}
-                    scope: {const: browser.recruitment.mock@1}
+                    scope: {enum: ['browser.recruitment.mock@1', 'meeting.record@1']}
                     declared: {type: boolean}
                     allowed: {type: boolean}
   /devices/{id}/allow:
@@ -158,8 +158,115 @@ paths:
       responses:
         '200': {description: 返回 runId，按运行控制契约查询和审批}
         '409': {description: 草稿策略、审批或额度冲突}
+  /devices/{id}/allow-recording:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: 批准手机接收录音请求，每次采集仍须在本机确认
+      responses:
+        '200': {description: 已授权}
+        '409': {description: 设备能力不匹配或授权冲突}
+  /meetings:
+    get:
+      summary: 当前账户最近一百次会议、分段原文、纪要及文档引用
+      responses:
+        '200':
+          description: 已过滤到期和已删除记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, runId, phase, live, participants, segments, folders, retentionUntil]
+                  properties:
+                    id: {$ref: '#/components/schemas/Id'}
+                    runId: {$ref: '#/components/schemas/Id'}
+                    artifactId: {$ref: '#/components/schemas/Id'}
+                    phase: {type: string}
+                    live: {type: boolean}
+                    participants: {type: string}
+                    segments: {type: array, items: {type: object}}
+                    folders: {type: array, items: {type: string}}
+                    notes: {type: [string, 'null']}
+                    retentionUntil: {type: string, format: date-time}
+    post:
+      summary: 创建手机会议并等待用户确认
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId]
+              properties:
+                deviceId: {$ref: '#/components/schemas/Id'}
+                participants: {type: string, maxLength: 500}
+                days: {type: integer, minimum: 1, maximum: 30, default: 7}
+                live: {type: boolean, default: false}
+                consent: {type: boolean, default: false}
+      responses:
+        '200': {description: 返回 id，亦为 recordingId}
+        '409': {description: 手机未授权、缺少处理同意或服务未配置}
+  /meetings/{id}/{action}:
+    parameters:
+      - {$ref: '#/components/parameters/id'}
+      - name: action
+        in: path
+        required: true
+        schema: {enum: [submit, download, cancel, delete, retry, confirm]}
+    post:
+      summary: 管理当前用户的会议
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes: {type: string, maxLength: 8000, description: 送审时提交结构化纪要的 JSON 字符串}
+                target: {type: string, description: 送审时指定允许的目录}
+                documentId: {type: string, description: 人工核对后原文档的标识}
+      responses:
+        '200': {description: 送审返回 runId，下载返回临时 url，其他操作返回空对象}
+        '409': {description: 当前状态、授权或目录冲突}
+  /device-upload:
+    post:
+      security: [{session: []}]
+      summary: 手机按当前连接和命令代次申请补传、完成或中止
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, deviceId, recordingId, commandId, fenceToken]
+              properties:
+                deviceId: {$ref: '#/components/schemas/Id'}
+                recordingId: {$ref: '#/components/schemas/Id'}
+                commandId: {$ref: '#/components/schemas/Id'}
+                action: {enum: [prepare, complete, abort]}
+                fenceToken: {type: integer, minimum: 1}
+                start: {type: string, format: date-time}
+                end: {type: string, format: date-time}
+                size: {type: integer, minimum: 45, maximum: 268435456}
+                sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+              if: {properties: {action: {enum: [prepare, complete]}}}
+              then: {required: [start, end, size, sha256]}
+      responses:
+        '200':
+          description: 分片从零编号，完成返回唯一资产标识
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  partSize: {type: integer}
+                  missing: {type: object, additionalProperties: {type: string, format: uri}}
+                  artifactId: {$ref: '#/components/schemas/Id'}
+        '409': {description: 连接过期、指令不匹配、已取消或校验失败}
 components:
   securitySchemes:
+    session: {type: apiKey, in: header, name: X-Device-Session}
     user: {type: http, scheme: bearer, bearerFormat: JWT}
   parameters:
     id: {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}

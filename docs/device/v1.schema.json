@@ -18,7 +18,7 @@
     "id": {"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
     "command": {
       "required":["commandId","fenceToken"],
-      "properties":{"commandId":{"$ref":"#/$defs/id"},"fenceToken":{"type":"integer","minimum":1}}
+      "properties":{"commandId":{"$ref":"#/$defs/id"},"recordingId":{"$ref":"#/$defs/id"},"fenceToken":{"type":"integer","minimum":1}}
     },
     "records": {
       "type":"array","maxItems":50,
@@ -40,12 +40,15 @@
     {"properties":{"type":{"const":"CAPABILITIES_UPDATED"},"payload":{"required":["capabilities"],"properties":{"capabilities":{"type":"array","maxItems":16}}}}},
     {"properties":{"type":{"const":"COMMAND"},"payload":{"$ref":"#/$defs/command",
       "required":["runId","invocationId","capability","action","origin","deadline","idempotencyKey","input"],
-      "properties":{"runId":{"$ref":"#/$defs/id"},"invocationId":{"$ref":"#/$defs/id"},"capability":{"const":"browser.recruitment.mock@1"},
-        "action":{"enum":["scan","send","receipt"]},"origin":{"const":"https://recruitment.invalid"},
-        "deadline":{"type":"string","format":"date-time"},"idempotencyKey":{"$ref":"#/$defs/id"},"input":{"type":"object"}}}}},
+      "properties":{"runId":{"$ref":"#/$defs/id"},"invocationId":{"$ref":"#/$defs/id"},"capability":{"enum":["browser.recruitment.mock@1","meeting.record@1"]},
+        "action":{"enum":["scan","send","receipt","record"]},"origin":{"enum":["https://recruitment.invalid","android.local"]},
+        "deadline":{"type":"string","format":"date-time"},"idempotencyKey":{"$ref":"#/$defs/id"},"input":{"type":"object"}},
+      "if":{"properties":{"capability":{"const":"meeting.record@1"}}},
+      "then":{"properties":{"action":{"const":"record"},"origin":{"const":"android.local"},"input":{"required":["recordingId","retentionUntil","live"],"properties":{"recordingId":{"$ref":"#/$defs/id"},"live":{"type":"boolean"},"retentionUntil":{"type":"string","format":"date-time"}}}}},
+      "else":{"properties":{"action":{"enum":["scan","send","receipt"]},"origin":{"const":"https://recruitment.invalid"}}}}}},
     {"properties":{"type":{"const":"COMMAND_ACK"},"payload":{"$ref":"#/$defs/command"}}},
     {"properties":{"type":{"const":"COMMAND_PROGRESS"},"payload":{"$ref":"#/$defs/command","required":["status"],
-      "properties":{"status":{"enum":["RUNNING","TAKEOVER"]}}}}},
+      "properties":{"status":{"enum":["RUNNING","TAKEOVER","USER_ACTION_REQUIRED","RECORDING","UPLOADING"]}}}}},
     {"properties":{"type":{"const":"COMMAND_RESULT"},"payload":{"$ref":"#/$defs/command","required":["status"],
       "properties":{"status":{"enum":["SUCCEEDED","FAILED","CANCELLED","UNKNOWN_EFFECT"]},
         "records":{"$ref":"#/$defs/records"},"receipt":{"type":"string","pattern":"^(mock-[0-9]{1,19}|BLOCKED_ORIGIN)$"}}}}},

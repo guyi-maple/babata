@@ -291,3 +291,69 @@ test('电脑配对、搜索去重、审批模拟回复与撤销', async ({page})
     expect((await api('recruitment')).commands).toHaveLength(2)
   } finally { worker.kill() }
 })
+
+test('手机会议 · 断线重启后续传、核对纪要与审批',async ({page},info)=>{
+  const api=await login(page,'visitor')
+  const ticket=await api('devices/pair-tickets',{})
+  let cred=await api('device-link',{ticket:ticket.ticket,name:'隔离测试手机'})
+  const deviceId=cred.deviceId
+  const click=(label:string)=>button(page,label).click()
+  const connect=async ()=>{
+    const ws=new WebSocket('ws://127.0.0.1:18089/api/v1/device-ws')
+    let connectionId=''
+    const send=(type:string,payload:object)=>ws.send(JSON.stringify({protocolVersion:1,deviceId,
+      connectionId,type,payload,msgId:crypto.randomUUID(),sentAt:new Date().toISOString()}))
+    let command:any
+    let ack=false
+    ws.onmessage=e=>{
+      const frame=JSON.parse(e.data)
+      if(frame.type==='WELCOME') connectionId=frame.connectionId
+      if(frame.type==='COMMAND'){
+        command=frame.payload
+        send('COMMAND_ACK',{commandId:command.commandId,fenceToken:command.fenceToken,recordingId:command.input.recordingId})
+      }
+      if(frame.type==='EVENT_ACK') ack=true
+    }
+    ws.onopen=()=>send('HELLO',{access:cred.access,tag:'phone',cursor:'WAL',version:'1',capabilities:['meeting.record@1']})
+    await expect.poll(()=>!!connectionId).toBeTruthy()
+    const upload=async (data:object)=>{
+      await expect.poll(()=>ack).toBeTruthy()
+      const result=await page.request.post('/api/v1/device-upload',{headers:{'X-Device-Session':connectionId},
+        data:{...data,deviceId,commandId:command.commandId,fenceToken:command.fenceToken,recordingId:command.input.recordingId}})
+      expect(result.status()).toBe(200)
+      return result.json()
+    }
+    return {ws,upload}
+  }
+  const first=await connect()
+  await api('devices/'+deviceId+'/allow-recording',{})
+  await click('会议纪要')
+  await click('请求录音')
+  await page.getByLabel('参与者').fill('样例会议')
+  await click('发送请求')
+  const data=Buffer.alloc(4194404)
+  const hash=Buffer.from(await crypto.subtle.digest('SHA-256',data)).toString('hex')
+  const body={action:'prepare',size:data.length,sha256:hash,start:new Date().toISOString(),end:new Date().toISOString()}
+  const plan=await first.upload(body)
+  expect((await fetch(plan.missing['0'],{method:'PUT',body:data.subarray(0,plan.partSize)})).ok).toBeTruthy()
+  first.ws.close()
+  await fault('restart')
+  cred=await api('device-refresh',{refresh:cred.refresh})
+  const second=await connect()
+  const remaining=await second.upload(body)
+  expect(Object.keys(remaining.missing)).toEqual(['1'])
+  expect((await fetch(remaining.missing['1'],{method:'PUT',body:data.subarray(plan.partSize)})).ok).toBeTruthy()
+  await second.upload({...body,action:'complete'})
+  second.ws.close()
+  await page.reload()
+  await expect(page.getByText('待核对',{exact:true})).toBeVisible({timeout:30000})
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('summary').filter({hasText:'转写原文'}).click()
+  await expect(page.locator("details").getByText(/#1 · 0 秒/)).toBeVisible()
+  await page.screenshot({path:info.outputPath('meeting.png')})
+  await click('提交审批')
+  await click('批准发布')
+  await click('确认批准')
+  await expect(page.getByText(/模拟回执 mock/)).toBeVisible({timeout:30000})
+  await api('devices/'+deviceId+'/revoke',{})
+})

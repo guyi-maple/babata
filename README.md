@@ -316,3 +316,22 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 ```
 
 会话发送会调用所选模型，可能产生费用。用量为成功轮次的模型报告值，不代表实际账单。失败、取消时保留用户消息及状态，不把增量文本当作助手回复。服务重启后仍能查询和使用已完成历史。异常退出留下的运行中记录，在创建时间满 150 秒后的下次发送时标记为中断。
+
+## 手机与会议
+
+参见 [Android 客户端](clients/android-worker/README.md)、[协议与恢复](docs/device/README.md#p4-手机会议) 和 [任务清单](tasks.md#p4-手机与会议)。运行数据库迁移 018 后启动工作台。使用「设备中心」配对并授权手机，再进入「会议纪要」。默认使用固定模拟转写、纪要和飞书回执。即使使用模拟模式，上传的文件仍会写入实际配置的私有桶。
+
+|服务端配置|用途|
+|---|---|
+|`babata.audio.endpoint`、`babata.audio.bucket`|手机、浏览器、服务器均可访问的 S3 兼容 HTTPS 地址和预先创建的私有桶，桶名默认 babata|
+|`babata.audio.access`、`babata.audio.secret`|限定该桶的服务端访问凭据，经密钥管理或环境注入|
+|`babata.meeting.owner`|允许真实处理的单一平台账户 ID，默认不启用|
+|`babata.meeting.asr`、`babata.meeting.asr-key`|转写服务 HTTPS 作业入口及可选 Bearer 凭据|
+|`babata.meeting.chat`、`babata.meeting.model`、`babata.meeting.model-key`|完整 Chat Completions HTTPS 地址、模型标识和凭据，需支持 JSON 输出|
+|`babata.meeting.app-id`、`babata.meeting.app-secret`、`babata.meeting.folders`|飞书自建应用及逗号分隔的允许目录 token，凭据仅存服务端|
+
+ASR 接口按最多五分钟的窗口 POST `audio/wav`，使用资产 ID 与分段序号作为 Idempotency-Key。服务需支持同键去重，返回 `{"text":"原文","speaker":"可选"}` 或 `{"jobId":"作业标识"}`。异步作业轮询入口下的 `/{jobId}`，未完成时返回相同作业标识。超时后在会议页面重试，已有作业仅查询原状态。模型和转写服务需在真实运行前获得明确数据授权。
+
+飞书采用[自建应用身份](https://open.feishu.cn/document/server-docs/authentication-management/access-token/tenant_access_token_internal)，需在允许目录具备[创建文档](https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document/create)、[写入正文](https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document-block-children/create)及读取文档的权限。部署时核实租户授权、频率限制、目录共享范围。审核通过才会开始发布，回执不明时先人工核查目录及文档数量，勿重复创建。平台删除操作不删除已发布文档或审批审计记录。
+
+隔离演示使用前述 StudioE2eIT，额外启动临时 MinIO。浏览器测试模拟手机，经真实 WSS 领取任务，上传首片后重启服务，补传并在手机宽度下核对原文、送审和查看模拟回执。独立后端用例为 `SecurityIntegrationTest#meetingResumeReviewAndApprove` 和 `MeetingProviderTest`。

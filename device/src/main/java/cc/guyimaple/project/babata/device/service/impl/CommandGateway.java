@@ -20,6 +20,9 @@ import static cc.guyimaple.project.babata.domain.task.ExecutionState.*;
 @Service
 @RequiredArgsConstructor
 public class CommandGateway implements ExternalApproval {
+    static final String AUDIO = "meeting.record@1";
+    static final String LOCAL = "android.local";
+    private final MeetingRecordRepository meetings;
     static final String SCOPE = "browser.recruitment.mock@1";
     static final String ORIGIN = "https://recruitment.invalid";
     static final List<String> ACTIVE = List.of("QUEUED","SENT","ACKED","RUNNING","TAKEOVER","UNKNOWN_EFFECT");
@@ -38,15 +41,25 @@ public class CommandGateway implements ExternalApproval {
     private final Clock clock;
 
     boolean valid(PermissionGrantEntity g, Long device) {
-        return g.getResourceId().equals(device) && SCOPE.equals(g.getScope()) && ORIGIN.equals(g.getOrigin())
-                && "synthetic".equals(g.getDataScope()) && "REQUIRED".equals(g.getApprovalMode())
+        return valid(g, device, SCOPE);
+    }
+
+    boolean valid(PermissionGrantEntity g, Long device, String scope) {
+        boolean audio = AUDIO.equals(scope);
+        return g.getResourceId().equals(device) && scope.equals(g.getScope())
+                && (audio ? LOCAL : ORIGIN).equals(g.getOrigin())
+                && (audio ? "private" : "synthetic").equals(g.getDataScope()) && "REQUIRED".equals(g.getApprovalMode())
                 && g.getRevokedAt() == null && clock.instant().isBefore(g.getExpiresAt()) && g.getUsedCalls() < g.getMaxCalls();
     }
 
     PermissionGrantEntity authorize(long owner, long device) {
+        return authorize(owner, device, SCOPE);
+    }
+
+    PermissionGrantEntity authorize(long owner, long device, String scope) {
         var cap = caps.findByOwnerIdAndDeviceId(owner, device).filter(DeviceCapabilityEntity::isDeclared)
                 .filter(c -> c.getGrantId() != null).orElseThrow(TaskConflict::new);
-        return grants.findLockedByOwnerIdAndId(owner, cap.getGrantId()).filter(g -> valid(g, device))
+        return grants.findLockedByOwnerIdAndId(owner, cap.getGrantId()).filter(g -> valid(g, device, scope))
                 .orElseThrow(TaskConflict::new);
     }
 
@@ -90,10 +103,14 @@ public class CommandGateway implements ExternalApproval {
     }
 
     void queue(RecruitmentPlanEntity p, TaskRunEntity run, long grant, String kind, Map<String, Object> payload) {
+        queue(p.getDeviceId(), run, grant, kind, payload);
+    }
+
+    void queue(Long device, TaskRunEntity run, long grant, String kind, Map<String, Object> payload) {
         var c = new DeviceCommandEntity();
-        c.setOwnerId(p.getOwnerId());
-        c.setTaskId(p.getTaskId());
-        c.setDeviceId(p.getDeviceId());
+        c.setOwnerId(run.getOwnerId());
+        c.setTaskId(run.getTaskId());
+        c.setDeviceId(device);
         c.setRunId(run.getId());
         c.setInvocationId(run.getId());
         c.setGrantId(grant);
@@ -105,13 +122,14 @@ public class CommandGateway implements ExternalApproval {
         commands.save(c);
     }
 
-    private boolean allowed(DeviceCommandEntity c, DeviceEntity d) {
+    boolean allowed(DeviceCommandEntity c, DeviceEntity d) {
         var owner = c.getOwnerId();
         var grant = grants.findLockedByOwnerIdAndId(owner, c.getGrantId()).orElseThrow();
+        boolean audio = "record".equals(c.getKind());
         // 本次调用已预留一个额度，最后一次合法调用也允许完成。
         return !d.isRevoked() && grant.getRevokedAt() == null && clock.instant().isBefore(grant.getExpiresAt())
-                && grant.getResourceId().equals(c.getDeviceId()) && grant.getScope().equals(SCOPE)
-                && ORIGIN.equals(grant.getOrigin()) && "synthetic".equals(grant.getDataScope())
+                && grant.getResourceId().equals(c.getDeviceId()) && grant.getScope().equals(audio ? AUDIO : SCOPE)
+                && (audio ? LOCAL : ORIGIN).equals(grant.getOrigin()) && (audio ? "private" : "synthetic").equals(grant.getDataScope())
                 && grant.getUsedCalls() <= grant.getMaxCalls()
                 && caps.findByOwnerIdAndDeviceId(owner, c.getDeviceId())
                     .filter(cap -> cap.isDeclared() && c.getGrantId().equals(cap.getGrantId())).isPresent()
@@ -137,7 +155,8 @@ public class CommandGateway implements ExternalApproval {
         return Map.ofEntries(Map.entry("type","COMMAND"),Map.entry("commandId",c.getId().toString()),
                 Map.entry("runId",c.getRunId().toString()), Map.entry("invocationId",c.getInvocationId().toString()),
                 Map.entry("fenceToken",c.getFence()), Map.entry("deadline",c.getDeadline().toString()),
-                Map.entry("capability",SCOPE), Map.entry("origin",ORIGIN), Map.entry("action", query ? "receipt" : c.getKind()),
+                Map.entry("capability","record".equals(c.getKind()) ? AUDIO : SCOPE),
+                Map.entry("origin","record".equals(c.getKind()) ? LOCAL : ORIGIN), Map.entry("action", query ? "receipt" : c.getKind()),
                 Map.entry("idempotencyKey", c.getPayload().getOrDefault("businessKey",c.getId().toString())),
                 Map.entry("input", c.getPayload()));
     }
@@ -147,12 +166,28 @@ public class CommandGateway implements ExternalApproval {
         if (!c.getDeviceId().equals(d.getId()) || !d.getSessionId().equals(c.getConnection())
                 || !(data.get("fenceToken") instanceof Number n) || n.longValue() != c.getFence()) throw new TaskConflict();
         var ack = Map.<String,Object>of("type","EVENT_ACK","commandId",c.getId().toString());
-        if (!ACTIVE.contains(c.getState())) return ack;
+        if (!ACTIVE.contains(c.getState())) return Map.of("type","EVENT_ACK","commandId",c.getId().toString(),"terminal",true);
         if (!allowed(c,d)) {
             abort(c);
             return Map.of("type","CANCEL","commandId",c.getId().toString());
         }
         if ("SENT".equals(c.getState()) && !"COMMAND_ACK".equals(type)) throw new TaskConflict();
+        if ("record".equals(c.getKind())) {
+            // 设备只能报告录音进度和失败。成功必须由服务端校验对象后确认。
+            var m = meetings.findByOwnerIdAndRunId(c.getOwnerId(), c.getRunId()).orElseThrow();
+            if (!m.getId().toString().equals(data.get("recordingId"))) throw new TaskConflict();
+            String status = Objects.toString(data.get("status"), "");
+            if ("COMMAND_RESULT".equals(type)) {
+                if (!Set.of("FAILED","CANCELLED").contains(status)) throw new TaskConflict();
+                complete(c,status,status);
+                return Map.of("type","EVENT_ACK","commandId",c.getId().toString(),"terminal",true);
+            }
+            if ("COMMAND_PROGRESS".equals(type)) {
+                if (!Set.of("USER_ACTION_REQUIRED","RECORDING","UPLOADING").contains(status)) throw new TaskConflict();
+                if (!"UPLOADING".equals(m.getPhase()) && (!"RECORDING".equals(m.getPhase()) || !"USER_ACTION_REQUIRED".equals(status)))
+                    m.setPhase(status);
+            }
+        }
         switch (type) {
             case "COMMAND_ACK" -> {
                 if ("SENT".equals(c.getState())) c.setState("ACKED");
@@ -215,17 +250,31 @@ public class CommandGateway implements ExternalApproval {
         inbox.save(msg);
     }
 
-    private void complete(DeviceCommandEntity c, String state, String result) {
+    void complete(DeviceCommandEntity c, String state, String result) {
         var owner = c.getOwnerId();
         c.setState(state);
         c.setResult(Map.of("text",result));
         // 结果、Inbox、等待和步骤同事务提交，运行状态触发器生成 Outbox。
         record(c,"device",state);
+        if ("record".equals(c.getKind())) {
+            var m = meetings.findByOwnerIdAndRunId(owner,c.getRunId()).orElseThrow();
+            if ("DELETED".equals(m.getPhase())) return;
+            m.setPhase("SUCCEEDED".equals(state) ? "ASR" : result);
+            m.setDueAt(clock.instant());
+            if ("SUCCEEDED".equals(state)) {
+                steps.findByOwnerIdAndRunIdOrderById(owner,c.getRunId()).getFirst().setReason("ASR");
+                return;
+            }
+        }
         items.findByOwnerIdAndRunId(owner,c.getRunId()).ifPresent(item -> item.setStatus(state));
-        var wait = waits.findLockedByOwnerIdAndRunIdAndPhaseIn(owner,c.getRunId(),List.of("DEVICE"));
-        var run = runs.findLockedByOwnerIdAndId(owner,c.getRunId()).orElseThrow();
+        finish(owner,c.getRunId(),state,result);
+    }
+
+    void finish(Long owner, Long runId, String state, String result) {
+        var wait = waits.findLockedByOwnerIdAndRunIdAndPhaseIn(owner,runId,List.of("DEVICE"));
+        var run = runs.findLockedByOwnerIdAndId(owner,runId).orElseThrow();
         if (run.getState() != WAITING_EVENT) return;
-        var step = steps.findLockedByOwnerIdAndRunIdOrderById(owner,c.getRunId()).getFirst();
+        var step = steps.findLockedByOwnerIdAndRunIdOrderById(owner,runId).getFirst();
         wait.orElseThrow().setPhase(state);
         if ("SUCCEEDED".equals(state)) {
             run.setState(QUEUED);
@@ -234,7 +283,7 @@ public class CommandGateway implements ExternalApproval {
             step.setStatus(RUNNING);
             run.setState(SUCCEEDED);
             step.setStatus(SUCCEEDED);
-            step.setOutput(c.getResult());
+            step.setOutput(Map.of("text",result));
             step.setReason(null);
         } else {
             run.setState("CANCELLED".equals(result) ? CANCELLED : FAILED);

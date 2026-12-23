@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Bot,
   Monitor,
+  Mic,
   BriefcaseBusiness,
   ListChecks,
   ShieldCheck,
@@ -21,6 +22,7 @@ import { Brand } from './Brand'
 import { Fail, CopyText } from './ui'
 
 import { ChatView } from './Chat'
+const Meetings = lazy(() => import('./Meetings'))
 const Devices = lazy(() => import('./Devices').then(m => ({ default: m.Devices })))
 const Recruitment = lazy(() => import('./Devices').then(m => ({ default: m.Recruitment })))
 const Tasks = lazy(() => import('./Tasks').then((m) => ({ default: m.Tasks })))
@@ -34,6 +36,7 @@ const nav = [
   ['tasks', '任务中心', ListChecks],
   ['approvals', '审批中心', ShieldCheck],
   ['devices', '设备中心', Monitor],
+  ['meetings', '会议纪要', Mic],
   ['jobs', '求职模拟', BriefcaseBusiness],
   ['agents', 'Agent 工作室', Bot],
   ['models', '模型管理', Boxes],
@@ -46,12 +49,12 @@ export default function Workspace() {
   // OIDC 回调会重写地址，仅按登录主体保留页面与数字标识。
   const routeKey = 'studio-route:' + auth.subject
   const [saved, target] = (sessionStorage.getItem(routeKey) || '').split('/')
-  const [page, setPage] = useState<Page>(saved === 'devices' || saved === 'jobs' || saved === 'tasks' || saved === 'approvals' ? saved : 'chat')
+  const [page, setPage] = useState<Page>(saved === 'devices' || saved === 'meetings' || saved === 'jobs' || saved === 'tasks' || saved === 'approvals' ? saved : 'chat')
   const [id, setId] = useState(/^(task|run)-[1-9][0-9]*$/.test(target) ? target : '')
   const [drawer, open] = useState(false)
   const [seq, setSeq] = useState(0)
   const go: Go = (next, key = '') => {
-    if (next === 'devices' || next === 'jobs' || next === 'tasks' || next === 'approvals') sessionStorage.setItem(routeKey, next + '/' + key)
+    if (next === 'devices' || next === 'meetings' || next === 'jobs' || next === 'tasks' || next === 'approvals') sessionStorage.setItem(routeKey, next + '/' + key)
     else sessionStorage.removeItem(routeKey)
     setPage(next)
     setId(key)
@@ -177,6 +180,8 @@ export default function Workspace() {
                   <Approvals go={go} route={id} />
                 ) : page === 'devices' ? (
                   <Devices go={go} />
+                ) : page === 'meetings' ? (
+                  <Meetings go={go} />
                 ) : page === 'jobs' ? (
                   <Recruitment go={go} />
                 ) : page === 'models' ? (

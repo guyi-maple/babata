@@ -24,7 +24,7 @@ type Approval = {
   version: number; payloadHash: string; text: string; calls: number; result?: string; history: string[]
   grantId: string; invocationId: string; risk: string
 }
-const kind = (t: Task) => t.executor === 'browser.recruitment.mock@1' ? '求职模拟' : t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' :
+const kind = (t: Task) => t.executor === 'meeting.record@1' ? '会议纪要' : t.executor === 'browser.recruitment.mock@1' ? '求职模拟' : t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' :
   t.policy.cron ? '定时任务' : '手动任务'
 const detail = (id: string) => 'task-' + id
 const runRoute = (id: string) => 'run-' + id
@@ -147,7 +147,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     <Back go={go}/>
     <Header title={t.objective} sub={kind(t) + ' · ' + t.executor}>
       <div className="row"><State value={t.state}/>
-        {t.executor === 'browser.recruitment.mock@1' ? <Button onClick={() => go('jobs')}>管理模拟任务</Button> : <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
+        {t.executor === 'meeting.record@1' ? <Button onClick={() => go('meetings')}>管理会议</Button> : t.executor === 'browser.recruitment.mock@1' ? <Button onClick={() => go('jobs')}>管理模拟任务</Button> : <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
       </div>
     </Header>
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
@@ -253,7 +253,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
         <div key={label}><small>{label}</small><strong>{value == null ? '不限额' : Number(value).toLocaleString()}</strong></div>)}
     </div>
     {receipt && <section className="panel taskNote">
-      <div className="row"><ShieldCheck size={18}/><strong className="grow">模拟发布 · {receipt.target}</strong><State value={receipt.status}/></div>
+      <div className="row"><ShieldCheck size={18}/><strong className="grow">{receipt.operation === 'feishu.minutes@1' && receipt.target !== 'mock-folder' && receipt.target !== 'mock-other' ? '飞书发布' : '模拟发布'} · {receipt.target}</strong><State value={receipt.status}/></div>
       <p>实际调用 {receipt.calls} 次 · 调用号 {receipt.invocationId}</p>
       {receipt.history.includes('WAIT_RECONCILE') && <p>超时对账 · {receipt.status === 'CONFIRMED' ? '回执已确认' : labels[receipt.status]}</p>}
       {receipt.status === 'PENDING' && <Button type="primary" onClick={() => go('approvals', runRoute(id))}>核对并审批</Button>}
@@ -304,19 +304,21 @@ function Review({ id, go }: { id:string; go:Go }) {
   const a = q.data
   if (q.isError) return <Fail query={q}/>
   if (!a) return <Spin/>
+  const live = a.operation === 'feishu.minutes@1' && !a.target.startsWith('mock-')
   const expired = Date.parse(a.expiresAt) <= Date.now()
   const decide = (approved:boolean) => run('decision', async () => {
     try {
       await api('approvals/' + a.id + '/decision', {
         body: { approved, payloadHash: a.payloadHash }, revision: a.version,
       })
-      go('tasks', runRoute(id))
+      if (a.operation === 'feishu.minutes@1') go('meetings')
+      else go('tasks', runRoute(id))
     } finally {
       await Promise.all([refresh('approvals'), cache.invalidateQueries({ queryKey:['run',id] }), q.refetch()])
     }
   }, approved ? '已批准' : '已拒绝')
   return <article className="panel review">
-    <div className="row"><ShieldCheck/><strong className="grow">模拟发布</strong><Tag color="orange">外部写入</Tag></div>
+    <div className="row"><ShieldCheck/><strong className="grow">{live ? '飞书发布 · 真实写入' : '模拟发布'}</strong><Tag color="orange">外部写入</Tag></div>
     <dl>
       <dt>操作</dt><dd>{a.operation}</dd>
       <dt>发布目标</dt><dd>{a.target}</dd>
@@ -329,7 +331,7 @@ function Review({ id, go }: { id:string; go:Go }) {
     <div className="reviewActions">
       {expired || a.status !== 'PENDING' ? <State value={expired ? 'EXPIRED' : a.status}/> :
         <>{[false,true].map(approve =>
-          <Popconfirm key={String(approve)} title={approve ? '批准向此目标模拟发布？' : '拒绝并结束这次运行？'}
+          <Popconfirm key={String(approve)} title={approve ? (live ? '确认向此目录发布真实飞书文档？' : '批准向此目标模拟发布？') : '拒绝并结束这次运行？'}
             okText={approve ? '确认批准' : '确认拒绝'} cancelText="返回" onConfirm={() => decide(approve)}>
             <Button danger={!approve} type={approve ? 'primary' : 'default'} disabled={!!busy}>
               {approve ? '批准发布' : '拒绝发布'}
