@@ -1,0 +1,20 @@
+import { test, expect } from '@playwright/test'
+
+test('工作流画布发布并重开不可变版本', async ({ page }) => {
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('登录工作台').click()
+  await page.locator('#username').fill('studio')
+  await page.locator('#password').fill(process.env.STUDIO_TEST_PASSWORD!)
+  await page.locator('#kc-login').click()
+  await button('工作流工作室').click()
+  await expect(page.locator('strong').filter({ hasText: 'clip' })).toBeVisible()
+  const name = '短片' + Date.now()
+  await page.getByPlaceholder('工作流名称').fill(name)
+  await button('校验并发布').click()
+  await expect(page.getByText('已发布 V1', { exact: true })).toBeVisible()
+  await button('新建工作流').click()
+  await page.getByRole('combobox', { name: '打开草稿' }).click()
+  await page.locator('.ant-select-item-option-content').filter({ hasText: name }).click()
+  await expect(page.getByText('已发布 V1', { exact: true })).toBeVisible()
+})

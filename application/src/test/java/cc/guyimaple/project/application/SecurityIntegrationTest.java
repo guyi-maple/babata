@@ -109,6 +109,8 @@ class SecurityIntegrationTest {
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry props) throws Exception {
         props.add("babata.tasks.enabled", () -> "false");
+        renderRoot = java.nio.file.Files.createTempDirectory("render-test");
+        props.add("babata.creative.directory",renderRoot::toString);
         DB.start();
         AUDIO.start();
         var endpoint = "http://"+AUDIO.getHost()+":"+AUDIO.getMappedPort(9000);
@@ -895,7 +897,7 @@ class SecurityIntegrationTest {
                  {"ref":"%s","keyword":"legal"},{"ref":"%s","keyword":"legal"},{"ref":"%s","keyword":"legal"}],
                  "policy":{"allow":[],"maxDepth":1,"maxCalls":2,"maxParallel":1}}
                 """.formatted(specialist(token, "first"), specialist(token, "second"), specialist(token, "third"));
-        publishPlan(token, "teams", definition.replace("experts", "deep").replace("Depth\":1", "Depth\":2"), 400);
+        publishPlan(token, "teams", definition.replace("experts", "deep").replace("Depth\":1", "Depth\":5"), 400);
         publishPlan(token, "teams", definition.replace("experts", "loop").replace("agent:", "team:"), 400);
         publishPlan(token, "teams", definition.replace("experts", "denied").replace("[]", "[\"mock.write@1\"]"), 403);
         var team = publishPlan(token, "teams", definition, 201);
@@ -2151,5 +2153,137 @@ class SecurityIntegrationTest {
         var res = client.send(HttpRequest.newBuilder(URI.create(url.toString()))
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(audio,start,size)).build(),HttpResponse.BodyHandlers.ofString());
         assertEquals(200,res.statusCode());
+    }
+    private void completeAgent(String output) throws Exception {
+        var claim = awaitBranch("planner-worker");
+        assertTrue(leases.finish(claim,new StepOutcome(ExecutionState.SUCCEEDED,output,null,null)));
+        assertTrue(graphs.advance());
+    }
+
+    @Test
+    void dynamicReplan() throws Exception {
+        var token = jwt("planner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var ref = specialist(token,"planner");
+        var path = publishPlan(token,"workflows","""
+                {"name":"planner","schemaVersion":1,"planner":"%1$s","evaluator":"%1$s","candidates":["%1$s"],
+                 "policy":{"timeoutSeconds":120,"tokenBudget":16000,"maxSteps":12}}
+                """.formatted(ref),201);
+        var run = invokePlan(token,path+"/runs","{\"text\":\"draft\"}");
+        assertTrue(graphs.advance());
+        var plan = """
+                {"steps":[{"stepId":"review","dependsOn":["write"],"ref":"%1$s","input":"check","deliverable":"notes"},
+                {"stepId":"write","dependsOn":[],"ref":"%1$s","input":"write","deliverable":"article"}]}
+                """.formatted(ref);
+        completeAgent(plan);
+        completeAgent("first");
+        completeAgent("notes");
+        completeAgent("{\"decision\":\"REPLAN\",\"reason\":\"repair\"}");
+        completeAgent(plan);
+        completeAgent("second");
+        completeAgent("accepted");
+        completeAgent("{\"decision\":\"PASS\",\"reason\":\"ready\"}");
+        var row = runs.findById(run).orElseThrow();
+        assertEquals(2,row.getPlanVersion());
+        assertEquals(ExecutionState.SUCCEEDED,row.getState());
+        assertEquals("first",steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(
+                row.getOwnerId(),run,1,"v1_work_write").orElseThrow().getOutput().get("text"));
+        assertTrue(api(token,"runs/"+run,null,200).contains("accepted"));
+        var failed = JsonMapper.builder().build().readTree(api(token,path+"/runs","{\"text\":\"cycle\"}",202,"cycle"))
+                .get("runId").asString();
+        assertTrue(graphs.advance());
+        completeAgent(plan.replace("\"dependsOn\":[]","\"dependsOn\":[\"review\"]"));
+        assertEquals(ExecutionState.FAILED,runs.findById(Long.parseLong(failed)).orElseThrow().getState());
+    }
+
+    @Test
+    void nestedTeam() throws Exception {
+        var token = jwt("nested", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var child = publishPlan(token,"teams","""
+                {"name":"child","schemaVersion":1,"members":[{"ref":"%s","keyword":"review"}],"policy":{}}
+                """.formatted(specialist(token,"reviewer")),201);
+        var version = JsonMapper.builder().build().readTree(api(token,child+"/versions/1",null,200));
+        var body = """
+                {"name":"parent","schemaVersion":1,"members":[{"ref":"team:%s@%s","keyword":"review"}],
+                 "policy":{"maxDepth":2,"maxCalls":2}}
+                """.formatted(version.get("definitionId").asString(),version.get("id").asString());
+        var parent = publishPlan(token,"teams",body,201);
+        var run = invokePlan(token,"capabilities/"+parent+"/invoke","{\"text\":\"review\"}");
+        assertTrue(graphs.advance());
+        completeAgent("reviewed");
+        assertTrue(api(token,"runs/"+run,null,200).contains("reviewed"));
+        assertEquals(2,invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId()).size());
+    }
+
+    @Autowired cc.guyimaple.project.babata.domain.task.service.RenderService renders;
+    private static java.nio.file.Path renderRoot;
+
+    @Test
+    void creativeWorkflow() throws Exception {
+        var token = jwt("creative", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var other = jwt("other-creative", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var path = publishPlan(token,"workflows","""
+                {"name":"clip","schemaVersion":1,"entry":"concept","policy":{},
+                 "nodes":[{"id":"concept","type":"TOOL","ref":"comfy.image@1","input":{"prompt":"${input.text}"}},
+                          {"id":"clip","type":"TOOL","ref":"video.compose@1","input":{"artifactId":"${steps.concept.output.artifactId}"}}],
+                 "edges":[{"from":"concept","to":"clip"}]}
+                """,201);
+        var run = invokePlan(token,path+"/runs","{\"text\":\"blue\"}");
+        assertTrue(graphs.advance());
+        for (var name : java.util.List.of("image.png","video.mp4")) {
+            var row = runs.findById(run).orElseThrow();
+            assertEquals(ExecutionState.WAITING_EVENT,row.getState());
+            assertTrue(renders.poll());
+            var step = steps.findByOwnerIdAndRunIdOrderById(row.getOwnerId(),run).getLast();
+            var folder = renderRoot.resolve((String)step.getInput().get("jobId"));
+            assertTrue(java.nio.file.Files.exists(folder.resolve("request.json")));
+            // 默认测试模拟 Worker 回执，配置 Python 后运行同一套真实合成链。
+            if (System.getenv("P5_PYTHON") != null) {
+                var worker = new ProcessBuilder(System.getenv("P5_PYTHON"),"-B","-c",
+                        "from worker import tick,Path,sys; tick(Path(sys.argv[1]),demo=True)",renderRoot.toString())
+                        .directory(new java.io.File("../clients/creative")).inheritIO().start();
+                assertEquals(0,worker.waitFor());
+            } else {
+                java.nio.file.Files.writeString(folder.resolve(name),"fixture");
+                var checksum = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                        .digest("fixture".getBytes(StandardCharsets.UTF_8)));
+                var manifest = "{\"ok\":true,\"bytes\":7,\"sha256\":\""+checksum+"\"}";
+                java.nio.file.Files.writeString(folder.resolve("qa.json"),manifest);
+                java.nio.file.Files.writeString(folder.resolve("result.json"),manifest);
+            }
+            Thread.sleep(1100);
+            assertTrue(renders.poll());
+            assertTrue(graphs.advance());
+            var link = "creative/"+step.getId();
+            assertTrue(api(token,link+"/qa",null,200).contains("bytes"));
+            api(other,link+"/asset",null,404);
+            api(token,link+"/asset",null,200);
+        }
+        assertEquals(ExecutionState.SUCCEEDED,runs.findById(run).orElseThrow().getState());
+    }
+
+    @Test
+    void plannerConfirmation() throws Exception {
+        var token = jwt("approval-planner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var ref = specialist(token,"review");
+        var path = publishPlan(token,"workflows","""
+                {"name":"review","schemaVersion":1,"planner":"%1$s","evaluator":"%1$s","candidates":["%1$s"],
+                 "policy":{"tokenBudget":10000,"timeoutSeconds":100}}
+                """.formatted(ref),201);
+        var run = invokePlan(token,path+"/runs","{\"text\":\"review\"}");
+        assertTrue(graphs.advance());
+        completeAgent("""
+                {"steps":[{"stepId":"one","ref":"%s","dependsOn":[],"input":"review","deliverable":"text"}]}
+                """.formatted(ref));
+        completeAgent("draft");
+        completeAgent("{\"decision\":\"USER_INPUT\",\"reason\":\"confirm draft\"}");
+        assertEquals(ExecutionState.WAITING_EVENT,runs.findById(run).orElseThrow().getState());
+        var tree = JsonMapper.builder().build().readTree(api(token,"runs/"+run+"/tree",null,200));
+        var correlation = tree.get(3).get("confirmation").asString();
+        assertTrue(correlation.startsWith("confirm-"));
+        api(token,"signals","{\"correlation\":\""+correlation+"\"}",202);
+        for (int i=0;i<10;i++) waits.deliver();
+        assertTrue(waits.resume());
+        assertTrue(graphs.advance());
+        assertTrue(api(token,"runs/"+run,null,200).contains("draft"));
     }
 }

@@ -108,4 +108,16 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
 
     /** 在账户内按运行查询执行步骤、租约与输入输出。 */
     List<TaskStepEntity> findByOwnerIdAndRunIdOrderById(Long ownerId, Long runId);
+
+    /** 按账户确认创作资产对应的原始步骤。 */
+    Optional<TaskStepEntity> findByOwnerIdAndId(Long ownerId, Long id);
+
+    /** 派生查询无法同时跳过被其他实例锁定的运行和步骤，按到期时间领取一条创作回执。 */
+    @Query(value = """
+            SELECT s.* FROM task_run r JOIN task_step s ON s.run_id=r.id AND s.owner_id=r.owner_id
+            WHERE s.status='WAITING_EVENT' AND s.executor_ref IN (:refs) AND s.due_at<=statement_timestamp()
+              AND r.state IN ('RUNNING','WAITING_EVENT')
+            ORDER BY s.due_at,s.id LIMIT 1 FOR UPDATE OF r,s SKIP LOCKED
+            """, nativeQuery = true)
+    Optional<TaskStepEntity> nextRender(@Param("refs") java.util.Set<String> refs);
 }

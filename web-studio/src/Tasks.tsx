@@ -18,7 +18,7 @@ type Run = History & {
   write: boolean; retryable: boolean; tokenBudget: number | null; reservedTokens: number
 }
 type Step = { logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
-type Node = { id: string; type: string; parents: string[]; executor: string; state: string }
+type Node = { confirmation?: string; id: string; type: string; parents: string[]; executor: string; state: string }
 type Approval = {
   id: string; runId: string; status: string; operation: string; target: string; expiresAt: string
   version: number; payloadHash: string; text: string; calls: number; result?: string; history: string[]
@@ -270,10 +270,24 @@ function RunView({ id, go }: { id: string; go: Go }) {
             <State value={reason === 'NOT_SELECTED' ? reason : step?.state || n.state}/></div>
           {n.parents.length > 0 && <p>前序 · {n.parents.join('、')}</p>}
           {tree && <p>{n.executor}</p>}
+          {'confirmation' in n && n.confirmation && <Button disabled={!!busy} onClick={()=>run('confirm',async()=>{
+            await api('signals',{body:{correlation:n.confirmation}})
+            await q.refetch()
+          })}>确认采用本轮结果</Button>}
           {!!step?.attemptNo && <p>第 {step.attemptNo} 次执行</p>}
           {reason && reason !== 'NOT_SELECTED' && <p>{labels[reason] || reason} {step?.retryAt && time(step.retryAt)}</p>}
           {step?.partialText && <><small>部分结果</small><pre>{step.partialText}</pre></>}
           {step?.text && <pre>{step.text}</pre>}
+          {step?.state==='SUCCEEDED' && step.text && ['comfy.image@1','blender.model@1','video.compose@1'].includes(n.executor ?? '') &&
+            (['asset','qa'] as const).map(part => <Button key={part} disabled={!!busy} onClick={()=>run(part,async()=>{
+              const res=await request('creative/'+step.text+'/'+part,{binary:true})
+              const url=URL.createObjectURL(await res.blob())
+              const link=document.createElement('a')
+              link.href=url
+              link.download=res.headers.get('Content-Disposition')?.split('filename=')[1]??part
+              link.click()
+              setTimeout(()=>URL.revokeObjectURL(url),60000)
+            })}>{part==='asset'?'下载资产':'下载质检报告'}</Button>)}
         </div>
       </article>
     })}</div>

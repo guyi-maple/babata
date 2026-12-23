@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 /** 以固定间隔拉取一次任务，避免同一实例重复调度未完成的轮次。 */
 @RequiredArgsConstructor
 final class TaskPoller {
+    private final cc.guyimaple.project.babata.domain.task.service.RenderService renders;
     private final StepWorker worker;
     private final cc.guyimaple.project.babata.orchestration.service.GraphService graphs;
 
@@ -16,6 +17,7 @@ final class TaskPoller {
 
     @Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")
     void maintain() {
+        renders.poll();
         timers.fire(clock.instant());
         waits.deliver();
         // 每条订阅独立提交，限制每轮耗时。

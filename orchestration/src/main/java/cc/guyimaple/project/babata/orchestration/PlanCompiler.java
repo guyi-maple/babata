@@ -8,6 +8,9 @@ import java.util.regex.Pattern;
 public final class PlanCompiler {
     private static final Pattern PATH = Pattern.compile(
             "\\$\\{(input\\.[a-zA-Z][a-zA-Z0-9_]*|steps\\.[a-zA-Z][a-zA-Z0-9_-]*\\.output(?:\\.(?:text|artifactId))?)\\}");
+    /** 已注册的受限本地创作模板及其固定交付文件名。 */
+    public static final Map<String,String> FILES = Map.of("comfy.image@1","image.png",
+            "video.compose@1","video.mp4","blender.model@1","model.glb");
     private static final Set<String> FORKS = Set.of("PARALLEL", "CONDITION");
     private PlanCompiler() {}
 
@@ -26,7 +29,22 @@ public final class PlanCompiler {
         require(allow instanceof List<?> list && list.stream().allMatch(ref -> ref instanceof String
                 && (BuiltinTools.implicit(ref) || "mock.write@1".equals(ref))));
         if (team) return supervisor(body, policy, request, max);
-        keys(body, "schemaVersion", "id", "version", "entry", "nodes", "edges", "policy");
+        if (body.containsKey("planner")) {
+            keys(body, "schemaVersion", "planner", "evaluator", "candidates", "policy");
+            require(policy.containsKey("tokenBudget") && policy.containsKey("timeoutSeconds") && max >= 4);
+            var pool = new LinkedHashSet<String>();
+            pool.add(agent(Map.of("ref", string(body,"planner"))));
+            pool.add(agent(Map.of("ref", string(body,"evaluator"))));
+            var candidates = array(body.get("candidates"),16);
+            require(!candidates.isEmpty());
+            for (var ref : candidates) {
+                if (ref instanceof String template && FILES.containsKey(template)) pool.add(template);
+                else pool.add(agent(Collections.singletonMap("ref",ref)));
+            }
+            return pool.stream().map(ref -> Map.<String,Object>of("id",ref,"ref",ref,"type",FILES.containsKey(ref) ? "TOOL" : "AGENT",
+                    "path","input.text","parents",Map.of())).toList();
+        }
+        keys(body, "schemaVersion", "id", "version", "entry", "nodes", "edges", "policy", "layout");
         if (body.containsKey("id")) string(body, "id");
         if (body.containsKey("version")) limit(body, "version", 1, Integer.MAX_VALUE);
         var nodes = new LinkedHashMap<String, Map<String, Object>>();
@@ -39,6 +57,16 @@ public final class PlanCompiler {
             nodes.put(id, normalize(node, policy));
             parents.put(id, new LinkedHashMap<>());
             children.put(id, new HashSet<>());
+        }
+        // 布局只用于编辑器回显，禁止混入可执行节点参数。
+        if (body.containsKey("layout")) {
+            var layout = object(body.get("layout"));
+            require(nodes.keySet().containsAll(layout.keySet()));
+            for (var item : layout.values()) {
+                var point = object(item);
+                require(point.keySet().equals(Set.of("x","y")) && point.values().stream()
+                        .allMatch(v -> v instanceof Number n && Math.abs(n.doubleValue())<=100000));
+            }
         }
         for (var raw : array(body.get("edges"), max * 2)) {
             var edge = object(raw);
@@ -85,7 +113,11 @@ public final class PlanCompiler {
                 var source = path.split("\\.")[1];
                 require(prior.contains(source) && scope.size() >= scopes.get(source).size()
                         && scope.subList(0, scopes.get(source).size()).equals(scopes.get(source)));
-                if (path.endsWith(".artifactId")) require("asr.transcribe@1".equals(nodes.get(source).get("ref")));
+                var sourceRef = nodes.get(source).getOrDefault("ref","");
+                if (path.endsWith(".artifactId")) require("asr.transcribe@1".equals(sourceRef) || FILES.containsKey(sourceRef));
+                // 图内视频和浮雕只能消费图片资产，拒绝把模型文本或其他媒体当作图片标识。
+                if (Set.of("blender.model@1","video.compose@1").contains(node.getOrDefault("ref","")))
+                    require(path.endsWith(".artifactId") && "comfy.image@1".equals(sourceRef));
             }
             if (type.equals("WAIT_EVENT") || type.equals("APPROVAL")) require(scope.isEmpty());
             if (type.equals("APPROVAL")) {
@@ -146,10 +178,15 @@ public final class PlanCompiler {
         node.put("path", matcher.group(1));
         switch (type) {
             case "TOOL" -> {
-                keys(raw, "id", "type", "ref", "input");
                 var ref = string(raw, "ref");
+                if ("blender.model@1".equals(ref)) {
+                    keys(raw,"id","type","ref","input","targetHeightMm");
+                    node.put("targetHeightMm",limit(raw,"targetHeightMm",160,500));
+                } else keys(raw, "id", "type", "ref", "input");
                 if ("asr.transcribe@1".equals(ref)) require(key.equals("audioId"));
-                else {
+                else if (FILES.containsKey(ref)) {
+                    require(key.equals(ref.startsWith("comfy") ? "prompt" : "artifactId"));
+                } else {
                     require(Set.of("feishu.doc.publish@1", "mock.write@1").contains(ref) && key.equals("draft"));
                     require(((List<?>) policy.getOrDefault("allow", List.of())).contains("mock.write@1"));
                     require(string(policy, "target").length() <= 256);
@@ -184,8 +221,7 @@ public final class PlanCompiler {
     private static List<Map<String, Object>> supervisor(Map<String, Object> body, Map<String, Object> policy,
                                                          String request, int max) {
         keys(body, "schemaVersion", "members", "policy");
-        // P2 只允许直接委派给唯一的叶子 Agent，禁止 Team 回调或递归。
-        limit(policy, "maxDepth", 1, 1);
+        int depth = limit(policy, "maxDepth", 1, 4);
         int calls = limit(policy, "maxCalls", 1, 16);
         require(calls + 2 <= max && !policy.containsKey("target"));
         var selected = new ArrayList<Map<String, Object>>();
@@ -195,12 +231,15 @@ public final class PlanCompiler {
         for (var item : array(body.get("members"), 16)) {
             var member = object(item);
             keys(member, "ref", "keyword");
-            var ref = agent(member);
+            var ref = string(member,"ref");
+            boolean nested = ref.matches("team:[1-9][0-9]{0,18}@[1-9][0-9]{0,18}");
+            if (nested) require(depth > 1);
+            else agent(member);
             require(seen.add(ref.split("@")[0]));
             var keyword = string(member, "keyword");
             if (request != null && (!request.contains(keyword) || parents.size() >= calls)) continue;
             var id = "delegate" + seen.size();
-            selected.add(Map.of("id", id, "type", "AGENT", "ref", ref, "path", "input.text",
+            selected.add(Map.of("id", id, "type", nested ? "TEAM" : "AGENT", "ref", ref, "path", "input.text",
                     "parents", Map.of("supervisor", "")));
             parents.put(id, "");
         }

@@ -65,7 +65,7 @@ export class ApiError extends Error {
     this.status = status
   }
 }
-type Options = { method?: 'PUT' | 'POST'; body?: unknown; key?: string; revision?: number; signal?: AbortSignal; stream?: boolean; after?: string }
+type Options = { binary?: boolean; method?: 'PUT' | 'POST'; body?: unknown; key?: string; revision?: number; signal?: AbortSignal; stream?: boolean; after?: string }
 export async function request(path: string, opts: Options = {}) {
   try {
     await auth.updateToken(35)
@@ -75,7 +75,7 @@ export async function request(path: string, opts: Options = {}) {
   }
   const headers = new Headers({
     Authorization: 'Bearer ' + auth.token,
-    Accept: opts.stream ? 'text/event-stream' : 'application/json',
+    Accept: opts.binary ? "*/*" : opts.stream ? 'text/event-stream' : 'application/json',
   })
   if (opts.body !== undefined) headers.set('Content-Type', 'application/json')
   if (opts.after) headers.set('Last-Event-ID', opts.after)

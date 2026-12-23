@@ -335,3 +335,65 @@ ASR 接口按最多五分钟的窗口 POST `audio/wav`，使用资产 ID 与分�
 飞书采用[自建应用身份](https://open.feishu.cn/document/server-docs/authentication-management/access-token/tenant_access_token_internal)，需在允许目录具备[创建文档](https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document/create)、[写入正文](https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document-block-children/create)及读取文档的权限。部署时核实租户授权、频率限制、目录共享范围。审核通过才会开始发布，回执不明时先人工核查目录及文档数量，勿重复创建。平台删除操作不删除已发布文档或审批审计记录。
 
 隔离演示使用前述 StudioE2eIT，额外启动临时 MinIO。浏览器测试模拟手机，经真实 WSS 领取任务，上传首片后重启服务，补传并在手机宽度下核对原文、送审和查看模拟回执。独立后端用例为 `SecurityIntegrationTest#meetingResumeReviewAndApprove` 和 `MeetingProviderTest`。
+
+## P5 智能编排与创作
+
+### 运行演示
+
+在 Linux 安装 Python 3.11、带 libx264 的 FFmpeg 和 ffprobe。为后端和 Worker 准备同一私有目录，目录须持久化，禁止通过 Web 静态资源直接暴露。在仓库根目录执行以下命令。
+
+```bash
+export BABATA_CREATIVE_DIRECTORY="$HOME/.local/share/babata/creative"
+install -d -m 700 "$BABATA_CREATIVE_DIRECTORY"
+python3.11 -m venv /tmp/babata-creative
+export P5_PYTHON=/tmp/babata-creative/bin/python
+"$P5_PYTHON" -m pip install -r clients/creative/requirements.txt
+"$P5_PYTHON" -B clients/creative/worker.py "$BABATA_CREATIVE_DIRECTORY" --demo
+```
+
+在后端启动环境也设置相同的 `BABATA_CREATIVE_DIRECTORY`，按前文启动后端和 Web Studio。未配置目录时创作步骤会失败。演示模式用提示词生成测试色卡，视频和模型均由本地工具实际制作。
+
+1. 打开“工作流工作室”，输入新名称。默认图将 `concept` 的图片资产传入 `clip`。点击“校验并发布”，输入一段文字后点击“运行已发布版本”。
+2. 在任务中心检查等待和完成状态，分别下载 PNG、3 秒 MP4 和质检报告。API 使用 `GET /api/v1/creative/{stepId}/asset` 和 `/qa`，仅已完成步骤的所属账户可下载。
+3. 重开草稿，选中 clip，将能力切换到“浮雕 · Blender”。在高级 JSON 中可给该节点增加 `"targetHeightMm":160`，范围 1–500。应用并发布新版本。下载 GLB 和报告，检查实际高度、体积、法线、连通组件、非流形边、UV 和纹理。此模板制作带纹理的图片浮雕，未做打印认证。
+4. 如需单独重做视频，创建单节点工作流，使用 `video.compose@1` 并将 `artifactId` 映射到 `${input.text}`。运行时传入已成功图片步骤的十进制 ID，即可复用原图。
+
+真实 ComfyUI 使用同机 `127.0.0.1:8188`。将审核过的 API 格式工作流对象放在模板 JSON 的 `prompt` 字段，`positive` 和 `output` 分别填写正向文本节点和 SaveImage 节点的字符串 ID。用 `--template /绝对路径/模板.json` 替换 `--demo`。Worker 只替换正向节点的 `inputs.text`。首次投递保存 prompt ID，重启继续查 history。提交超时且未拿到 ID 时先在 ComfyUI 核对，避免重复提交。当前版本一个目录仅运行一个 Worker。
+
+### 动态计划和团队
+
+下面的请求路径相对 `/api/v1`。把 Agent 引用换成本账户已发布的定义和版本 ID。向 `POST /workflows` 提交以下草稿，使用创建响应中的 version 作为 If-Match 调用 `POST /workflows/{id}/publish`，再携带 Idempotency-Key 向 `POST /workflows/{id}/runs` 发送 `{"text":"设计一张蓝色海报并生成短片"}`。
+
+```json
+{
+  "name": "创作计划",
+  "schemaVersion": 1,
+  "planner": "agent:101@202",
+  "evaluator": "agent:102@203",
+  "candidates": ["agent:103@204", "comfy.image@1", "video.compose@1", "blender.model@1"],
+  "policy": {"tokenBudget": 32000, "timeoutSeconds": 900, "maxSteps": 20, "maxParallel": 2}
+}
+```
+
+Planner 输出一个 JSON 对象，示例如下。每个视频或浮雕只引用本轮的一个图片前驱。静态图及动态计划均不允许调用用户传入的命令。
+
+```json
+{"steps":[
+  {"stepId":"art","ref":"comfy.image@1","input":"蓝色海报","dependsOn":[],"deliverable":"PNG"},
+  {"stepId":"film","ref":"video.compose@1","input":"制作短片","dependsOn":["art"],"deliverable":"MP4"}
+]}
+```
+
+Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多三次，每次递增运行计划版本并保留之前的步骤。USER_INPUT 等待用户在任务中心确认本轮结果，也可将运行树中的 confirmation 作为 correlation 提交给 `POST /signals`。FAIL 终止运行。总步骤限制包含规划、评估、等待和最终汇总。动态计划必须配置共享 Token 预算和总时限。
+
+嵌套团队沿用 `/teams` 的草稿和发布接口。将成员 ref 设为 `team:子团队定义ID@子团队发布版本ID`，取自发布响应的 definitionId 和 id。父团队示例策略为 `{"maxDepth":2,"maxCalls":2,"maxParallel":1}`。示例允许一次子团队委派和一次叶子 Agent 调用。各层关键词都须命中，最多四层，父层深度须大于子层，父层的并发、预算和时限不能超过子层上限。每层使用各自的版本授权。
+
+### 回归
+
+```bash
+(cd clients/creative && "$P5_PYTHON" -B -m unittest)
+(cd web-studio && npm test && npm run build)
+mvn -pl application -am test '-Dtest=DynamicPlanTest,SecurityIntegrationTest#dynamicReplan+plannerConfirmation+nestedTeam+creativeWorkflow' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+设置 P5_PYTHON 时，创作集成测试会启动独立进程生成图片和视频。省略时使用测试清单。浏览器回归沿用 StudioE2eIT。创作与模拟转写使用不同版本授权，暂不支持放入同一张图。

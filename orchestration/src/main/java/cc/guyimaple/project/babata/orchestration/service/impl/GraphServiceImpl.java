@@ -3,6 +3,7 @@ package cc.guyimaple.project.babata.orchestration.service.impl;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.orchestration.PlanCompiler;
+import cc.guyimaple.project.babata.orchestration.DynamicPlan;
 import cc.guyimaple.project.babata.orchestration.service.GraphService;
 import cc.guyimaple.project.babata.task.domain.entity.*;
 import cc.guyimaple.project.babata.task.domain.repository.*;
@@ -48,7 +49,7 @@ public class GraphServiceImpl implements GraphService {
         if (rows.values().stream().anyMatch(s -> s.getStatus() == FAILED) || !Instant.now().isBefore(run.getDeadline())) {
             // 失败后禁止继续派发新调用，保留已完成结果并等待有效租约收尾。
             for (var sibling : rows.values()) {
-                if (sibling.getStatus() == QUEUED || sibling.getStatus() == RETRY_WAIT) {
+                if (sibling.getStatus() == QUEUED || sibling.getStatus() == RETRY_WAIT || sibling.getStatus() == WAITING_EVENT) {
                     sibling.setStatus(CANCELLED);
                     sibling.setReason("PLAN_STOPPED");
                     checkpoint(run, sibling);
@@ -58,11 +59,29 @@ public class GraphServiceImpl implements GraphService {
             return true;
         }
         var plan = ((List<?>) run.getVersionSnapshot().get("plan")).stream().map(PlanCompiler::object).toList();
+        if (run.getVersionSnapshot().containsKey("dynamic")) {
+            try {
+                plan = DynamicPlan.build(run.getVersionSnapshot(),rows);
+                // 历史版本保持原样，新轮次只在首次创建时增加版本。
+                if (!rows.containsKey(plan.getLast().get("id")) && plan.getLast().get("id").toString().endsWith("_planner")
+                        && !rows.isEmpty()) run.setPlanVersion(run.getPlanVersion()+1);
+            } catch (IllegalArgumentException | IllegalStateException | tools.jackson.core.JacksonException invalid) {
+                fail(run,rows,Map.of("id","evaluation","type","EVALUATOR","parents",Map.of()),
+                        invalid instanceof IllegalStateException ? "EVALUATION_FAILED" : "INVALID_PLAN");
+                run.setState(FAILED);
+                run.setGraphReady(false);
+                return true;
+            }
+        }
         var policy = object(run.getVersionSnapshot().get("policy"));
         var transcribe = plan.stream().anyMatch(n -> "asr.transcribe@1".equals(n.get("ref"))
                 && !rows.containsKey(n.get("id"))) ? capabilities.transcriber(run.getOwnerId(),
                 Long.parseLong((String) policy.get("grantId")), Long.parseLong((String) policy.get("definitionId")),
                 Math.toIntExact(run.getPlanVersion()), run.getId()) : null;
+        var render = plan.stream().anyMatch(n -> PlanCompiler.FILES.containsKey(n.getOrDefault("ref",""))
+                && !rows.containsKey(n.get("id"))) ? capabilities.renderer(run.getOwnerId(),
+                Long.parseLong((String)policy.get("grantId")),Long.parseLong((String)policy.get("definitionId")),
+                (int)policy.get("revision"),run.getId()) : null;
         for (var node : plan) {
             var id = (String) node.get("id");
             if (rows.containsKey(id)) continue;
@@ -79,9 +98,13 @@ public class GraphServiceImpl implements GraphService {
                 checkpoint(run, skipped);
                 continue;
             }
-            if (!execute(run, rows, node, plan, transcribe)) return true;
+            if (!execute(run, rows, node, plan, transcribe, render)) return true;
         }
-        var exit = rows.get(run.getVersionSnapshot().get("exit"));
+        // 所有活跃分支都在等待渲染时才挂起整个运行，保留并行 Agent 的领取资格。
+        if (rows.values().stream().anyMatch(s -> s.getStatus()==WAITING_EVENT)
+                && rows.values().stream().allMatch(s -> finished(s) || s.getStatus()==WAITING_EVENT))
+            run.setState(WAITING_EVENT);
+        var exit = rows.get(plan.getLast().get("id"));
         if (exit != null && exit.getStatus() == SUCCEEDED) run.setState(SUCCEEDED);
         return true;
     }
@@ -92,14 +115,23 @@ public class GraphServiceImpl implements GraphService {
 
     private boolean execute(TaskRunEntity run, Map<String, TaskStepEntity> rows, Map<String, Object> node,
                             List<Map<String, Object>> plan,
-                            java.util.function.BiFunction<String, String, Map<String, Object>> transcribe) {
+                            java.util.function.BiFunction<String, String, Map<String, Object>> transcribe,
+                            java.util.function.BiPredicate<String,String> render) {
         var type = (String) node.get("type");
-        var text = read(run, rows, (String) node.get("path"));
+        var text = node.get("prompt") instanceof String prompt ? prompt : read(run, rows, (String) node.get("path"));
         if (text == null || text.length() > 32000 || (type.equals("WAIT_EVENT") && text.length() > 128)) {
             return fail(run, rows, node, "INVALID_INPUT");
         }
         var input = new HashMap<String, Object>();
         input.put("text", text);
+        if (type.equals("TOOL") && PlanCompiler.FILES.containsKey(node.get("ref"))) {
+            String job = UUID.randomUUID().toString();
+            if (!render.test(job,(String)node.get("ref"))) return fail(run,rows,node,"DENIED");
+            input.put("jobId",job);
+            input.put("targetHeightMm",node.getOrDefault("targetHeightMm",160));
+            checkpoint(run,add(run,rows,node,input,WAITING_EVENT));
+            return true;
+        }
         if (type.equals("AGENT")) {
             input.put("agentVersionId", node.get("ref").toString().split("@")[1]);
             input.put("model", node.get("model"));
