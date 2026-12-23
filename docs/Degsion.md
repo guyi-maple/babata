@@ -1,7 +1,7 @@
 # Personal AI Assistant — 个人智能助手平台架构设计
 
-- 版本：v1.0（架构设计基线）
-- 日期：2026-12-22
+- 版本：v1.1（按类别定义连接器）
+- 日期：2026-12-23
 - 状态：待实施、待技术验证
 - 目标读者：架构师、后端开发、设备端开发、前端开发及 AI 编码工具
 - 核心技术：Java / Spring Boot / Spring AI Agent / React / PostgreSQL
@@ -72,16 +72,21 @@ flowchart TB
     API --> TE
     PA --> TE
     TE --> OR
-    OR --> RT
+    OR --> AC[Agent 连接器]
+    PA --> AC
+    AC -->|内置| RT
+    AC -->|本地 ACP| DC[设备连接器]
+    DC --> DG
     RT --> CG
     RT --> MEM
     CG --> SEC
-    CG --> DG
+    CG --> DC
   end
   CG --> MCP[MCP / Native APIs]
   CG --> A2A[External Agents]
   CG --> AI[ComfyUI / Tripo / ASR / FFmpeg]
-  RT --> LLM[Model Providers]
+  RT --> MC[模型连接器] --> LLM[Model Providers]
+  PC -->|本机 ACP| LOCAL[本地 Agent 工具]
   TE --> DB[(PostgreSQL)]
   MEM --> DB
   MEM --> OBJ[(S3 / MinIO)]
@@ -130,6 +135,21 @@ flowchart TB
 |ADR-023|图运行可配置共享 Token 预算。已出现失败节点的运行禁止领取新步骤，推进器取消尚未执行的兄弟分支|已完成的分支结果可查，执行中的租约完成结算后再结束运行。模型调用前继续使用原子预留保护总额度|
 |ADR-024|单实例 Device Gateway 共用 P2 运行、等待、Outbox、Inbox 与审批。命令以设备连接代次隔离，每次仅一条浏览器操作|设备认证独立，声明不自动授权。重连复用命令号，读取可重放，写入只按原业务键对账|
 |ADR-025|P3 仅开放本机合成招聘站的固定操作，Go 使用系统凭据库和落盘日志，通过子进程管道调用 Playwright|站点响应在独立浏览器上下文内生成，禁用外网请求。按任务和会话限制重入，修改草稿须重新审批，保留历史回执|
+|ADR-026|按类别定义连接器接口，实例通过有类型的引用组合|模型推理、设备通信和 Agent 运行有不同的输入、生命周期及权限。调用方只依赖所需类别的契约|
+
+### 2.4 连接器
+
+连接器是各类接入方式的统称。**类别**决定业务接口，**实现**负责适配具体系统或协议，**实例**是用户保存的一份可独立选择、授权和停用的配置。例如同一种模型实现可以配置多个实例，每个实例对应一个服务地址、凭据和模型标识的组合。
+
+|类别与接口|调用方可用的操作|实现及实例目标|
+|---|---|---|
+|模型 `ModelConnector`|查询模型能力、推理、流式推理、取消，返回内容、工具请求、用量和结束原因|如 OpenAI 兼容实现，指向一个指定模型|
+|设备 `DeviceConnector`|查询在线状态与能力、投递命令、接收事件和回执、请求取消|如 Device Hub 实现，绑定一台已配对设备|
+|Agent `AgentConnector`|启动运行、订阅事件、取消、按能力恢复，返回运行句柄及最终结果|内置实现引用发布版本，本地 ACP 实现引用设备连接器和本机工具|
+
+各类别分别提供实例列表、配置校验和解析服务。只共享标识、归属、名称、实现标识、配置版本、启停状态等管理约定。没有跨类别的通用调用接口。新增类别时定义自己的接口、配置结构和实现注册方式。新增同类实现只需适配该类别契约并声明支持的能力。
+
+实例之间按需引用。一个设备可以供多个本地 Agent 使用，也可以独立执行浏览器任务。删除上层实例不会级联删除设备或模型。保存和发布时按账户检查目标类别、实现能力和引用环，存在有效引用时拒绝删除。运行开始时固定所选实例及其依赖的配置版本，调用前逐层复核当前授权、启停和可用性。停用或撤权立即阻止新调用，禁止自动换用其他目标。运行时限制嵌套深度并检测递归调用。
 
 ## 3. 技术栈和兼容性
 
@@ -156,7 +176,8 @@ P0 必须创建版本矩阵，锁定 Maven BOM、依赖、Node/PNPM 和设备 SD
 
 |对象|含义|不可混淆的概念|
 |---|---|---|
-|AgentDefinition / Version|角色、模型、工具、指令、输入输出模式|不是一次运行|
+|Connector Instance / Revision|指定类别和实现的一份配置及只追加版本，按类型引用其他实例|独立于在线连接和单次运行|
+|AgentDefinition / Version|内置 Agent 的角色、模型连接器引用、工具、指令、输入输出模式|不是一次运行|
 |AgentTeam / Version|成员、协作策略、边界、资源预算|对外可作为一个能力|
 |Workflow / Version|静态流程 DSL 与能力引用|不是运行轨迹|
 |Task|用户授予的长期工作目标|可产生多个 Run|
@@ -228,6 +249,12 @@ personal-ai-assistant/
 
 依赖规则：domain 不依赖 Spring AI、ORM 或 Web；其他模块依赖 domain 公共契约，通过接口和领域事件协作；bootstrap 装配实现。API 依赖应用服务，不直接写表。插件只依赖公开 SPI。JPA Entity 不跨模块暴露，由 repository 映射至领域对象；禁止跨模块循环依赖。通过 ArchUnit 测试约束。
 
+### 5.1 连接器在现有模块中的归属
+
+`domain` 放置各类别契约和引用类型。`model` 管理模型实例及协议适配，`agent` 管理 Agent 实例并实现内置和本地 ACP 两种适配器。设备连接器由现有 `task` 的设备子包实现，保留命令与任务回执的一致性边界。桌面 Worker 负责本机 ACP 通信。
+
+组合部署由 `application` 装配接口。独立部署时，会话进程通过设备服务客户端实现设备契约，命令路由到持有设备连接的网关。`agent` 不直接依赖 `task`，无需在会话进程复制设备连接状态。
+
 ## 6. Agent Runtime
 
 ### 6.1 定义
@@ -239,7 +266,7 @@ personal-ai-assistant/
   "name": "会议纪要助手",
   "kind": "CHAT_CLIENT",
   "description": "从指定转写文本生成结构化会议纪要",
-  "modelProfileId": "general-text",
+  "modelConnectorId": "102",
   "instructions": "根据会议转写提取决议；不明确信息标为待确认",
   "skillRefs": ["meeting-notes@1"],
   "capabilityRefs": ["artifact.read.text@1"],
@@ -250,9 +277,25 @@ personal-ai-assistant/
 }
 ```
 
-模型 Profile 独立管理：provider、model、base URL（白名单）、密钥引用、超时、并发、费率或额度、结构化输出及多模态能力；密钥只从 SecretStore 读取。用户可为不同角色指定模型。结构化输出必须校验，不合格有限重试；无可靠 structured output 能力则采用解析 + Schema 校验。
+用户在连接器中心选择模型实现，一次提交以下配置即可创建可调用的模型实例。示例中的 `modelKey` 是上游模型名，`apiKey` 是只写凭据。
 
-### 6.2 框架适配契约（平台自定义）
+```json
+{
+  "implementation": "openai-compatible",
+  "name": "通用文本",
+  "baseUrl": "https://api.openai.com/v1",
+  "apiKey": "<仅创建或轮换时提交>",
+  "modelKey": "example-model"
+}
+```
+
+服务端校验地址白名单，将密钥交给 SecretStore，配置中只存密钥引用。更换地址须重新提供凭据。超时、并发、温度、输出上限、费率和额度可选。列表、日志、版本快照及运行事件均不返回密钥。
+
+Agent Studio 和运行服务直接查询当前主体可用的模型提供器列表，每项对应一个已授权且启用的模型连接器实例，包含 id、名称、modelKey、版本和能力。按工具调用、结构化输出或多模态需求过滤。草稿保存所选 id，发布时固定配置版本。运行时按引用解析 ModelConnector，统一传入消息、工具声明、参数和运行上下文，由实现处理鉴权、协议转换及错误映射。每轮调用沿用预算预留和用量结算。结构化输出须通过 Schema 校验，失败时有限重试。
+
+### 6.2 内置 Agent 的框架适配契约（平台自定义）
+
+会话、任务步骤和 Team 成员统一选择 `agentConnectorId`，通过 AgentConnector 获取运行事件和结果。内置实现将固定的 AgentVersionRef 交给下列 AgentRuntime。本地实现见 10.6，直接使用设备通道，无需创建内置 Agent 定义或指定云端模型。两者都将进度、增量、完成、失败和取消映射为平台运行事件。不支持恢复时明确返回能力不支持，禁止静默重启。
 
 ```java
 public interface AgentRuntime {
@@ -275,7 +318,7 @@ public record RunContext(
 ```
 
 - AgentHandle 是平台不透明包装，内部持有 Spring AI Agent 对象，禁止序列化。
-- ChatClientAgent 工厂统一注入 ModelProfile、指令、工具回调以及事件监听。
+- ChatClientAgent 工厂注入基于 ModelConnector 的模型适配器、指令、工具回调以及事件监听。
 - GraphAgent 适配器把发布的 DSL 编译为图；ModelGraphAgent 用于需要显式模型循环的节点。
 - 通过 adapter 把框架流式事件转换为平台事件（delta、tool start/result、node start/result、waiting、terminal）。
 - 运行权限、总 Token 预算和截止时间从外层上下文下传，嵌套 Agent 不能重置限制。
@@ -314,7 +357,7 @@ Supervisor 不直接获得整个能力目录，而从授权的目录中检索 To
   "entry": "transcribe",
   "nodes": [
     {"id":"transcribe","type":"TOOL","ref":"asr.transcribe@1","input":{"audioId":"${input.audioId}"}},
-    {"id":"summarize","type":"AGENT","ref":"meeting-agent@1","input":{"transcriptId":"${steps.transcribe.output.artifactId}"}},
+    {"id":"summarize","type":"AGENT","ref":"agent-connector:401@1","input":{"transcriptId":"${steps.transcribe.output.artifactId}"}},
     {"id":"approve","type":"APPROVAL","input":{"draft":"${steps.summarize.output}"}},
     {"id":"publish","type":"TOOL","ref":"feishu.doc.publish@1","input":{"draft":"${steps.summarize.output}"}}
   ],
@@ -323,7 +366,7 @@ Supervisor 不直接获得整个能力目录，而从授权的目录中检索 To
 }
 ```
 
-上述示例从已经上传的录音开始；录音本身由 Device Hub 与 Task Engine 管理。
+AGENT 节点的 ref 指向 Agent 连接器实例及配置版本，示例中为实例 401 的第 1 版。上述示例从已经上传的录音开始；录音本身由 Device Hub 与 Task Engine 管理。
 
 节点类型：START/END（可通过 entry/终点隐式表达）、AGENT、TOOL、CONDITION、PARALLEL、JOIN、LOOP（必须限制迭代）、APPROVAL、WAIT_EVENT、SUBFLOW、TRANSFORM。MVP 先实现 AGENT/TOOL/CONDITION/PARALLEL/JOIN/APPROVAL；WAIT_EVENT 交给任务引擎持久化执行。
 
@@ -333,7 +376,7 @@ Supervisor 不直接获得整个能力目录，而从授权的目录中检索 To
 
 ### 7.3 Planner-Executor
 
-Planner 生成以下受约束数据：task objective、stepId、capability/agentRef、输入、dependsOn、交付物、预算、timeout。Scheduler 校验版本、授权、依赖无环及预算才允许启动。Evaluator 输出 PASS / REPLAN / USER_INPUT / FAIL 与原因；重新规划增加 plan_version，不变更已完成步骤或历史产物。限制重新规划次数（初始建议 3 次）。
+Planner 生成以下受约束数据：task objective、stepId、capability/agentConnectorRef、输入、dependsOn、交付物、预算、timeout。Scheduler 校验版本、授权、依赖无环及预算才允许启动。Evaluator 输出 PASS / REPLAN / USER_INPUT / FAIL 与原因；重新规划增加 plan_version，不变更已完成步骤或历史产物。限制重新规划次数（初始建议 3 次）。
 
 ### 7.4 Team SPI
 
@@ -588,6 +631,35 @@ Command 示例：
 - 桌面自动化在用户启用系统辅助权限后可用，锁屏/设备睡眠时应等待或报不可执行。
 - shell 默认禁用。需要 Blender/FFmpeg 等任务时优先使用预注册命令模板、参数 Schema、受限工作目录、容器/沙箱、CPU/GPU/文件限额；不将任意模型文本拼接成 shell。
 
+### 10.6 通过设备连接器调用本地 Agent
+
+当前实现见[本机接入指南](device/README.md#本地-acp-agent)。配对设备 ID 同时用作设备连接器 ID。首版从能力标识解析工具 ID，仅实现文本轮次、增量回复与取消。每轮新建 ACP 会话，权限申请默认拒绝。操作清单、审批与会话恢复属于后续扩展。
+
+1. 用户在电脑上运行 Desktop Worker，按 10.2 配对。平台为配对设备建立唯一的设备连接器实例。电脑主动连接云端，无需开放入站端口。
+2. 用户在本机登记允许通过 Agent Client Protocol（ACP）调用的工具。Worker 上报稳定的工具标识、显示名和支持的操作。启动程序、参数、工作目录和本机凭据留在电脑上。工具清单仅供选择，不自动注册成所有 Agent 的通用工具。
+3. 用户新建 Agent 连接器，选择「本地 ACP」，先选择已授权设备，再从该设备的清单选择工具。示例配置为 `{"implementation":"local-acp","name":"笔记本助手","deviceConnectorId":"301","toolId":"coding-assistant"}`。服务端验证工具属于所选设备，保存两者的绑定。内置实现则保存如 `{"implementation":"builtin","name":"会议助手","agentVersionId":"204"}`。
+4. 用户在会话或任务中选择该 Agent 实例。云端校验 Agent、设备和工具授权，以运行号和命令号关联请求。设备连接器只负责命令传输，Worker 在本机作为 ACP 客户端创建会话并发送输入。工具需要额外权限时转入审批，超时或拒绝时不得执行受限操作。
+
+```mermaid
+sequenceDiagram
+  participant C as 会话或任务
+  participant A as 本地 ACP Agent 连接器
+  participant D as 设备连接器
+  participant W as Desktop Worker
+  participant T as 本地 Agent 工具
+  W->>D: 主动建立 WSS 并上报工具
+  C->>A: 启动运行
+  A->>D: 指定设备、工具、输入和期限
+  D->>W: 通过现有连接投递命令
+  W->>T: 本机 ACP 会话和提示词
+  T-->>W: 更新与最终结果
+  W-->>D: 带命令号和序号的事件
+  D-->>A: 回传进度与回执
+  A-->>C: 平台运行事件与结果
+```
+
+设备协议需扩展并协商 ACP 能力、工具清单、运行事件和取消操作。旧 Worker 未声明支持时不可选。下发前再次检查设备和工具，离线或工具已移除时明确返回不可用。运行中断线按原命令号对账，按序号去重，不确定是否已产生副作用时进入 UNKNOWN_EFFECT。取消沿原链路传递到本机，收到确认后才标记已取消。会话映射按账户、设备、工具和平台会话隔离，云端不得下发任意启动命令。
+
 ## 11. 安全、隐私、权限和审批
 
 ### 11.1 认证与主体
@@ -652,7 +724,9 @@ MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状�
 |表|核心字段|关键索引/约束|
 |---|---|---|
 |account|id, oidc_subject, timezone, settings|unique(issuer, subject)，issuer 列同迁移补齐|
-|model_profile|id, owner_id, provider, model, config, secret_ref|owner_id + name unique|
+|model_connector / model_connector_revision|实例元数据 / base_url, model_key, secret_ref, options|账户内名称唯一，每版本只绑定一个模型|
+|device_connector|id, owner_id, device_id, enabled, version|账户与设备唯一，在线状态由网关维护，重新配对不得替换旧目标|
+|agent_connector / agent_connector_revision|实例元数据 / agent_version_id 或 device_connector_id + tool_id|按实现二选一，关联键包含 owner_id|
 |agent_definition / agent_version|id, owner_id, name, current_version / ref, schema, config, status|unique(def_id, version_no)|
 |team_definition / team_version|同上 + strategy, members, policy|版本唯一|
 |workflow_definition / workflow_version|同上 + dsl, validation_hash|版本唯一|
@@ -717,7 +791,12 @@ MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状�
 |POST /workflows/{id}/validate|校验 DSL|
 |POST /workflows/{id}/publish|发布版本|
 |GET /capabilities|查询已许可能力|
-|GET/POST /model-profiles|配置模型|
+|GET/POST /connectors/models|获取可用模型提供器列表或一次创建模型实例|
+|PUT /connectors/models/{id}|更新模型配置并生成新版本|
+|POST /connectors/models/{id}/test|测试指定实例，可能产生模型费用|
+|GET /connectors/devices|列出已配对设备实例、在线状态及能力|
+|GET /connectors/devices/{id}/acp-tools|列出指定设备允许选择的 ACP 工具|
+|GET/POST /connectors/agents|列出可用 Agent 或创建内置、本地 ACP 实例|
 |POST /devices/pair-tickets|创建配对票据|
 |GET /devices|状态及已批准能力|
 |POST /devices/{id}/revoke|撤销设备|
@@ -748,7 +827,8 @@ progress 可为 null，未知进度展示运行状态，不能捏造百分比。
 |Run Detail|计划 DAG、Agent 调用树、步骤详情、等待事件、用量和资产|
 |审批中心|原操作、目标、拟发送内容、授权范围、确认/拒绝|
 |设备中心|配对二维码、在线/离线、能力列表、撤销|
-|Agent Studio|模型、指令、Skill、工具、权限、版本和调试|
+|连接器中心|按类别管理实例、测试、停用和查看引用。设备配对复用设备中心，本地 ACP 表单按设备联动工具列表|
+|Agent Studio|选择模型连接器、指令、Skill、工具、权限、版本和调试|
 |Workflow Studio|FlowGram 画布、节点参数、输入映射、校验与发布|
 |Team Studio|成员、主管、策略、预算、嵌套关系|
 |记忆中心|来源、范围、修改、删除、确认推断|
@@ -756,6 +836,14 @@ progress 可为 null，未知进度展示运行状态，不能捏造百分比。
 |设置|模型、凭据引用、授权、保留期限、通知|
 
 前端不持有第三方 API 密钥；编辑器画布信息（坐标、折叠、颜色）与业务 DSL 分开保存。测试运行显式显示 mock/real 模式，实际副作用仍遵循审批。UI 使用可访问名称、键盘操作、高对比度状态标识；移动端优先对话、录音、审批及进度。
+
+### 14.3 现有功能迁移
+
+1. 按账户将每个 model_profile 与其 model_provider 合并为一个模型连接器初始版本，model_name 映射到 modelKey，保留参数、有效启停状态，将已有密文纳入 SecretStore 管理并校验账户及地址绑定。多个模型共用提供商时分别建实例。迁移使用旧 ID 映射保证重跑幂等，禁止复制明文密钥。
+2. 为已配对设备和已发布的内置 Agent 版本建立对应实例。草稿转换为新引用，历史发布版本、会话、工作流和任务通过映射解析旧引用，不改写历史快照。缺失目标或凭据时标记待修复，禁止回退到默认模型。
+3. 核对账户归属、映射数量、模型参数和调用结果后，切换工作台、会话和任务入口。模型连接器首版采用前后端同步升级，停止旧服务写入后执行 Liquibase 023。旧模型 ID 同时作为连接器 ID 和初始修订 ID，原提供商表归档。旧任务快照仍按原模型和提供商版本校验，旧管理接口随工作台一起替换。
+
+模型连接器首版复用现有密钥保护组件，修订表保存绑定账户与地址的 API Key 密文。发布时保存 modelConnectorId 和 modelRevisionId，后者固定当时的地址、模型、凭据和推理参数。更新密钥后需重新发布 Agent 才能使用新凭据。停用实例会阻止所有修订的新推理请求。
 
 ## 15. 典型业务实现
 
@@ -876,7 +964,7 @@ Kubernetes：Deployment（API/Worker 初期同服务，后续分离）、Service
 ### 17.1 测试层
 
 - 单元：状态机、权限交集、预算、DAG、模板映射、输出校验、事件去重。
-- 集成：Testcontainers PostgreSQL、Liquibase、S3 模拟、ScriptedChatModel 或 mock ModelProvider、Mock MCP/A2A、设备模拟器。
+- 集成：Testcontainers PostgreSQL、Liquibase、S3 模拟、ScriptedChatModel 或 mock ModelConnector、Mock MCP/A2A、设备模拟器。
 - 契约：REST OpenAPI、JSON Schema DSL/设备协议、插件 SPI、Provider error mapping。
 - E2E：Web → Task → Agent → mock Tool/Device → Artifact → 审批/回调；Playwright 测前端；Android instrumentation 检查录音权限和本地停止（真实手机单独验收）。
 - 故障注入：外部 API timeout、429、断网、设备重启、Worker crash、DB 重启、重复事件、乱序结果、取消并发、未知副作用、预算耗尽。
@@ -904,7 +992,11 @@ Kubernetes：Deployment（API/Worker 初期同服务，后续分离）、Service
 |AC-15|3D 验收|输出模型可打开、QA 报告可核查，颜色/UV 损失明确报错或待确认|
 |AC-16|用户撤销设备或任务授权|拒绝新命令，现有命令尽力取消，记录影响|
 |AC-17|SSE 浏览器断开后重新登录|恢复事件或获取一致的服务端快照|
-|AC-18|将模型 Provider 切换并发起新任务|业务 Task / Workflow DSL 不变；既有 Run 版本不受影响|
+|AC-18|切换模型连接器并发布新版本并发起新任务|业务 Task / Workflow DSL 不变；既有 Run 版本不受影响|
+|AC-19|一次创建模型实例并由内置 Agent 选择|无需预建提供商，列表无密钥，流式与普通调用均使用指定模型|
+|AC-20|两台电脑登记同名工具|仅所选电脑收到命令，增量、结果和取消按运行隔离|
+|AC-21|跨账户引用、循环嵌套、撤权、离线或工具撤下|拒绝非法引用或阻止投递，不切换到其他目标|
+|AC-22|同一提供商下两个模型迁移两次|恰有两个实例，旧发布版本解析一致，历史运行仍可追溯|
 
 ## 18. 实施路线与编码任务
 
@@ -913,9 +1005,9 @@ Kubernetes：Deployment（API/Worker 初期同服务，后续分离）、Service
 |阶段|依赖|交付范围|完成定义|
 |---|---|---|---|
 |P0 技术验证|无|初始化仓库、版本矩阵、Spring AI Agent POC、OIDC/DB/S3 测试|ChatClientAgent、GraphAgent、subAgent/Tool、checkpoint 及事件示例可运行；记录不能用的能力|
-|P1 平台底座|P0|domain、模型管理、Agent Registry/Factory、Tool Registry、会话/SSE、安全基线|Web 可创建 Agent、测试模型与 mock Tool；版本发布、权限校验、用量可见|
+|P1 平台底座|P0|domain、模型连接器、内置 Agent 连接器、Agent Registry/Factory、Tool Registry、会话/SSE、安全基线|Web 可创建 Agent、测试模型与 mock Tool；版本发布、权限校验、用量可见|
 |P2 持久任务和基础编排|P1|Task/Run/Step、Outbox/Inbox、scheduler、审批、Workflow/Supervisor|重启可恢复、幂等、等待事件、取消、简单 Graph/Team；无绕过网关|
-|P3 电脑接入及求职模拟|P2|Device Hub、Go Worker、浏览器适配、Mock recruitment provider|配对、心跳、命令、去重、人工接管、模拟搜索与授权草稿/回复闭环|
+|P3 电脑接入及求职模拟|P2|设备连接器、Device Hub、Go Worker、本地 ACP Agent 连接器、浏览器适配、Mock recruitment provider|配对、心跳、指定电脑运行 ACP 工具、命令去重、人工接管、模拟搜索与授权草稿/回复闭环|
 |P4 手机与会议|P3 Device 协议|Android Worker、音频资产、ASR、纪要 Agent、飞书 Adapter|手机实际录音及本地停止、上传恢复、合法授权后发布|
 |P5 智能编排与创作|P2/P3|动态 Planner、Team 嵌套、FlowGram Studio、ComfyUI/Blender/视频 Provider|动态计划 DAG、图发布、异步创作完成、模型 QA 资产|
 |P6 工程化|P1–P5|长期记忆、配额、审计、可观测性、备份恢复、K8s 部署|故障注入、安全回归、备份恢复演练及容量基准|

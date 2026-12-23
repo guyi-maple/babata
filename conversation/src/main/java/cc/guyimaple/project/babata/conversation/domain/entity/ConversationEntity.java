@@ -15,6 +15,8 @@ import lombok.EqualsAndHashCode;
 public class ConversationEntity extends SuperEntity {
     private Long ownerId;
 
+    private Long agentConnectorId;
+
     private Long agentId;
 
     private Long agentVersionId;

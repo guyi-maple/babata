@@ -22,9 +22,9 @@ import {
   refresh,
   stream,
   useList,
-  type Agent,
+  type AgentConnector,
   type Chat,
-  type Model,
+  type ModelConnector,
   type Msg,
   type Totals,
   type Version,
@@ -57,7 +57,7 @@ export function ChatView({
   onCreate: (id: string) => void
 }) {
   const [conversation, setConversation] = useState(initial.startsWith('new:') ? '' : initial)
-  const [selected, select] = useState(initial.startsWith('new:') ? initial.slice(4) : '')
+  const [selected, select] = useState(initial.startsWith('new:connector:') ? initial.slice(14) : '')
   const [text, setText] = useState('')
   const [pending, setPending] = useState('')
   const [partial, setPartial] = useState('')
@@ -67,15 +67,19 @@ export function ChatView({
   const [retry, setRetry] = useState<{ key: string; body: string }>()
   const controller = useRef<AbortController | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
-  const agents = useList<Agent>('agents')
-  const models = useList<Model>('model-profiles')
+  const agents = useList<AgentConnector>('connectors/agents', 15000)
+  const models = useList<ModelConnector>('connectors/models')
   const chats = useList<Chat>('conversations')
   const stored = chats.data?.find((c) => c.id === conversation)
-  const ready = agents.data?.filter((a) => a.currentVersionId) ?? []
-  const agentId = stored?.agentId || selected || ready[0]?.id
-  const agent = agents.data?.find((a) => a.id === agentId)
-  const versions = useList<Version>(agentId ? 'agents/' + agentId + '/versions' : '')
-  const version = versions.data?.find((v) => v.id === (stored?.agentVersionId || agent?.currentVersionId))
+  const ready = agents.data?.filter((a) => a.available) ?? []
+  const requested = initial.startsWith('new:') && !initial.startsWith('new:connector:') ? initial.slice(4) : ''
+  const connectorId = stored?.agentConnectorId || selected || (requested
+    ? ready.find(a => a.automatic && a.agentId === requested)?.id : ready[0]?.id)
+  const agent = agents.data?.find((a) => a.id === connectorId)
+  const unavailable = agent && !agent.enabled ? '连接器已停用'
+    : agent?.toolId && !agent.available ? '设备或 ACP 工具不可用' : ''
+  const versions = useList<Version>(agent?.agentId ? 'agents/' + agent.agentId + '/versions' : '')
+  const version = versions.data?.find((v) => v.id === (stored?.agentVersionId || agent?.agentVersionId))
   const path = 'conversations/' + conversation
   const messages = useList<Msg>(conversation ? path + '/messages' : '')
   const totals = useQuery({
@@ -87,7 +91,7 @@ export function ChatView({
   const history = messages.data || []
   const active = !!pending
   const empty = !history.length && !active
-  const hasAgent = !!ready.length
+  const hasAgent = !!conversation || !!ready.length
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' })
@@ -106,7 +110,7 @@ export function ChatView({
   }
   async function send(reuse = false) {
     const body = reuse ? retry?.body : text.trim()
-    if (!body || active || !agentId || controller.current) return
+    if (!body || active || !connectorId || !agent || unavailable || controller.current) return
     const key = reuse && retry ? retry.key : crypto.randomUUID()
     const abort = new AbortController()
     controller.current = abort
@@ -121,11 +125,11 @@ export function ChatView({
     try {
       if (!id) {
         const chat = await api<Chat>('conversations', {
-          body: { agentId, title: Array.from(body).slice(0, 48).join('') },
+          body: { agentConnectorId: connectorId, title: Array.from(body).slice(0, 48).join('') },
           signal: abort.signal,
         })
         id = chat.id
-        select(agentId)
+        select(connectorId)
         setConversation(id)
         onCreate(id)
       }
@@ -184,7 +188,7 @@ export function ChatView({
               <Select
                 aria-label="对话助手"
                 variant="borderless"
-                value={agentId}
+                value={connectorId}
                 onChange={select}
                 disabled={active}
                 options={ready.map((a) => ({ value: a.id, label: a.name }))}
@@ -232,9 +236,9 @@ export function ChatView({
                 <div className="steps">
                   {(
                     [
-                      ['models', Boxes, '连接模型', '添加提供商与模型配置', !!models.data?.length],
+                      ['models', Boxes, '连接模型', '创建模型连接器', !!models.data?.some((m) => m.available)],
                       ['agents', Bot, '发布 Agent', '编写指令并选择模型', false],
-                      ['tools', Wrench, '查看工具', '时间与搜索默认可用', false],
+                      ['agent-connectors', Wrench, 'Agent 连接器', '选择内置版本或本地 ACP 工具', false],
                     ] as const
                   ).map(([page, Icon, label, sub, ok]) => (
                     <button className="step" key={page} onClick={() => go(page)}>
@@ -338,8 +342,8 @@ export function ChatView({
             <div className="row">
               <span className="modelHint">
                 <Boxes size={15} />
-                {models.data?.find((m) => m.id === version?.configuration.modelProfileId)?.name ||
-                  '未选择模型'}
+                {unavailable || models.data?.find((m) => m.id === version?.configuration.modelConnectorId)?.name ||
+                  (agent?.toolId ? '本地 ACP · ' + agent.toolId : '未选择模型')}
               </span>
               {active ? (
                 <Button
@@ -362,7 +366,7 @@ export function ChatView({
                   shape="circle"
                   aria-label="发送消息"
                   icon={<ArrowUp size={21} />}
-                  disabled={!hasAgent || !text.trim()}
+                  disabled={!hasAgent || !connectorId || !agent || !!unavailable || !text.trim()}
                   onClick={() => send()}
                 />
               )}

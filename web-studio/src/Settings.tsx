@@ -1,77 +1,32 @@
 import { useState } from 'react'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
-import { ArrowRight, Boxes, Clock, Search, FlaskConical, KeyRound, Network, Plus } from 'lucide-react'
-import { api, refresh, useList, type Model, type Provider, type Tool } from './api'
+import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Switch, Spin, Tag } from 'antd'
+import { ArrowRight, Boxes, Clock, Search, FlaskConical, KeyRound, Plus } from 'lucide-react'
+import { api, refresh, useList, type ModelConnector, type Tool } from './api'
 import { Fail, Header, useAction } from './ui'
 import type { Go } from './Workspace'
 
 export function Models({ go }: { go: Go }) {
-  const providers = useList<Provider>('model-providers')
-  const models = useList<Model>('model-profiles')
+  const models = useList<ModelConnector>('connectors/models')
   const { busy, run } = useAction()
   const [modal, show] = useState('')
-  const [provider, setProvider] = useState('')
-  const [editingProvider, setEditingProvider] = useState<Provider>()
-  const [editingModel, setEditingModel] = useState<Model>()
+  const [editingModel, setEditingModel] = useState<ModelConnector>()
   const [passed, setPassed] = useState<string[]>([])
-  if (providers.isError) return <Fail query={providers} />
   if (models.isError) return <Fail query={models} />
-  if (!providers.data || !models.data) return <Spin />
-  const all = providers.data
-  const readyProviders = new Set(all.filter((p) => p.enabled && p.apiKeyConfigured).map((p) => p.id))
-  const createModel = (id: string) => {
-    setEditingModel(undefined)
-    setProvider(id)
-    show('model')
-  }
+  if (!models.data) return <Spin />
   return (
     <>
-      <Header title="模型管理" sub="管理 OpenAI 兼容服务，为助手选择推理模型。">
+      <Header title="模型连接器" sub="每个实例连接一个 OpenAI 兼容模型，可供多个 Agent 使用。">
         <Button
           type="primary"
           icon={<Plus size={17} />}
           onClick={() => {
-            setEditingProvider(undefined)
-            show('provider')
+            setEditingModel(undefined)
+            show('model')
           }}
         >
-          添加提供商
+          添加连接器
         </Button>
       </Header>
-      <h3>
-        提供商 <small>{all.length}</small>
-      </h3>
-      {!all.length ? (
-        <div className="panel empty">
-          <Network />
-          <h3>连接第一个模型服务</h3>
-          <p>先添加提供商，再创建模型配置。API Key 将加密保存。</p>
-        </div>
-      ) : (
-        <div className="cards">
-          {all.map((p) => (
-            <article key={p.id} className="panel">
-              <div className="row">
-                <b className="tile">
-                  <Network />
-                </b>
-                <div className="grow">
-                  <strong>{p.name}</strong>
-                  <p>{p.baseUrl}</p>
-                  {!p.apiKeyConfigured && <Tag color="orange">请补录 API Key</Tag>}
-                </div>
-                <Button onClick={() => { setEditingProvider(p); show('provider') }}>编辑</Button>
-              </div>
-              <Button block icon={<Plus size={15} />} disabled={!readyProviders.has(p.id)} onClick={() => createModel(p.id)}>
-                添加模型
-              </Button>
-            </article>
-          ))}
-        </div>
-      )}
-      <h3>
-        模型配置 <small>{models.data.length}</small>
-      </h3>
       <div className="panel list">
         {models.data.map((m) => (
           <div className="row item" key={m.id}>
@@ -81,22 +36,25 @@ export function Models({ go }: { go: Go }) {
             <div className="grow">
               <strong>{m.name}</strong>
               <p>
-                {all.find((p) => p.id === m.providerId)?.name} · {m.modelName} · {m.timeoutSeconds}s
+                {m.modelKey} · {m.baseUrl} · {m.timeoutSeconds}s
               </p>
             </div>
-            {passed.includes(m.id) && <Tag color="green">连接正常</Tag>}
+            {!m.enabled && <Tag>已停用</Tag>}
+            {!m.apiKeyConfigured && <Tag color="orange">请补录 API Key</Tag>}
+            {m.enabled && m.apiKeyConfigured && !m.available && <Tag color="orange">地址未获允许</Tag>}
+            {passed.includes(m.revisionId) && <Tag color="green">连接正常</Tag>}
             <Button onClick={() => { setEditingModel(m); show('model') }}>编辑</Button>
             <Popconfirm
-              disabled={!readyProviders.has(m.providerId)}
+              disabled={!m.available}
               title="向该模型发送测试请求？"
               description="将实际调用配置的模型，可能产生费用。"
               onConfirm={() =>
                 run(
                   m.id,
                   async () => {
-                    setPassed((prev) => prev.filter((i) => i !== m.id))
-                    await api('model-profiles/' + m.id + '/test', { body: {}, key: crypto.randomUUID() })
-                    setPassed((prev) => [...prev, m.id])
+                    setPassed((prev) => prev.filter((i) => i !== m.revisionId))
+                    await api('connectors/models/' + m.id + '/test', { body: {}, key: crypto.randomUUID() })
+                    setPassed((prev) => [...prev, m.revisionId])
                   },
                   '连接测试通过',
                 )
@@ -104,7 +62,7 @@ export function Models({ go }: { go: Go }) {
             >
               <Button
                 icon={<FlaskConical size={15} />}
-                disabled={!readyProviders.has(m.providerId)}
+                disabled={!m.available}
                 loading={busy === m.id}
               >
                 测试连接
@@ -112,7 +70,7 @@ export function Models({ go }: { go: Go }) {
             </Popconfirm>
           </div>
         ))}
-        {!models.data.length && <div className="empty">暂无模型配置</div>}
+        {!models.data.length && <div className="empty">添加连接器后，即可在 Agent 工作室选择模型。</div>}
       </div>
       {!!models.data.length && (
         <Button type="link" onClick={() => go('agents')}>
@@ -120,35 +78,33 @@ export function Models({ go }: { go: Go }) {
         </Button>
       )}
       <Modal
-        title={editingProvider ? '编辑提供商' : '添加提供商'}
-        open={modal === 'provider'}
-        onCancel={() => show('')}
+        title={editingModel ? '编辑连接器' : '添加连接器'}
+        open={modal === 'model'}
         footer={null}
         destroyOnHidden
+        onCancel={() => show('')}
       >
         <Form
-          name="provider"
+          name="model"
           layout="vertical"
-          initialValues={editingProvider ?? { baseUrl: 'https://api.openai.com/v1' }}
+          initialValues={editingModel ?? { baseUrl: 'https://api.openai.com/v1', enabled: true, timeoutSeconds: 30 }}
           onFinish={(body) =>
             run(
-              'provider',
+              'model',
               async () => {
-                const p = editingProvider
-                  ? await api<Provider>('model-providers/' + editingProvider.id, { method: 'PUT', body })
-                  : await api<Provider>('model-providers', { body })
-                await refresh('model-providers')
-                if (editingProvider) {
-                  setPassed([])
-                  show('')
-                } else createModel(p.id)
+                if (editingModel) {
+                  await api('connectors/models/' + editingModel.id, { method: 'PUT', body })
+                  setPassed((prev) => prev.filter((id) => id !== editingModel.revisionId))
+                } else await api('connectors/models', { body })
+                await refresh('connectors/models')
+                show('')
               },
-              editingProvider ? '提供商已保存' : '提供商已创建',
+              '连接器已保存',
             )
           }
         >
-          <Form.Item name="name" label="提供商名称" rules={[{ required: true, whitespace: true }]}>
-            <Input maxLength={80} placeholder="例如 DeepSeek" />
+          <Form.Item name="name" label="连接器名称" rules={[{ required: true, whitespace: true }]}>
+            <Input placeholder="例如 日常对话" maxLength={80} />
           </Form.Item>
           <Form.Item
             name="baseUrl"
@@ -162,53 +118,16 @@ export function Models({ go }: { go: Go }) {
             name="apiKey"
             label="API Key"
             dependencies={['baseUrl']}
-            extra={editingProvider?.apiKeyConfigured ? '留空保留原密钥。更改服务地址时请重新输入。' : '密钥加密保存，保存后无法查看。'}
+            extra={editingModel?.apiKeyConfigured ? '留空保留原密钥。更改服务地址时请重新输入。' : '密钥加密保存，保存后无法查看。'}
             rules={[({ getFieldValue }) => ({
-              required: !editingProvider?.apiKeyConfigured || getFieldValue('baseUrl') !== editingProvider.baseUrl,
+              required: !editingModel?.apiKeyConfigured || getFieldValue('baseUrl') !== editingModel.baseUrl,
               whitespace: true,
               message: '请输入 API Key',
             })]}
           >
             <Input.Password prefix={<KeyRound size={15} />} autoComplete="new-password" maxLength={4096} />
           </Form.Item>
-          <Button block type="primary" htmlType="submit" loading={busy === 'provider'}>
-            {editingProvider ? '保存提供商' : '保存并添加模型'}
-          </Button>
-        </Form>
-      </Modal>
-      <Modal
-        title={editingModel ? '编辑模型' : '添加模型'}
-        open={modal === 'model'}
-        footer={null}
-        destroyOnHidden
-        onCancel={() => show('')}
-      >
-        <Form
-          name="model"
-          layout="vertical"
-          initialValues={editingModel ?? { providerId: provider, timeoutSeconds: 30 }}
-          onFinish={(body) =>
-            run(
-              'model',
-              async () => {
-                if (editingModel) {
-                  await api('model-profiles/' + editingModel.id, { method: 'PUT', body })
-                  setPassed((prev) => prev.filter((id) => id !== editingModel.id))
-                } else await api('model-profiles', { body })
-                await refresh('model-profiles')
-                show('')
-              },
-              '模型已保存',
-            )
-          }
-        >
-          <Form.Item name="providerId" label="所属提供商" rules={[{ required: true }]}>
-            <Select options={all.map((p) => ({ value: p.id, label: p.name, disabled: !readyProviders.has(p.id) }))} />
-          </Form.Item>
-          <Form.Item name="name" label="配置名称" rules={[{ required: true, whitespace: true }]}>
-            <Input placeholder="例如 日常对话" maxLength={80} />
-          </Form.Item>
-          <Form.Item name="modelName" label="模型 ID" rules={[{ required: true, whitespace: true }]}>
+          <Form.Item name="modelKey" label="模型 ID" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={200} placeholder="例如 deepseek-chat" />
           </Form.Item>
           <div className="numbers">
@@ -222,8 +141,12 @@ export function Models({ go }: { go: Go }) {
               <InputNumber min={1} max={300} precision={0} />
             </Form.Item>
           </div>
+          <Form.Item name="enabled" label="启用" valuePropName="checked"
+            extra="已发布的 Agent 使用发布时的配置。修改后需重新发布 Agent 才会使用新配置。停用会阻止所有版本的新调用。">
+            <Switch />
+          </Form.Item>
           <Button block type="primary" htmlType="submit" loading={busy === 'model'}>
-            保存模型
+            保存连接器
           </Button>
         </Form>
       </Modal>

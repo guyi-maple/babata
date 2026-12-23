@@ -38,16 +38,16 @@ async function login(page: Page, name = 'studio') {
 async function seed(page: Page) {
   const api = await login(page)
   const name = '验收' + Date.now()
-  const provider = await api('model-providers', { name, baseUrl:'http://127.0.0.1:18999/v1', apiKey:'test-only-secret' })
-  const profile = await api('model-profiles',{ providerId:provider.id, name, modelName:'demo', maxTokens:512 })
+  const connector = await api('connectors/models',{ name, baseUrl:'http://127.0.0.1:18999/v1', apiKey:'test-only-secret', modelKey:'demo', maxTokens:512 })
   const agent = await api('agents', { name })
   const publish = async (instructions:string, version:number) => {
-    await api('agents/' + agent.id + '/draft', {modelProfileId:profile.id, instructions,
+    await api('agents/' + agent.id + '/draft', {modelConnectorId:connector.id, instructions,
       capabilityRefs:[]}, {version})
     return api('agents/' + agent.id + '/publish', {}, {version:version+1})
   }
   const first = await publish('原始指令',0)
-  const ref = 'agent:' + agent.id + '@' + first.id
+  const instance = await api('connectors/agents', {name: '固定-' + name, implementation: 'builtin', agentVersionId: first.id})
+  const ref = 'agent-connector:' + instance.id + '@1'
   return {api, name, agent, ref, publish}
 }
 
@@ -55,11 +55,26 @@ test('任务中心 · 手动、定时、刷新恢复、工具调用和越权拒�
   const {api,name,agent} = await seed(page)
   await page.reload()
   const click = (label:string) => button(page,label).click()
+  await click('Agent 连接器')
+  await click('添加 Agent 连接器')
+  const modal = page.getByRole('dialog')
+  const pinned = '指定版本-' + agent.id
+  await modal.getByLabel('连接器名称').fill(pinned)
+  await modal.getByLabel('内置 Agent', {exact:true}).click()
+  await page.locator('.ant-select-item-option').filter({hasText:name}).click()
+  await modal.getByLabel('发布版本').click()
+  await page.locator('.ant-select-item-option').filter({hasText:'V1'}).click()
+  await click('创建连接器')
+  const instance = page.locator('.row.item').filter({hasText:pinned})
+  await instance.getByRole('button', {name:/停\s*用/}).click()
+  await expect(instance.getByRole('button', {name:/对\s*话/})).toBeDisabled()
+  await instance.getByRole('button', {name:/启\s*用/}).click()
+  await expect(instance.getByRole('button', {name:/对\s*话/})).toBeEnabled()
   await click('任务中心')
   await click('新建任务')
   await page.getByLabel('任务目标').fill('浏览器任务'+name)
   await page.getByLabel('执行 Agent').click()
-  await page.locator('.ant-select-item-option').filter({hasText:name}).click()
+  await page.locator('.ant-select-item-option').filter({hasText:pinned}).click()
   await click('创建任务')
   await page.getByLabel('本次输入').fill('演示时间工具')
   await click('立即运行')
@@ -227,7 +242,7 @@ test('受控重试保留历史，超时发布对账后只调用一次', async ({
   await click('新建任务')
   await page.getByLabel('任务目标').fill('失败'+name)
   await page.getByLabel('执行 Agent').click()
-  await page.locator('.ant-select-item-option').filter({hasText:name}).click()
+  await page.locator('.ant-select-item-option').filter({hasText:name}).filter({hasNotText:'固定-'}).click()
   await page.getByLabel('每次运行 Token 上限').fill('1')
   await click('创建任务')
   await page.getByLabel('本次输入').fill('模拟正文')

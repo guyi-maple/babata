@@ -65,3 +65,12 @@ databaseChangeLog:
   - include:
       file: changes/022-device-sites.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/023-model-connectors.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/024-agent-connectors.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/025-step-clock.sql
+      relativeToChangelogFile: true

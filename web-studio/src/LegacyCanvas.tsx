@@ -7,7 +7,7 @@ import {
   type WorkflowNodeProps,
 } from '@flowgram.ai/free-layout-editor'
 import '@flowgram.ai/free-layout-editor/index.css'
-import { useList, type Agent } from './api'
+import { useList, type AgentConnector } from './api'
 import { useAction } from './ui'
 import { workflowEntry } from './workflowEntry.ts'
 
@@ -51,7 +51,7 @@ export function LegacyCanvas({
 }) {
   const [original] = useState(() => ({ ...source, entry: workflowEntry(source) }))
   useImperativeHandle(ref, () => ({ read }))
-  const agents = useList<Agent>('agents')
+  const agents = useList<AgentConnector>('connectors/agents')
   const [graph, setGraph] = useState(original)
   const [selected, select] = useState(original.entry)
   const [epoch, reset] = useState(0)
@@ -63,8 +63,8 @@ export function LegacyCanvas({
     { label: '视频 · FFmpeg', value: 'video.compose@1' },
     { label: '浮雕 · Blender', value: 'blender.model@1' },
     ...(agents.data || [])
-      .filter((a) => a.currentVersionId)
-      .map((a) => ({ label: a.name, value: 'agent:' + a.id + '@' + a.currentVersionId })),
+      .filter((a) => a.available)
+      .map((a) => ({ label: a.name, value: 'agent-connector:' + a.id + '@1' })),
   ]
   function load(source: Graph, id?: string) {
     // 旧草稿可能仍引用已删除的模板节点，重开时同步修正入口与选中项。
@@ -161,7 +161,7 @@ export function LegacyCanvas({
               options={options}
               onChange={(ref) =>
                 run('edit', async () => {
-                  const key = ref.startsWith('agent:')
+                  const key = ref.startsWith('agent-connector:')
                     ? 'text'
                     : ref.startsWith('comfy')
                       ? 'prompt'

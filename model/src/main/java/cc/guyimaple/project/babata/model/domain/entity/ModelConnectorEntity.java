@@ -6,26 +6,18 @@ import jakarta.persistence.*;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
-/** 映射 model_profile 表，保存模型参数和提供方引用。 */
+/** 映射 model_connector 表，保存实例状态及当前修订指针。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity
 @EntityListeners(AuditListener.class)
-@Table(name = "model_profile")
-public class ModelProfileEntity extends SuperEntity {
+@Table(name = "model_connector")
+public class ModelConnectorEntity extends SuperEntity {
     private Long ownerId;
 
-    private Long providerId;
+    private Long revisionId;
 
     private String name;
-
-    private String modelName;
-
-    private Double temperature;
-
-    private Integer maxTokens;
-
-    private int timeoutSeconds;
 
     private boolean enabled = true;
 

@@ -250,7 +250,7 @@ public final class PlanCompiler {
 
     private static String agent(Map<String, Object> raw) {
         var ref = string(raw, "ref");
-        require(ref.matches("agent:[1-9][0-9]{0,18}@[1-9][0-9]{0,18}"));
+        require(ref.matches("agent:[1-9][0-9]{0,18}@[1-9][0-9]{0,18}|agent-connector:[1-9][0-9]{0,18}@1"));
         return ref;
     }
 

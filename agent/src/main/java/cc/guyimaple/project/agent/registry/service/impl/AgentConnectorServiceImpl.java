@@ -1,0 +1,141 @@
+package cc.guyimaple.project.agent.registry.service.impl;
+
+import cc.guyimaple.project.agent.domain.entity.AgentConnectorEntity;
+import cc.guyimaple.project.agent.domain.repository.*;
+import cc.guyimaple.project.agent.registry.service.*;
+import cc.guyimaple.project.babata.common.OffsetPage;
+import cc.guyimaple.project.babata.domain.*;
+import cc.guyimaple.project.babata.security.service.OwnerContext;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.annotation.Transactional;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/** 组合内置运行时与可选的设备适配器。没有设备网关的进程拒绝本地调度。 */
+@RequiredArgsConstructor
+public class AgentConnectorServiceImpl implements AgentConnectorService {
+    private final AgentConnectorRepository instances;
+    private final AgentDefinitionRepository definitions;
+    private final AgentVersionRepository versions;
+    private final AgentRegistry registry;
+    private final RunService runtime;
+    private final ObjectProvider<AcpDeviceConnector> devices;
+    private final OwnerContext owners;
+
+    /** 批量匹配当前发布指针，历史自动实例仅作回显，显式创建的实例可固定旧版本。 */
+    @Override
+    @Transactional(readOnly = true)
+    public List<AgentConnectorView> list(int limit, int offset) {
+        var owner = owners.currentId();
+        var page = instances.findByOwnerIdOrderByCreateAtAscId(owner, new OffsetPage(limit, offset));
+        var ids = page.stream().filter(AgentConnectorEntity::isAutomatic)
+                .map(AgentConnectorEntity::getAgentId).collect(Collectors.toSet());
+        var current = new HashMap<Long, Long>();
+        if (!ids.isEmpty()) definitions.findAllById(ids).forEach(d -> current.put(d.getId(), d.getCurrentVersionId()));
+        var online = page.stream().anyMatch(c -> c.getDeviceConnectorId() != null) ? tools() : List.<AcpTool>of();
+        return page.stream().map(c -> view(c, c.getDeviceConnectorId() != null
+                ? supports(online, c.getDeviceConnectorId(), c.getToolId())
+                : !c.isAutomatic() || c.getAgentVersionId().equals(current.get(c.getAgentId())))).toList();
+    }
+
+    private AgentConnectorView view(AgentConnectorEntity c, boolean ready) {
+        return new AgentConnectorView(c.getId(), c.getName(), c.getImplementation(), c.getAgentId(), c.getAgentVersionId(),
+                c.getDeviceConnectorId(), c.getToolId(), c.isAutomatic(), c.isEnabled(), c.isEnabled() && ready);
+    }
+
+    private boolean supports(List<AcpTool> tools, long id, String tool) {
+        return tools.stream().anyMatch(t -> t.deviceId() == id && t.toolId().equals(tool));
+    }
+
+    /** 仅返回当前账户在线设备显式声明的 ACP 工具。 */
+    @Override
+    public List<AcpTool> tools() {
+        var gateway = devices.getIfAvailable();
+        return gateway == null ? List.of() : gateway.tools(owners.currentId());
+    }
+
+    /** 在账户内解析目标后创建不可重定向的实例。 */
+    @Override
+    @Transactional
+    public AgentConnectorView create(AgentConnectorInput input) {
+        var owner = owners.currentId();
+        if (input.name() == null || input.name().isBlank() || input.name().length() > 160)
+            throw new IllegalArgumentException();
+        var name = input.name().strip();
+        if ("builtin".equals(input.implementation()) && input.agentVersionId() != null
+                && input.deviceConnectorId() == null && input.toolId() == null) {
+            var version = versions.findById(input.agentVersionId()).filter(v -> owner.equals(v.getOwnerId())).orElseThrow();
+            return view(instances.save(AgentConnectorEntity.builtin(version, name, false)), true);
+        }
+        if (!"local-acp".equals(input.implementation()) || input.agentVersionId() != null
+                || input.deviceConnectorId() == null || input.toolId() == null) throw new IllegalArgumentException();
+        if (!supports(tools(), input.deviceConnectorId(), input.toolId())) throw new NoSuchElementException();
+        var row = new AgentConnectorEntity();
+        row.setOwnerId(owner);
+        row.setName(name);
+        row.setImplementation("local-acp");
+        row.setDeviceConnectorId(input.deviceConnectorId());
+        row.setToolId(input.toolId());
+        return view(instances.save(row), true);
+    }
+
+    /** 停用后保留历史引用，禁止后续启动。 */
+    @Override
+    @Transactional
+    public AgentConnectorView enable(Long id, boolean enabled) {
+        var row = instances.findByOwnerIdAndId(owners.currentId(), id).orElseThrow();
+        row.setEnabled(enabled);
+        return view(row, row.getDeviceConnectorId() == null || supports(tools(), row.getDeviceConnectorId(), row.getToolId()));
+    }
+
+    /** 匹配在线工具，不允许在目标失效时改投其他设备。 */
+    @Override
+    public AgentConnectorView select(Long id) {
+        var row = instances.findByOwnerIdAndId(owners.currentId(), id).filter(AgentConnectorEntity::isEnabled).orElseThrow();
+        if (row.getDeviceConnectorId() != null && !supports(tools(), row.getDeviceConnectorId(), row.getToolId()))
+            throw new NoSuchElementException();
+        return view(row, true);
+    }
+
+    /** 兼容历史会话及编排中按智能体和版本选择的请求。 */
+    @Override
+    public AgentConnectorView legacy(Long agentId, Long versionId) {
+        var selected = registry.select(agentId, versionId);
+        var row = instances.findByOwnerIdAndAgentVersionIdAndAutomaticTrue(owners.currentId(), selected.versionId())
+                .filter(AgentConnectorEntity::isEnabled).orElseThrow();
+        return view(row, true);
+    }
+
+    /** 按账户查找本机设备运行，其他交互与调试运行沿用原注册表。 */
+    @Override
+    public void cancel(UUID id) {
+        var gateway = devices.getIfAvailable();
+        if (gateway == null || !gateway.cancel(new RunIdentificationRef(owners.currentId(), id))) runtime.cancel(id);
+    }
+
+    /** 解析运行时依赖，设备通道仅在本地实现中使用。 */
+    @Override
+    public AgentConnector resolve(Long id) {
+        var row = instances.findByOwnerIdAndId(owners.currentId(), id).filter(AgentConnectorEntity::isEnabled).orElseThrow();
+        if (row.getDeviceConnectorId() != null) {
+            var gateway = Optional.ofNullable(devices.getIfAvailable()).orElseThrow();
+            return gateway.bind(row.getOwnerId(), row.getDeviceConnectorId(), row.getToolId());
+        }
+        var handle = runtime.resolve(new AgentVersionRef(row.getOwnerId(), row.getAgentId(), row.getAgentVersionId()));
+        return new AgentConnector() {
+            /** 向内置运行时提交已固定的发布版本。 */
+            public RunHandle start(AgentInput input, RunContext context) {
+                return runtime.start(handle, input, context);
+            }
+            /** 按账户取消内置运行。 */
+            public void cancel(RunHandle run) {
+                runtime.cancel(run);
+            }
+            /** 交由内置实现校验检查点。 */
+            public RunHandle resume(RunIdentificationRef run, ResumeInput input, RunContext context) {
+                return runtime.resume(handle, run, input, context);
+            }
+        };
+    }
+}

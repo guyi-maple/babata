@@ -9,7 +9,7 @@ import {
   useList,
   type Agent,
   type Config,
-  type Model,
+  type ModelConnector,
   type Version,
 } from './api'
 import { Fail, Header, time, useAction } from './ui'
@@ -24,7 +24,7 @@ export function Agents({ go }: { go: Go }) {
   if (agents.isError) return <Fail query={agents} />
   return (
     <>
-      <Header title="Agent 工作室" sub="选择模型和工具，编写指令，发布你的专属助手。">
+      <Header title="Agent 工作室" sub="选择模型连接器和工具，编写指令，发布你的专属助手。">
         <Button type="primary" icon={<Plus size={16} />} onClick={() => create(true)}>
           创建 Agent
         </Button>
@@ -102,7 +102,8 @@ export function Agents({ go }: { go: Go }) {
 
 function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => void }) {
   const path = 'agents/' + initial.id
-  const models = useList<Model>('model-profiles')
+  const models = useList<ModelConnector>('connectors/models')
+  const available = models.data?.filter((m) => m.available) ?? []
   const versions = useList<Version>(path + '/versions')
   const [rev, bump] = useState(0)
   const state = useQuery({
@@ -125,12 +126,15 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
   const agent = state.data?.agent || initial
   const current = versions.data?.find((v) => v.id === agent.currentVersionId)
   const config = state.data?.draft || current?.configuration
+  const selected = models.data?.find((m) => m.id === config?.modelConnectorId)
+  const changed = current && selected?.id === current.configuration.modelConnectorId &&
+    selected?.revisionId !== current.modelRevisionId
   const error = [models, versions, state].find((q) => q.isError)
   const reload = async () => {
     mark(false)
     setAnswer(undefined)
     choose(undefined)
-    await refresh('agents', path + '/versions')
+    await refresh('agents', 'connectors/agents', path + '/versions')
     bump((n) => n + 1)
   }
   const save = async () => {
@@ -158,10 +162,10 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
             ]}
           />
           <div hidden={tab !== 'draft'}>
-            {!models.data.length ? (
+            {!available.length ? (
               <Alert
-                title="需要先创建模型配置"
-                action={<Button onClick={() => go('models')}>模型管理</Button>}
+                title="需要先创建并启用模型连接器"
+                action={<Button onClick={() => go('models')}>模型连接器</Button>}
               />
             ) : (
               <Form
@@ -169,15 +173,16 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                 key={rev}
                 preserve={false}
                 layout="vertical"
-                initialValues={config || { modelProfileId: models.data[0]?.id, capabilityRefs: [] }}
+                initialValues={config || { modelConnectorId: available[0]?.id, capabilityRefs: [] }}
                 onValuesChange={() => mark(true)}
               >
-                <Form.Item label="模型配置" name="modelProfileId" rules={[{ required: true }]}>
+                {changed && <Alert type="info" title="连接器配置已更新，重新发布后生效。" />}
+                <Form.Item label="模型连接器" name="modelConnectorId" rules={[{ required: true }]}>
                   <Select
                     options={models.data.map((m) => ({
                       value: m.id,
-                      label: m.name + ' · ' + m.modelName,
-                      disabled: !m.enabled,
+                      label: m.name + ' · ' + m.modelKey,
+                      disabled: !m.available,
                     }))}
                   />
                 </Form.Item>
@@ -207,12 +212,12 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                   </Button>
                   <Button
                     type="primary"
-                    disabled={!!busy || (!dirty && !agent.hasDraft)}
+                    disabled={!!busy || (!dirty && !agent.hasDraft && !changed)}
                     onClick={() =>
                       run(
                         'publish',
                         async () => {
-                          const latest = dirty ? await save() : agent
+                          const latest = dirty || !agent.hasDraft ? await save() : agent
                           try {
                             await api(path + '/publish', { body: {}, revision: latest.version })
                           } finally {
@@ -245,7 +250,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                     {v.id === agent.currentVersionId && <Tag color="green">当前版本</Tag>}
                     <p>
                       {time(v.publishedAt)} ·{' '}
-                      {models.data?.find((m) => m.id === v.configuration.modelProfileId)?.name}
+                      {models.data?.find((m) => m.id === v.configuration.modelConnectorId)?.name}
                     </p>
                     <details>
                       <summary>查看指令</summary>

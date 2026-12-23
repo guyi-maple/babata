@@ -9,7 +9,7 @@ import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.checkpoint.CheckpointStore;
 import java.util.function.Supplier;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 import org.springframework.ai.tool.ToolCallback;
 
 import java.util.List;
@@ -19,11 +19,11 @@ import java.util.function.Function;
 @RequiredArgsConstructor
 public final class ChatClientAgentFactory implements AgentFactory {
     private final Supplier<CheckpointStore> checkpoints;
-    private final Function<Long, ChatModel> models;
+    private final Function<Long, ModelConnector> models;
     private final Supplier<List<ToolCallback>> tools;
 
     /** 交互运行沿用无持久检查点的工厂。 */
-    public ChatClientAgentFactory(Function<Long, ChatModel> models, Supplier<List<ToolCallback>> tools) {
+    public ChatClientAgentFactory(Function<Long, ModelConnector> models, Supplier<List<ToolCallback>> tools) {
         this(() -> null, models, tools);
     }
 
@@ -37,7 +37,7 @@ public final class ChatClientAgentFactory implements AgentFactory {
     @Override
     public ChatAgentHandle build(ResolvedAgentDefinition definition) {
         if (!supports(definition.kind())) throw new IllegalArgumentException("Unsupported agent kind");
-        var client = ChatClient.builder(models.apply(definition.modelProfileId()));
+        var client = ChatClient.builder(models.apply(definition.modelRevisionId()));
         // 所有版本从当前账户动态获取工具，不读取历史工具选择。
         var callbacks = tools.get();
         if (!callbacks.isEmpty()) client.defaultTools(callbacks.toArray());

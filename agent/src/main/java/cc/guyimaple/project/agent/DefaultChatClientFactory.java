@@ -2,7 +2,7 @@ package cc.guyimaple.project.agent;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.session.compaction.TurnCountTrigger;
@@ -28,14 +28,14 @@ public class DefaultChatClientFactory implements ChatClientFactory {
     /** 解析模型键，找不到模型时拒绝创建客户端。 */
     @Override
     public ChatClient.Builder create(String modelKey, String conversationId) {
-        ChatModel model = Optional.ofNullable(this.factory.get(modelKey))
+        ModelConnector model = Optional.ofNullable(this.factory.get(modelKey))
                 .orElseThrow(() -> new RuntimeException("chat model not found"));
         return this.create(model, conversationId);
     }
 
     /** 注册会话顾问并将压缩窗口限制在最近十轮。 */
     @Override
-    public ChatClient.Builder create(ChatModel model, String conversationId) {
+    public ChatClient.Builder create(ModelConnector model, String conversationId) {
         var client = ChatClient.builder(model);
         if (!tools.isEmpty()) client.defaultTools(tools.toArray());
         return client

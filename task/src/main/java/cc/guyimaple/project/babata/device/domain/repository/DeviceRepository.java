@@ -6,6 +6,9 @@ import java.util.*;
 
 /** 查询和保存账户设备与独立的认证凭据摘要。 */
 public interface DeviceRepository extends JpaRepository<DeviceEntity, Long> {
+    /** 按账户查找设备并读取当前认证连接。 */
+    Optional<DeviceEntity> findByOwnerIdAndId(Long owner, Long id);
+
     /** 锁定当前账户设备。 */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<DeviceEntity> findLockedByOwnerIdAndId(Long owner, Long id);

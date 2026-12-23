@@ -2,6 +2,12 @@ package cc.guyimaple.project.application;
 
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
+import cc.guyimaple.project.agent.domain.entity.AgentDraftEntity;
+import cc.guyimaple.project.agent.domain.entity.AgentConnectorEntity;
+import cc.guyimaple.project.babata.conversation.domain.entity.ConversationEntity;
+import cc.guyimaple.project.agent.domain.entity.AgentVersionEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelConnectorEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelRevisionEntity;
 import jakarta.persistence.PersistenceConfiguration;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
@@ -13,7 +19,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 用上一版真实表结构验证新增手动触发能力后仍可读取历史运行。 */
+/** 验证旧任务、模型配置及已发布智能体升级后仍保留原有引用。 */
 class TaskMigrationTest {
     @Test
     void upgrades009WithoutChangingCompletedRuns() throws Exception {
@@ -46,12 +52,20 @@ class TaskMigrationTest {
                 }
                 db.update(p3,contexts,labels);
                 assertEquals("018-meetings",db.listUnrunChangeSets(contexts,labels).getFirst().getId());
+                // 加密凭据列已存在，一个提供商下的两个模型分别绑定发布版本和草稿。
+                try (var models = new Liquibase("db/legacy-models.sql", resources,
+                        new JdbcConnection(postgres.createConnection("")))) {
+                    models.update(contexts, labels);
+                }
                 db.update(contexts, labels);
                 db.update(contexts, labels);
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }
             try (var factory = new PersistenceConfiguration("legacy-task")
                     .managedClass(TaskRunEntity.class)
+                    .managedClass(ModelConnectorEntity.class).managedClass(ModelRevisionEntity.class)
+                    .managedClass(AgentVersionEntity.class)
+                    .managedClass(AgentConnectorEntity.class).managedClass(ConversationEntity.class).managedClass(AgentDraftEntity.class)
                     .property(PersistenceConfiguration.JDBC_URL, postgres.getJdbcUrl())
                     .property(PersistenceConfiguration.JDBC_USER, postgres.getUsername())
                     .property(PersistenceConfiguration.JDBC_PASSWORD, postgres.getPassword())
@@ -63,6 +77,30 @@ class TaskMigrationTest {
                 assertEquals(ExecutionState.SUCCEEDED, run.getState());
                 assertEquals("mock@1", run.getVersionSnapshot().get("executor"));
                 assertNull(run.getRequestHash());
+                factory.runInTransaction(em -> {
+                    var version = em.find(AgentVersionEntity.class, 701L);
+                    var conversation = em.find(ConversationEntity.class, 801L);
+                    var connector = em.find(AgentConnectorEntity.class, conversation.getAgentConnectorId());
+                    assertTrue(connector.isAutomatic());
+                    assertEquals(version.getId(), connector.getAgentVersionId());
+                    assertEquals(version.getAgentId(), connector.getAgentId());
+                    var draft = em.find(AgentDraftEntity.class, 702L);
+                    assertEquals(501L, version.getModelConnectorId());
+                    assertEquals(502L, draft.getModelConnectorId());
+                    var first = em.find(ModelConnectorEntity.class, version.getModelConnectorId());
+                    var second = em.find(ModelConnectorEntity.class, draft.getModelConnectorId());
+                    assertTrue(first.isEnabled());
+                    assertFalse(second.isEnabled());
+                    assertEquals(first.getRevisionId(), version.getModelRevisionId());
+                    var a = em.find(ModelRevisionEntity.class, first.getRevisionId());
+                    var b = em.find(ModelRevisionEntity.class, second.getRevisionId());
+                    assertEquals("model-a", a.getModelKey());
+                    assertEquals("model-b", b.getModelKey());
+                    assertEquals("opaque-test-ciphertext", a.getApiKeyCiphertext());
+                    assertEquals(a.getApiKeyCiphertext(), b.getApiKeyCiphertext());
+                    assertEquals(3L, a.getLegacyProviderVersion());
+                    assertEquals(4L, a.getLegacyProfileVersion());
+                });
             }
         }
     }

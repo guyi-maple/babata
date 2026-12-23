@@ -41,7 +41,7 @@ public class DeviceTools {
     @EventListener
     public void discover(InteractiveTools event) {
         var rows = capabilities.findByOwnerId(event.owner()).stream()
-                .filter(c -> c.isDeclared()).toList();
+                .filter(c -> c.isDeclared() && !c.getScope().startsWith("acp.")).toList();
         if (rows.isEmpty()) return;
         var online = devices.findByOwnerIdOrderById(event.owner()).stream()
                 .filter(d -> !d.isRevoked() && d.getSessionId() != null && d.getExpiresAt().isAfter(clock.instant())

@@ -4,7 +4,26 @@
 
 ## 能力上报与工具映射
 
-配对只建立设备身份。客户端通过 HELLO 上报版本化能力列表，后续 CAPABILITIES_UPDATED 全量替换。列表最多 16 项，允许为空。当前账户的所有 Agent 自动获得在线设备声明的全部能力。撤下能力后停止投递，重新上报后自动恢复。Liquibase 021 将唯一约束改为设备与能力的组合。
+配对只建立设备身份。客户端通过 HELLO 上报版本化能力列表，后续 CAPABILITIES_UPDATED 全量替换。列表最多 16 项，允许为空。当前账户的内置 Agent 自动获得在线设备声明的普通工具。撤下能力后停止投递，重新上报后自动恢复。Liquibase 021 将唯一约束改为设备与能力的组合。
+
+## 本地 ACP Agent
+
+先在电脑上安装并登录支持 [ACP](https://agentclientprotocol.com/protocol/prompt-turn) 的工具。将允许调用的程序写入本机 JSON 文件，按实际启动方式修改绝对路径和参数。工具 ID 需匹配 `[a-z][a-z0-9_-]{0,47}`。
+
+```json
+{"coding":{"command":"/absolute/path/to/agent","args":["--acp"],"cwd":"/absolute/path/to/workspace"}}
+```
+
+```bash
+cd clients/desktop-worker
+go run . -server http://127.0.0.1:8080 -acp-only -acp /absolute/path/to/tools.json
+```
+
+1. 按终端提示完成配对。同时使用浏览器时去掉 `-acp-only` 并安装浏览器依赖。
+2. Worker 主动连接平台并上报 `acp.coding@1`。在「Agent 连接器」选择「添加 Agent 连接器」→「本地 ACP」，选择对应电脑及 coding。设备列表来自 GET `/api/v1/connectors/devices`，工具列表来自 GET `/api/v1/connectors/devices/{id}/acp-tools`。
+3. 从实例进入对话。每轮以新进程和新会话执行，随请求传入历史上下文。每台设备同时执行一个 ACP 请求。平台用 ACP_CALL 下发，Worker 按序返回 ACP_EVENT，取消使用 ACP_CANCEL。设备断线时请先核对本机结果再决定是否重试。
+
+程序、参数和工作目录由本机配置决定。工具以 Worker 的系统权限运行，工作目录不提供沙箱隔离。只登记可信程序并使用最小权限账户。Worker 拒绝交互式权限请求。提示词、历史和回复会经过平台与所选设备，工具还可能使用自身配置的模型服务。
 
 ## 网站规则与同步
 

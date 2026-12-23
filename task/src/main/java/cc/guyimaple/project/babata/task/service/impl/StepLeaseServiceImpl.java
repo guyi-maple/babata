@@ -83,7 +83,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
             } else {
                 prior.setStatus(FAILED);
                 prior.setError("LEASE_EXPIRED");
-                if (!safe(run)) {
+                if (!safe(run, step)) {
                     move(run, step, WAITING_EVENT, "RECONCILE");
                 } else if (step.getAttemptNo() >= limits.maxAttempts()) {
                     move(run, step, FAILED, "LEASE_EXPIRED");
@@ -105,7 +105,11 @@ public class StepLeaseServiceImpl implements StepLeaseService {
         entities.clear();
     }
 
-    private static boolean safe(TaskRunEntity run) {
+    private static boolean safe(TaskRunEntity run, TaskStepEntity step) {
+        // 本地工具可能已经产生外部效果。即便团队未声明其他能力，也不能自动重放。
+        var snapshot = run.getGraphReady() == null ? run.getVersionSnapshot() : step.getInput();
+        if (snapshot.get("model") instanceof Map<?, ?> model && Boolean.TRUE.equals(model.get("localAcp")))
+            return false;
         return run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs
                 && refs.stream().allMatch(ref -> BuiltinTools.implicit(ref) || "mock.write@1".equals(ref));
     }
@@ -120,7 +124,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
 
     private boolean retry(TaskRunEntity run, TaskStepEntity step, String reason, Instant now) {
         if (reason == null || !Set.of("NETWORK", "TIMEOUT", "THROTTLED").contains(reason)
-                || !safe(run) || step.getAttemptNo() >= limits.maxAttempts()) return false;
+                || !safe(run, step) || step.getAttemptNo() >= limits.maxAttempts()) return false;
         // 在指数退避上限的后半区间随机取值，下一次不得跨越原始截止时间。
         long ceiling = Math.min(60000L, 1000L << Math.min(step.getAttemptNo() - 1, 6));
         var due = now.plusMillis(ThreadLocalRandom.current().nextLong(ceiling / 2, ceiling + 1));

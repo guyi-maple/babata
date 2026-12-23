@@ -9,7 +9,7 @@ import cc.guyimaple.project.agent.domain.repository.AgentRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -29,7 +29,7 @@ class AgentConversationTest {
     @Test
     void replaysOnlyTurnsFromTheSameConversation() {
         List<List<String>> inputs = new ArrayList<>();
-        ChatModel model = new ChatModel() {
+        ModelConnector model = new ModelConnector() {
             /** 记录模型收到的历史并按调用顺序生成回复。 */
             @Override
             public ChatResponse call(Prompt prompt) {

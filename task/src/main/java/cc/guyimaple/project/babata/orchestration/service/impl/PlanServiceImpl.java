@@ -4,11 +4,11 @@ import cc.guyimaple.project.babata.capability.service.PlanCall;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.OffsetPage;
 import cc.guyimaple.project.agent.domain.entity.AgentVersionEntity;
-import cc.guyimaple.project.babata.model.domain.entity.ModelProfileEntity;
-import cc.guyimaple.project.babata.model.domain.entity.ModelProviderEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelConnectorEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelRevisionEntity;
 import cc.guyimaple.project.agent.domain.repository.AgentVersionRepository;
-import cc.guyimaple.project.babata.model.domain.repository.ModelProfileRepository;
-import cc.guyimaple.project.babata.model.domain.repository.ModelProviderRepository;
+import cc.guyimaple.project.babata.model.domain.repository.ModelConnectorRepository;
+import cc.guyimaple.project.babata.model.domain.repository.ModelRevisionRepository;
 import cc.guyimaple.project.babata.domain.task.*;
 import cc.guyimaple.project.babata.task.service.PlanService;
 import cc.guyimaple.project.babata.orchestration.*;
@@ -45,9 +45,10 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     private final TaskRepository tasks;
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
+    private final cc.guyimaple.project.agent.domain.repository.AgentConnectorRepository instances;
     private final AgentVersionRepository agents;
-    private final ModelProfileRepository profiles;
-    private final ModelProviderRepository providers;
+    private final ModelConnectorRepository connectors;
+    private final ModelRevisionRepository revisions;
     private final CapabilityDispatcher capabilities;
 
     /** 静态图、动态计划与团队共享持久 DAG 执行器。 */
@@ -273,26 +274,52 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         if ("teams".equals(kind) && allow.contains("mock.write@1"))
             throw new AccessDeniedException("Read-only delegation");
         // 每一层去重后批量读取，所有节点共享同一份版本和模型查询结果。
-        var ids = plan.stream().filter(n -> "AGENT".equals(n.get("type")))
-                .map(n -> Long.valueOf(n.get("ref").toString().split("@")[1])).collect(Collectors.toSet());
-        if (ids.isEmpty()) return plan;
-        var members = agents.findAllById(ids).stream().filter(a -> owner.equals(a.getOwnerId()))
-                .collect(Collectors.toMap(a -> "agent:" + a.getAgentId() + "@" + a.getId(), Function.identity()));
-        if (members.size() != ids.size()) throw new NoSuchElementException();
-        var modelIds = members.values().stream().map(AgentVersionEntity::getModelProfileId).collect(Collectors.toSet());
-        var models = profiles.findAllById(modelIds).stream().filter(m -> owner.equals(m.getOwnerId()) && m.isEnabled())
-                .collect(Collectors.toMap(ModelProfileEntity::getId, Function.identity()));
+        var refs = plan.stream().filter(n -> "AGENT".equals(n.get("type")))
+                .map(n -> n.get("ref").toString()).collect(Collectors.toSet());
+        if (refs.isEmpty()) return plan;
+        var instanceIds = refs.stream().filter(r -> r.startsWith("agent-connector:"))
+                .map(r -> Long.valueOf(r.substring("agent-connector:".length(), r.indexOf('@')))).collect(Collectors.toSet());
+        var targets = new HashMap<String,Long>();
+        if (!instanceIds.isEmpty()) {
+            for (var c : instances.findAllById(instanceIds)) {
+                if (!owner.equals(c.getOwnerId()) || !c.isEnabled()) throw new NoSuchElementException();
+                targets.put("agent-connector:" + c.getId() + "@1", c.getAgentVersionId());
+            }
+            if (targets.size() != instanceIds.size()) throw new NoSuchElementException();
+        }
+        var ids = refs.stream().filter(r -> r.startsWith("agent:")).map(r -> Long.valueOf(r.split("@")[1]))
+                .collect(Collectors.toSet());
+        targets.values().stream().filter(Objects::nonNull).forEach(ids::add);
+        var members = new HashMap<String,AgentVersionEntity>();
+        if (!ids.isEmpty()) {
+            var byId = agents.findAllById(ids).stream().filter(a -> owner.equals(a.getOwnerId()))
+                    .collect(Collectors.toMap(AgentVersionEntity::getId, Function.identity()));
+            if (byId.size() != ids.size()) throw new NoSuchElementException();
+            byId.values().forEach(a -> members.put("agent:" + a.getAgentId() + "@" + a.getId(), a));
+            targets.forEach((ref, version) -> { if (version != null) members.put(ref, byId.get(version)); });
+        }
+        var modelIds = members.values().stream().map(AgentVersionEntity::getModelConnectorId).collect(Collectors.toSet());
+        var models = (modelIds.isEmpty() ? List.<ModelConnectorEntity>of() : connectors.findAllById(modelIds)).stream().filter(m -> owner.equals(m.getOwnerId()) && m.isEnabled())
+                .collect(Collectors.toMap(ModelConnectorEntity::getId, Function.identity()));
         if (models.size() != modelIds.size()) throw new TaskConflict();
-        var providerIds = models.values().stream().map(ModelProfileEntity::getProviderId).collect(Collectors.toSet());
-        var sources = providers.findAllById(providerIds).stream().filter(p -> owner.equals(p.getOwnerId()) && p.isEnabled())
-                .collect(Collectors.toMap(ModelProviderEntity::getId, Function.identity()));
-        if (sources.size() != providerIds.size()) throw new TaskConflict();
+        var revisionIds = members.values().stream().map(AgentVersionEntity::getModelRevisionId).collect(Collectors.toSet());
+        var configs = (revisionIds.isEmpty() ? List.<ModelRevisionEntity>of() : revisions.findAllById(revisionIds)).stream()
+                .filter(r -> owner.equals(r.getOwnerId()) && r.getApiKeyCiphertext() != null)
+                .collect(Collectors.toMap(ModelRevisionEntity::getId, Function.identity()));
+        if (configs.size() != revisionIds.size()) throw new TaskConflict();
         return plan.stream().map(node -> {
             if (!"AGENT".equals(node.get("type"))) return node;
+            if (targets.containsKey(node.get("ref")) && targets.get(node.get("ref")) == null) {
+                if (body.containsKey("tokenBudget") || object(body.get("policy")).containsKey("tokenBudget"))
+                    throw new TaskConflict();
+                Map<String,Object> local = new HashMap<>(node);
+                local.put("model", Map.of("localAcp", true));
+                return local;
+            }
             var agent = Optional.ofNullable(members.get(node.get("ref"))).orElseThrow();
-            var model = models.get(agent.getModelProfileId());
+            var model = models.get(agent.getModelConnectorId());
             Map<String, Object> fixed = new HashMap<>(node);
-            fixed.put("model", ModelSnapshot.of(model, sources.get(model.getProviderId())));
+            fixed.put("model", ModelSnapshot.of(model, configs.get(agent.getModelRevisionId())));
             return fixed;
         }).toList();
     }

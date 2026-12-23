@@ -1,8 +1,8 @@
 package cc.guyimaple.project.babata.task.runtime;
 
 import cc.guyimaple.project.babata.task.service.ExecutionJournal;
-import cc.guyimaple.project.babata.model.domain.repository.ModelProfileRepository;
-import cc.guyimaple.project.babata.model.domain.repository.ModelProviderRepository;
+import cc.guyimaple.project.babata.model.domain.repository.ModelConnectorRepository;
+import cc.guyimaple.project.babata.model.domain.repository.ModelRevisionRepository;
 import cc.guyimaple.project.babata.domain.*;
 import cc.guyimaple.project.babata.domain.task.*;
 import cc.guyimaple.project.babata.security.TaskAuthentication;
@@ -25,11 +25,11 @@ import java.util.UUID;
 final class AgentStepExecutor implements StepExecutor {
     private final ExecutionJournal journal;
     private final StepLeaseService leases;
-    private final AgentRuntime runtime;
+    private final cc.guyimaple.project.agent.registry.service.AgentConnectorService instances;
     private final TaskStepRepository steps;
     private final TaskRunRepository runs;
-    private final ModelProfileRepository profiles;
-    private final ModelProviderRepository providers;
+    private final ModelConnectorRepository connectors;
+    private final ModelRevisionRepository revisions;
     private final TransactionTemplate transactions;
 
     /** 将领域事件流收敛成单次结果，租约丢失或中断时停止活跃句柄并恢复线程身份。 */
@@ -43,7 +43,7 @@ final class AgentStepExecutor implements StepExecutor {
             SecurityContextHolder.setContext(context);
             var prepared = Objects.requireNonNull(transactions.execute(status -> prepare(attempt)));
             if (!identity.active() || Thread.currentThread().isInterrupted()) throw new IllegalStateException();
-            var handle = runtime.start(prepared.agent(), prepared.input(), prepared.context());
+            var handle = prepared.agent().start(prepared.input(), prepared.context());
             try {
                 // 第一段立即可见，后续按时间和长度合并写入，避免每个 Token 都更新数据库。
                 var partial = new StringBuilder();
@@ -64,10 +64,11 @@ final class AgentStepExecutor implements StepExecutor {
                 }
                 if (!partial.isEmpty()) journal.progress(attempt, partial.toString());
                 return new StepOutcome(ExecutionState.FAILED, null, null,
-                        identity.failure() == null ? "AGENT_FAILED" : identity.failure());
+                        last != null && "UNKNOWN_EFFECT".equals(last.payload()) ? "UNKNOWN_EFFECT"
+                                : identity.failure() == null ? "AGENT_FAILED" : identity.failure());
             } finally {
                 // 终态句柄的取消为空操作，中断等待则主动结束尚未关闭的流。
-                runtime.cancel(handle);
+                prepared.agent().cancel(handle);
             }
         } finally {
             SecurityContextHolder.setContext(previous);
@@ -79,14 +80,20 @@ final class AgentStepExecutor implements StepExecutor {
         var run = runs.findByOwnerIdAndId(a.ownerId(), a.runId()).orElseThrow();
         var snapshot = run.getVersionSnapshot();
         var ref = step.getExecutorRef();
-        long agentId = Long.parseLong(ref.substring("agent:".length(), ref.indexOf('@')));
-        // 图节点携带各自的不可变版本与模型配置，只向模型传递映射后的文本。
         if (run.getGraphReady() != null) snapshot = step.getInput();
-        long versionId = Long.parseLong((String) snapshot.get("agentVersionId"));
-        if (!ref.equals("agent:" + agentId + "@" + versionId)) throw new IllegalStateException();
-        verifyModel(a.ownerId(), (Map<?, ?>) snapshot.get("model"));
-        // 同一持久化上下文内解析模型并加载当前账户工具，不按当前发布指针动态换版。
-        var agent = runtime.resolve(new AgentVersionRef(a.ownerId(), agentId, versionId));
+        Long connectorId;
+        if (ref.startsWith("agent-connector:") && ref.endsWith("@1")) {
+            connectorId = Long.valueOf(ref.substring("agent-connector:".length(), ref.indexOf('@')));
+            if (!connectorId.toString().equals(snapshot.get("agentConnectorId"))) throw new IllegalStateException();
+        } else {
+            long agentId = Long.parseLong(ref.substring("agent:".length(), ref.indexOf('@')));
+            long versionId = Long.parseLong((String) snapshot.get("agentVersionId"));
+            if (!ref.equals("agent:" + agentId + "@" + versionId)) throw new IllegalStateException();
+            connectorId = instances.legacy(agentId, versionId).id();
+        }
+        var model = (Map<?, ?>) snapshot.get("model");
+        if (!Boolean.TRUE.equals(model.get("localAcp"))) verifyModel(a.ownerId(), model);
+        var agent = instances.resolve(connectorId);
         UUID execution = UUID.randomUUID();
         var session = "run:" + a.runId() + (run.getGraphReady() == null ? "" : ":step:" + a.stepId());
         var context = new RunContext(a.ownerId(), new UUID(0, run.getTaskId()), execution,
@@ -96,17 +103,20 @@ final class AgentStepExecutor implements StepExecutor {
     }
 
     private void verifyModel(long owner, Map<?, ?> saved) {
-        var profile = profiles.findByOwnerIdAndId(owner, Long.valueOf((String) saved.get("profileId"))).orElseThrow();
-        var provider = providers.findByOwnerIdAndId(owner, profile.getProviderId()).orElseThrow();
-        // 旧配置没有独立历史表，发现漂移时拒绝执行，禁止静默改用其他模型或端点。
-        if (!profile.isEnabled() || !provider.isEnabled()
-                || !provider.getId().toString().equals(saved.get("providerId"))
-                || provider.getVersion() != ((Number) saved.get("providerVersion")).longValue()
-                || profile.getVersion() != ((Number) saved.get("profileVersion")).longValue()
-                || !profile.getModelName().equals(saved.get("modelName"))
-                || !Objects.equals(profile.getTemperature(), saved.get("temperature"))
-                || !Objects.equals(profile.getMaxTokens(), saved.get("maxTokens"))
-                || profile.getTimeoutSeconds() != ((Number) saved.get("timeoutSeconds")).intValue()) {
+        var id = Long.valueOf((String) saved.get(saved.containsKey("modelConnectorId") ? "modelConnectorId" : "profileId"));
+        connectors.findByOwnerIdAndId(owner, id).filter(c -> c.isEnabled()).orElseThrow();
+        // 升级前的快照没有修订标识，按同号初始修订核对原提供商和模型版本。
+        boolean legacy = !saved.containsKey("modelRevisionId");
+        var revisionId = legacy ? id : Long.valueOf((String) saved.get("modelRevisionId"));
+        var revision = revisions.findByOwnerIdAndId(owner, revisionId).orElseThrow();
+        if (!id.equals(revision.getConnectorId()) || revision.getApiKeyCiphertext() == null
+                || (legacy && (!Objects.equals(revision.getLegacyProviderId(), Long.valueOf((String) saved.get("providerId")))
+                || !Objects.equals(revision.getLegacyProviderVersion(), ((Number) saved.get("providerVersion")).longValue())
+                || !Objects.equals(revision.getLegacyProfileVersion(), ((Number) saved.get("profileVersion")).longValue())))
+                || !revision.getModelKey().equals(saved.get(legacy ? "modelName" : "modelKey"))
+                || !Objects.equals(revision.getTemperature(), saved.get("temperature"))
+                || !Objects.equals(revision.getMaxTokens(), saved.get("maxTokens"))
+                || revision.getTimeoutSeconds() != ((Number) saved.get("timeoutSeconds")).intValue()) {
             throw new IllegalStateException("Model snapshot changed");
         }
     }

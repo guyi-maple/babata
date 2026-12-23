@@ -1,7 +1,7 @@
 package cc.guyimaple.project.babata.task;
 
-import cc.guyimaple.project.babata.model.domain.entity.ModelProfileEntity;
-import cc.guyimaple.project.babata.model.domain.entity.ModelProviderEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelConnectorEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelRevisionEntity;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -10,17 +10,15 @@ public final class ModelSnapshot {
     private ModelSnapshot() {}
 
     /** 生成不含密钥的固定模型参数。 */
-    public static Map<String, Object> of(ModelProfileEntity model, ModelProviderEntity provider) {
-        // 只保存提供方标识与版本，执行时须核对版本并重新解析凭据。
+    public static Map<String, Object> of(ModelConnectorEntity model, ModelRevisionEntity revision) {
+        // 并发限制按实例聚合，同一实例的多个修订共用配额。
         var policy = new HashMap<String, Object>();
-        policy.put("profileId", model.getId().toString());
-        policy.put("profileVersion", model.getVersion());
-        policy.put("providerId", provider.getId().toString());
-        policy.put("providerVersion", provider.getVersion());
-        policy.put("modelName", model.getModelName());
-        policy.put("temperature", model.getTemperature());
-        policy.put("maxTokens", model.getMaxTokens());
-        policy.put("timeoutSeconds", model.getTimeoutSeconds());
+        policy.put("modelConnectorId", model.getId().toString());
+        policy.put("modelRevisionId", revision.getId().toString());
+        policy.put("modelKey", revision.getModelKey());
+        policy.put("temperature", revision.getTemperature());
+        policy.put("maxTokens", revision.getMaxTokens());
+        policy.put("timeoutSeconds", revision.getTimeoutSeconds());
         return policy;
     }
 }

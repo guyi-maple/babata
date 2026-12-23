@@ -1,7 +1,7 @@
 package cc.guyimaple.project.agent;
 
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 
 /** 约定创建绑定会话记忆的聊天客户端构建器。 */
 public interface ChatClientFactory {
@@ -10,6 +10,6 @@ public interface ChatClientFactory {
     ChatClient.Builder create(String modelKey, String conversationId);
 
     /** 将指定模型和会话上下文装配到客户端。 */
-    ChatClient.Builder create(ChatModel model, String conversationId);
+    ChatClient.Builder create(ModelConnector model, String conversationId);
 
 }

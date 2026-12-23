@@ -10,8 +10,6 @@ import lombok.EqualsAndHashCode;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-import cc.guyimaple.project.babata.common.domain.entity.AuditListener;
-import cc.guyimaple.project.babata.common.domain.entity.SuperEntity;
 import java.util.List;
 
 /** 映射 agent_version 表，保存已发布的智能体配置快照。 */
@@ -29,7 +27,9 @@ public class AgentVersionEntity extends SuperEntity {
 
     private String kind;
 
-    private Long modelProfileId;
+    private Long modelConnectorId;
+
+    private Long modelRevisionId;
 
     private String instructions;
 

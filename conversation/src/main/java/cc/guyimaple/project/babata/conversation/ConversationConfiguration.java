@@ -1,8 +1,7 @@
 package cc.guyimaple.project.babata.conversation;
 
 import cc.guyimaple.project.agent.config.AgentConfiguration;
-import cc.guyimaple.project.agent.registry.service.AgentRegistry;
-import cc.guyimaple.project.agent.registry.service.RunService;
+import cc.guyimaple.project.agent.registry.service.AgentConnectorService;
 import cc.guyimaple.project.babata.conversation.domain.repository.ConversationRepository;
 import cc.guyimaple.project.babata.conversation.domain.repository.ConversationTurnRepository;
 import cc.guyimaple.project.babata.conversation.domain.repository.MessageRepository;
@@ -26,9 +25,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ConversationConfiguration {
     @Bean
     ConversationService conversations(ConversationRepository conversations, ConversationTurnRepository turns,
-                                      MessageRepository messages, AgentRegistry agents, TransactionTemplate tx,
-                                      RunService runtime, OwnerContext owners) {
+                                      MessageRepository messages, AgentConnectorService agents, TransactionTemplate tx,
+                                      OwnerContext owners) {
         return new ConversationServiceImpl(conversations, turns, messages, agents,
-                tx, runtime, owners::currentId);
+                tx, owners::currentId);
     }
 }

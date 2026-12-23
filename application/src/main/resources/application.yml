@@ -19,12 +19,14 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+
 babata:
   oidc:
     issuer: ${BABATA_OIDC_ISSUER:http://127.0.0.1:18080/realms/babata}
     jwks: ${BABATA_OIDC_JWKS:${babata.oidc.issuer}/protocol/openid-connect/certs}
     audience: ${BABATA_OIDC_AUDIENCE:babata-api}
   models:
+    encryption-key: pxCe9k2dM029AD9ickvpvdn6whJ5JXVr/E6DTwawD0U=
     allowed-base-urls: ${BABATA_MODEL_BASE_URLS:https://api.openai.com/v1,https://api.deepseek.com}
 
 # MessageAggregator includes raw provider error bodies. Log sanitized failures at the runtime boundary.

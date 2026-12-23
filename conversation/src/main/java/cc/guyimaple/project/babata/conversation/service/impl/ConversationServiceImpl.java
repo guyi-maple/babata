@@ -4,7 +4,7 @@ import cc.guyimaple.project.babata.common.OffsetPage;
 import cc.guyimaple.project.babata.conversation.domain.entity.ConversationEntity;
 import cc.guyimaple.project.babata.conversation.domain.entity.ConversationTurnEntity;
 import cc.guyimaple.project.babata.conversation.domain.entity.MessageEntity;
-import cc.guyimaple.project.agent.registry.service.AgentRegistry;
+import cc.guyimaple.project.agent.registry.service.AgentConnectorService;
 import cc.guyimaple.project.babata.conversation.domain.repository.ConversationRepository;
 import cc.guyimaple.project.babata.conversation.domain.repository.ConversationTurnRepository;
 import cc.guyimaple.project.babata.conversation.domain.repository.MessageRepository;
@@ -16,8 +16,7 @@ import cc.guyimaple.project.babata.conversation.CreateConversation;
 import cc.guyimaple.project.babata.conversation.SendMessage;
 import cc.guyimaple.project.babata.conversation.service.ConversationService;
 import cc.guyimaple.project.babata.domain.AgentInput;
-import cc.guyimaple.project.babata.domain.AgentRuntime;
-import cc.guyimaple.project.babata.domain.AgentVersionRef;
+import cc.guyimaple.project.babata.domain.AgentConnector;
 import cc.guyimaple.project.babata.domain.ChatTurn;
 import cc.guyimaple.project.babata.domain.RunContext;
 import cc.guyimaple.project.babata.domain.RunEvent;
@@ -49,31 +48,33 @@ public class ConversationServiceImpl implements ConversationService {
     private final ConversationRepository conversations;
     private final ConversationTurnRepository turns;
     private final MessageRepository messages;
-    private final AgentRegistry agents;
+    private final AgentConnectorService agents;
     private final TransactionTemplate tx;
-    private final AgentRuntime runtime;
     private final Supplier<Long> currentOwner;
 
     /** 校验标题及版本归属后保存固定版本的会话。 */
     @Transactional
     @Override
     public Conversation create(CreateConversation input) {
-        if (input.agentId() == null || (input.title() != null && (input.title().isBlank() || input.title().length() > 160))) {
+        if ((input.agentId() == null) == (input.agentConnectorId() == null)
+                || input.agentConnectorId() != null && input.agentVersionId() != null || (input.title() != null && (input.title().isBlank() || input.title().length() > 160))) {
             throw new IllegalArgumentException("Invalid conversation");
         }
         var owner = currentOwner.get();
         // 创建时固定版本，后续激活其他版本不会改变历史会话。
-        var agent = agents.select(input.agentId(), input.agentVersionId());
+        var agent = input.agentConnectorId() == null ? agents.legacy(input.agentId(), input.agentVersionId())
+                : agents.select(input.agentConnectorId());
         var row = new ConversationEntity();
         row.setOwnerId(owner);
+        row.setAgentConnectorId(agent.id());
         row.setAgentId(agent.agentId());
-        row.setAgentVersionId(agent.versionId());
+        row.setAgentVersionId(agent.agentVersionId());
         row.setTitle(input.title() == null ? agent.name() : input.title());
         return view(conversations.saveAndFlush(row));
     }
 
     private Conversation view(ConversationEntity row) {
-        return new Conversation(row.getId(), row.getAgentId(), row.getAgentVersionId(), row.getTitle(),
+        return new Conversation(row.getId(), row.getAgentConnectorId(), row.getAgentId(), row.getAgentVersionId(), row.getTitle(),
                 row.getCreateAt(), row.getUpdateAt());
     }
 
@@ -246,13 +247,14 @@ public class ConversationServiceImpl implements ConversationService {
         if (turn.replay() != null) return Flux.just(turn.replay());
 
         // 在已认证的请求线程上解析凭据，推理期间不持有数据库事务。
+        AgentConnector agent;
         RunHandle run;
         try {
-            var agent = agents.resolve(new AgentVersionRef(owner, conversation.agentId(), conversation.agentVersionId()));
+            agent = agents.resolve(conversation.agentConnectorId());
             var input = new AgentInput(id.toString(), text, history(owner, id));
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),
                     "conversation", UUID.randomUUID().toString(), Instant.now().plusSeconds(120), key);
-            run = runtime.start(agent, input, context);
+            run = agent.start(input, context);
         } catch (RuntimeException failure) {
             var failed = new RunEvent(turn.runId(), 1, "run.failed", "AGENT_UNAVAILABLE", null);
             finish(owner, id, turn, failed);

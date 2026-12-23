@@ -11,5 +11,6 @@ public record PublishedAgent(
         @JsonFormat(shape = JsonFormat.Shape.STRING) Long agentId,
         int versionNo,
         AgentKind kind,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) Long modelRevisionId,
         AgentDraft configuration,
         Instant publishedAt) {}

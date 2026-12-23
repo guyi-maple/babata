@@ -7,6 +7,78 @@ servers:
 security:
   - bearer: []
 paths:
+  /connectors/agents:
+    get:
+      summary: 分页列出当前账户的 Agent 连接器
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 连接器实例列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/AgentConnector'}
+    post:
+      summary: 创建固定目标的 Agent 连接器
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, implementation]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 160}
+                agentVersionId: {$ref: '#/components/schemas/Id'}
+                deviceConnectorId: {$ref: '#/components/schemas/Id'}
+                toolId: {type: string, pattern: '^[a-z][a-z0-9_-]{0,47}$'}
+              oneOf:
+                - required: [agentVersionId]
+                  properties:
+                    implementation: {type: string, enum: [builtin]}
+                  not:
+                    anyOf:
+                      - required: [deviceConnectorId]
+                      - required: [toolId]
+                - required: [deviceConnectorId, toolId]
+                  properties:
+                    implementation: {type: string, enum: [local-acp]}
+                  not: {required: [agentVersionId]}
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnector'}
+        '404': {description: 当前账户无法访问目标}
+  /connectors/agents/{id}:
+    put:
+      summary: 启用或停用实例
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: 更新后的连接器
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnector'}
+        '404': {description: 连接器不可见}
   /{kind}:
     parameters:
       - {$ref: '#/components/parameters/Kind'}
@@ -198,7 +270,7 @@ paths:
         '200': {description: 任务列表，下一页偏移见 X-Next-Cursor}
     post:
       operationId: createManualTask
-      summary: 创建已启用的手动任务，绑定当前账户内有发布版本的 Agent
+      summary: 创建已启用的手动任务，绑定当前账户的 Agent 连接器或兼容旧版 Agent ID
       requestBody:
         required: true
         content:
@@ -206,8 +278,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [agentId, objective]
+              required: [objective]
+              oneOf:
+                - required: [agentConnectorId]
+                - required: [agentId]
               properties:
+                agentConnectorId:
+                  $ref: '#/components/schemas/Id'
                 agentId:
                   $ref: '#/components/schemas/Id'
                 options:
@@ -227,7 +304,7 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 131072
-                  description: 省略时不限额。设置后每个新运行有独立额度，自动重试沿用同一余额
+                  description: 本地 ACP 必须省略。省略时不限额。设置后每个新运行有独立额度，自动重试沿用同一余额
                 objective: {type: string, pattern: '\S', maxLength: 2000}
       responses:
         '201':
@@ -499,6 +576,20 @@ paths:
         '409': {description: 已决定、过期、版本或摘要不匹配}
 components:
   schemas:
+    AgentConnector:
+      type: object
+      required: [id, name, implementation, automatic, enabled, available]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        implementation: {type: string, enum: [builtin, local-acp]}
+        automatic: {type: boolean}
+        enabled: {type: boolean}
+        available: {type: boolean, description: 是否可供新会话选择}
+        agentId: {type: string, nullable: true}
+        agentVersionId: {type: string, nullable: true}
+        deviceConnectorId: {type: string, nullable: true}
+        toolId: {type: string, nullable: true}
     PlanBody:
       oneOf:
         - {$ref: '#/components/schemas/LegacyPlan'}
@@ -559,7 +650,7 @@ components:
             type: object
             required: [ref, keyword]
             properties:
-              ref: {type: string, example: 'agent:101@202'}
+              ref: {type: string, example: 'agent-connector:401@1'}
               keyword: {type: string}
         policy:
           type: object

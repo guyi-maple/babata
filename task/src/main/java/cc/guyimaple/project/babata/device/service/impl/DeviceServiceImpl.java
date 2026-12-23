@@ -24,6 +24,7 @@ public class DeviceServiceImpl implements DeviceService {
     private final PairTicketRepository tickets;
     private final DeviceCapabilityRepository capabilities;
     private final DeviceTools tools;
+    private final AcpGateway acp;
     private final Clock clock;
     @Value("${babata.devices.heartbeat:15}") private int heartbeat;
     @Value("${babata.devices.offline:45}") private int offline = 45;
@@ -240,6 +241,10 @@ public class DeviceServiceImpl implements DeviceService {
             return Map.of();
         }
         if ("PING".equals(type)) return Map.of("type", "PONG");
+        if ("ACP_EVENT".equals(type)) {
+            acp.receive(d, data);
+            return Map.of();
+        }
         if ("TOOL_RESULT".equals(type)) return tools.result(d, data);
         if ("PONG".equals(type)) return Map.of();
         throw new TaskConflict();
@@ -256,11 +261,13 @@ public class DeviceServiceImpl implements DeviceService {
             d.setSiteSentAt(clock.instant());
             return Map.of("type", "SET_SITES", "updateId", d.getSiteUpdateId(), "allowedSites", d.getPendingSites());
         }
-        return tools.poll(d);
+        var next = acp.poll(d);
+        return next.isEmpty() ? tools.poll(d) : next;
     }
 
     /** 旧连接关闭时不得清除已重连的会话。 */
     public void disconnect(String session, long id) {
+        acp.disconnect(id, session);
         devices.findLockedById(id).filter(d -> session.equals(d.getSessionId())).ifPresent(d -> d.setSessionId(null));
     }
 }

@@ -20,7 +20,7 @@ class DeviceToolsTest {
     void replaceSnapshot() {
         var devices = mock(DeviceRepository.class);
         var caps = mock(DeviceCapabilityRepository.class);
-        var service = new DeviceServiceImpl(null, devices, null, caps, null, Clock.systemUTC());
+        var service = new DeviceServiceImpl(null, devices, null, caps, null, null, Clock.systemUTC());
         var d = new DeviceEntity();
         d.setOwnerId(1L);
         d.setId(2L);

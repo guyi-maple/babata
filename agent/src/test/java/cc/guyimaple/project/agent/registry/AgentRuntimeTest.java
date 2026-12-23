@@ -11,7 +11,7 @@ import cc.guyimaple.project.babata.domain.RunContext;
 import cc.guyimaple.project.babata.domain.RunEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import reactor.adapter.JdkFlowAdapter;
@@ -33,7 +33,7 @@ class AgentRuntimeTest {
     private final AgentInput input = new AgentInput("test", "wait");
 
     private AgentHandle blockedAgent() {
-        var model = new ChatModel() {
+        var model = new ModelConnector() {
             /** 拒绝同步调用以确保测试走流式路径。 */
             @Override
             public ChatResponse call(Prompt prompt) {

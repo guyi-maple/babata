@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, CalendarClock, ChevronRight, CircleCheck, ListChecks, Play, Plus, ShieldCheck } from 'lucide-react'
-import { api, auth, cache, refresh, request, useList, type Agent } from './api'
+import { api, auth, cache, refresh, request, useList, type AgentConnector } from './api'
 import { CopyText, Fail, Header, time, useAction } from './ui'
 import { labels, terminal, readUpdates } from './taskState'
 import type { Go } from './Workspace'
@@ -64,7 +64,7 @@ function TaskList({ go }: { go: Go }) {
       <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
     {tasks.isError ? <Fail query={tasks}/> : !rows ? <Spin/> : !rows.length ?
       <div className="panel empty"><ListChecks/><h3>{filter ? '没有符合条件的任务' : '还没有任务'}</h3>
-        <p>{filter ? '切换筛选条件查看其他任务。' : '选择已发布的 Agent，创建第一个任务。'}</p></div> :
+        <p>{filter ? '切换筛选条件查看其他任务。' : '选择 Agent 连接器，创建第一个任务。'}</p></div> :
       <div className="panel list">{rows.map(t =>
         <button key={t.id} className="item row taskRow" onClick={() => go('tasks', detail(t.id))}>
           <span className="tile">{t.policy.cron ? <CalendarClock/> : <ListChecks/>}</span>
@@ -75,32 +75,34 @@ function TaskList({ go }: { go: Go }) {
   </>
 }
 
-type Draft = { tokenBudget?: number | null; agentId: string; objective: string; schedule: string; cron?: string; timezone?: string; target?: string; mode?: string }
+type Draft = { tokenBudget?: number | null; agentConnectorId: string; objective: string; schedule: string; cron?: string; timezone?: string; target?: string; mode?: string }
 function CreateTask({ go, close }: { go: Go; close: () => void }) {
-  const agents = useList<Agent>('agents', 15000)
+  const agents = useList<AgentConnector>('connectors/agents', 15000)
   const { run, busy } = useAction()
   const [form] = Form.useForm<Draft>()
   const timed = Form.useWatch('schedule', form) === 'cron'
   const writing = Form.useWatch('mode', form) === 'write'
-  const published = agents.data?.filter(a => a.currentVersionId)
+  const target = Form.useWatch('agentConnectorId', form)
+  const local = agents.data?.some(a => a.id === target && a.toolId)
+  const published = agents.data?.filter(a => a.available)
   const submit = (values: Draft) => run('create', async () => {
     const options = { ...(timed ? { cron: values.cron, timezone: values.timezone } : {}),
       ...(writing ? { target: values.target } : {}) }
-    const { id } = await api<Task>('tasks', { body: { agentId: values.agentId, objective: values.objective, tokenBudget: values.tokenBudget ?? undefined, options } })
+    const { id } = await api<Task>('tasks', { body: { agentConnectorId: values.agentConnectorId, objective: values.objective, tokenBudget: local ? undefined : values.tokenBudget ?? undefined, options } })
     await refresh('tasks')
     go('tasks', detail(id))
   }, '任务已创建')
   return <Modal title="新建任务" open onCancel={close} onOk={() => form.submit()} okText="创建任务"
     confirmLoading={!!busy} okButtonProps={{ disabled: !published?.length }}>
     {agents.isError ? <Fail query={agents}/> : !published ? <Spin/> : !published.length ?
-      <Button onClick={() => go('agents')}>前往工作室发布 Agent</Button> :
+      <Button onClick={() => go('agent-connectors')}>前往 Agent 连接器</Button> :
       <Form form={form} layout="vertical" onFinish={submit} initialValues={{ schedule: 'manual', mode: 'normal',
         cron: '0 0 9 * * MON-FRI', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }}>
         <Form.Item name="objective" label="任务目标" rules={[{ required: true, whitespace: true }]}>
           <Input.TextArea rows={2} maxLength={2000} placeholder="例如，整理当天的会议要点"/>
         </Form.Item>
-        <Form.Item name="agentId" label="执行 Agent" rules={[{ required: true }]}>
-          <Select virtual={false} placeholder="选择已发布的 Agent" options={published.map(a => ({ value: a.id, label: a.name }))}/>
+        <Form.Item name="agentConnectorId" label="执行 Agent" rules={[{ required: true }]}>
+          <Select virtual={false} placeholder="选择 Agent 连接器" options={published.map(a => ({ value: a.id, label: a.name }))}/>
         </Form.Item>
         <Form.Item name="schedule" label="触发方式"><Select options={[
           { value:'manual', label:'手动 · 单次运行' }, { value:'cron', label:'定时 · 持续运行' }]}/></Form.Item>
@@ -109,11 +111,11 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
             rules={[{ required: true, pattern: /^\S+(\s+\S+){5}$/, message:'请填写六个字段' }]}><Input/></Form.Item>
           <Form.Item name="timezone" label="IANA 时区" rules={[{ required: true }]}><Input/></Form.Item>
         </>}
-        <Form.Item name="tokenBudget" label="每次运行 Token 上限" rules={[
+        {local ? <p>本地 ACP 工具不提供平台 Token 预算控制。</p> : <Form.Item name="tokenBudget" label="每次运行 Token 上限" rules={[
           { type: 'integer', min: 1, max: 131072, message: '请输入 1 到 131072 之间的整数，或留空' },
         ]}>
           <InputNumber style={{ width: '100%' }} placeholder="不限额（可选）"/>
-        </Form.Item>
+        </Form.Item>}
         <Form.Item name="mode" label="执行前操作"><Select options={[
           { value:'normal', label:'直接执行' }, { value:'write', label:'审批后模拟发布' }]}/></Form.Item>
         {writing && <Form.Item name="target" label="发布目标" extra="每次运行均需审批。"
@@ -154,7 +156,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
       <p>{active && t.nextFireAt ? '下次触发 ' + time(t.nextFireAt) : '定时触发已暂停'}</p>
     </div></div>}
     {!active && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
-    {active && t.executor.startsWith('agent:') && <div className="panel taskStart">
+    {active && (t.executor.startsWith('agent:') || t.executor.startsWith('agent-connector:')) && <div className="panel taskStart">
       <label htmlFor="run-input">本次输入</label>
       {t.policy.target && <p>审批后模拟发布至 {t.policy.target}</p>}
       <Input.TextArea id="run-input" rows={3} value={text} maxLength={32000} placeholder={t.objective}
@@ -257,7 +259,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
       {receipt.history.includes('WAIT_RECONCILE') && <p>超时对账 · {receipt.status === 'CONFIRMED' ? '回执已确认' : labels[receipt.status]}</p>}
       {receipt.status === 'PENDING' && <Button type="primary" onClick={() => go('approvals', runRoute(id))}>核对并审批</Button>}
     </section>}
-    <h3>执行计划 <small>{r.kind === 'agent' ? 'Agent 版本 ' + r.agentVersionId :
+    <h3>执行计划 <small>{r.kind === 'agent' ? (r.agentVersionId ? 'Agent 版本 ' + r.agentVersionId : '本地 ACP') :
       r.kind === 'device' ? '设备任务' : (r.kind === 'teams' ? '团队' : '工作流') + ' V' + r.planVersion}</small></h3>
     <div className="panel list">{nodes.map((n, index) => {
       const step = steps.find(s => s.logicalStepId === n.id)

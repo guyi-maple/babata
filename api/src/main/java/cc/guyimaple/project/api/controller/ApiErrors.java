@@ -1,5 +1,6 @@
 package cc.guyimaple.project.api.controller;
 
+import cc.guyimaple.project.babata.domain.ModelKeyUnavailable;
 import cc.guyimaple.project.babata.domain.ResourceConflict;
 import cc.guyimaple.project.babata.domain.UpstreamException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -56,6 +57,7 @@ public final class ApiErrors implements AuthenticationEntryPoint, AccessDeniedHa
             case AccessDeniedException denied -> HttpStatus.FORBIDDEN;
             case NoSuchElementException missing -> HttpStatus.NOT_FOUND;
             case cc.guyimaple.project.babata.domain.task.TaskConflict conflict -> HttpStatus.CONFLICT;
+            case ModelKeyUnavailable missing -> HttpStatus.SERVICE_UNAVAILABLE;
             case ResourceConflict conflict -> HttpStatus.CONFLICT;
             case org.springframework.dao.OptimisticLockingFailureException conflict -> HttpStatus.CONFLICT;
             case DataIntegrityViolationException duplicate -> HttpStatus.CONFLICT;
@@ -71,6 +73,7 @@ public final class ApiErrors implements AuthenticationEntryPoint, AccessDeniedHa
             default -> HttpStatus.INTERNAL_SERVER_ERROR;
         };
         Map<String, Object> details = switch (failure) {
+            case ModelKeyUnavailable missing -> Map.of("reason", "MODEL_ENCRYPTION_KEY_MISSING");
             case MissingRequestHeaderException missing -> Map.of("header", missing.getHeaderName());
             case UpstreamFailure failed when failed.runId != null -> Map.of("runId", failed.runId);
             default -> Map.of();

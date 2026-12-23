@@ -7,6 +7,38 @@ servers:
 security:
   - user: []
 paths:
+  /connectors/devices:
+    get:
+      summary: 列出当前账户声明了 ACP 工具的在线设备连接器
+      responses:
+        '200':
+          description: 可选设备
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name]
+                  properties:
+                    id: {$ref: '#/components/schemas/Id'}
+                    name: {type: string}
+  /connectors/devices/{id}/acp-tools:
+    get:
+      summary: 获取在线设备的 ACP 工具标识
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200':
+          description: 设备不可见或离线时返回空列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,47}$'}
   /devices/pair-tickets:
     post:
       summary: 生成五分钟单次票据

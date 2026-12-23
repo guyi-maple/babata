@@ -29,6 +29,8 @@ public class TaskStepEntity extends SuperEntity {
 
     @Enumerated(EnumType.STRING)
     private ExecutionState status;
+    // 首次入队由数据库生成时间，与领取查询共用时钟。重试、轮询仍可更新到期时间。
+    @Column(insertable = false)
     private Instant dueAt;
     private int priority;
     private String leaseOwner;

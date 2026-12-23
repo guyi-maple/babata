@@ -1,12 +1,12 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
 import cc.guyimaple.project.agent.service.AgentExecution;
-import cc.guyimaple.project.babata.model.service.ModelService;
+import cc.guyimaple.project.babata.model.service.ModelConnectorService;
 import cc.guyimaple.project.babata.security.TaskAuthentication;
 import cc.guyimaple.project.babata.task.service.ExecutionJournal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.agent.checkpoint.CheckpointStore;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 final class TaskAgentExecution implements AgentExecution {
-    private final ModelService models;
+    private final ModelConnectorService models;
     private final ExecutionJournal journal;
 
     /** 只为已绑定执行尝试的任务恢复持久检查点。 */
@@ -26,8 +26,8 @@ final class TaskAgentExecution implements AgentExecution {
 
     /** 后台调用绑定任务预算，交互调用沿用账户模型。 */
     @Override
-    public ChatModel model(Long id) {
+    public ModelConnector model(Long revisionId) {
         return SecurityContextHolder.getContext().getAuthentication() instanceof TaskAuthentication task
-                ? new BudgetedChatModel(models.forTask(id), task, journal) : models.byId(id);
+                ? new BudgetedChatModel(models.forTask(revisionId), task, journal) : models.byRevision(revisionId);
     }
 }

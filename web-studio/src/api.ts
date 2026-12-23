@@ -17,16 +17,30 @@ export type Agent = {
   currentVersionId?: string
   hasDraft: boolean
 }
-export type Config = { instructions: string; modelProfileId: string; capabilityRefs: string[] }
-export type Version = { id: string; versionNo: number; configuration: Config; publishedAt: string }
-export type Provider = { id: string; name: string; baseUrl: string; apiKeyConfigured: boolean; enabled: boolean }
-export type Model = {
+export type AgentConnector = {
   id: string
   name: string
-  modelName: string
+  implementation: 'builtin' | 'local-acp'
+  agentId?: string
+  agentVersionId?: string
+  deviceConnectorId?: string
+  toolId?: string
+  enabled: boolean
+  automatic: boolean
+  available: boolean
+}
+export type Config = { instructions: string; modelConnectorId: string; capabilityRefs: string[] }
+export type Version = { id: string; modelRevisionId: string; versionNo: number; configuration: Config; publishedAt: string }
+export type ModelConnector = {
+  id: string
+  name: string
+  modelKey: string
   temperature: number | null
   maxTokens: number | null
-  providerId: string
+  baseUrl: string
+  revisionId: string
+  apiKeyConfigured: boolean
+  available: boolean
   enabled: boolean
   timeoutSeconds: number
 }
@@ -40,7 +54,7 @@ export type Tool = {
     outputSchema: unknown
   }
 }
-export type Chat = { id: string; title: string; agentId: string; agentVersionId: string; updatedAt: string }
+export type Chat = { id: string; title: string; agentConnectorId: string; agentId?: string; agentVersionId?: string; updatedAt: string }
 export type Msg = { id: string; role: 'USER' | 'ASSISTANT'; body: string; status: string; runId: string }
 export type Totals = {
   completedTurns: number
@@ -51,7 +65,7 @@ export type Totals = {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, id?: string) {
+  constructor(status: number, id?: string, reason?: string) {
     const hint: Record<number, string> = {
       400: '参数无效，请检查输入与模型地址白名单',
       401: '登录已失效，请重新登录',
@@ -59,6 +73,9 @@ export class ApiError extends Error {
       404: '资源不存在',
       409: '记录冲突或请求正在执行，请刷新后再试',
       502: '上游服务不可用，请检查网络或服务配置后重试',
+      503: reason === 'MODEL_ENCRYPTION_KEY_MISSING'
+        ? '后端未配置模型加密主密钥，请配置 babata.models.encryption-key 并重启后端'
+        : '服务暂时不可用，请稍后重试',
     }
     super((hint[status] || '无法连接服务，请确认后端已启动') + (id ? ' · 请求 ' + id : ''))
     this.status = status
@@ -87,7 +104,10 @@ export async function request(path: string, opts: Options = {}) {
     body: JSON.stringify(opts.body),
   })
   if (res.status === 401) auth.clearToken()
-  if (!res.ok) throw new ApiError(res.status, res.headers.get('X-Request-Id') || undefined)
+  if (!res.ok) {
+    const error = res.status === 503 ? await res.json().catch(() => null) : null
+    throw new ApiError(res.status, res.headers.get('X-Request-Id') || undefined, error?.details?.reason)
+  }
   return res
 }
 export async function api<T = unknown>(path: string, opts?: Options): Promise<T> {

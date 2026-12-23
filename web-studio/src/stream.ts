@@ -5,6 +5,10 @@ export type Run = { runId: string; sequence: number; type: string; payload: stri
 // 仅展示已知终态的说明，不把上游错误正文或凭据回显到界面。
 export function runFailureMessage(code: string) {
   switch (code) {
+    case 'UNKNOWN_EFFECT':
+      return '设备连接中断，请先在本机核实执行结果再重试。'
+    case 'ACP_FAILED':
+      return '本地 ACP 工具执行失败，请检查本机工具配置和授权。'
     case 'AGENT_UNAVAILABLE':
       return '智能体未能启动，请检查此会话绑定的智能体版本和模型是否可用。'
     case 'DEADLINE_EXCEEDED':

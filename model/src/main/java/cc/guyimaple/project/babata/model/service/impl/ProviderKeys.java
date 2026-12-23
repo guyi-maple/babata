@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.model.service.impl;
 
+import cc.guyimaple.project.babata.domain.ModelKeyUnavailable;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -44,7 +45,7 @@ final class ProviderKeys {
     }
 
     private byte[] process(int mode, Long owner, String url, byte[] nonce, byte[] input) {
-        if (key == null) throw new IllegalStateException("Missing babata.models.encryption-key");
+        if (key == null) throw new ModelKeyUnavailable();
         try {
             var cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(mode, key, new GCMParameterSpec(128, nonce));

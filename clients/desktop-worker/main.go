@@ -33,6 +33,8 @@ type frame struct {
 	Payload                             data
 }
 type worker struct {
+	acp                 map[string]acpTool
+	acpOnly             bool
 	server, script, tag string
 	sites               []string
 	locked              bool
@@ -82,6 +84,8 @@ func (w *worker) exchange(path string, body data) error {
 
 func main() {
 	var w worker
+	acpFile := flag.String("acp", "", "本机允许的 ACP 工具 JSON 文件")
+	flag.BoolVar(&w.acpOnly, "acp-only", false, "仅连接本地 Agent，不启动浏览器")
 	flag.Func("site", "强安全模式，指定站点源或 re:正则，可重复设置，禁止平台修改", w.addSite)
 	flag.StringVar(&w.server, "server", "https://localhost:8443", "服务根地址")
 	flag.StringVar(&w.script, "browser", "../../web-studio/browser-tools.mjs", "本机受信浏览器适配器路径")
@@ -90,6 +94,11 @@ func main() {
 	pair := flag.Bool("pair", false, "重新配对")
 	flag.StringVar(&w.tag, "tag", "desktop", "设备用途标签")
 	flag.Parse()
+	tools, err := loadACP(*acpFile)
+	if err != nil || w.acpOnly && len(tools) == 0 {
+		panic("无效的本地 ACP 配置")
+	}
+	w.acp = tools
 	if !regexp.MustCompile("^[a-zA-Z0-9_-]{1,32}$").MatchString(w.tag) {
 		panic("无效设备标签")
 	}
@@ -98,13 +107,15 @@ func main() {
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.Fragment != "" || u.RawQuery != "" || (!local && w.test) || (u.Scheme != "https" && !(local && u.Scheme == "http")) {
 		panic(invalid)
 	}
-	if w.locked {
+	if w.acpOnly {
+		fmt.Fprintln(os.Stderr, "仅启用本地 ACP 工具，不开放浏览器")
+	} else if w.locked {
 		fmt.Fprintln(os.Stderr, "强安全模式，平台不能修改本机网站列表", w.sites)
 	} else {
 		fmt.Fprintln(os.Stderr, "平台可管理网站列表，未设置规则时允许访问全部 HTTP/HTTPS 网站")
 	}
 	// 先检查桌面依赖，避免消耗一次性配对票据后才发现无法启动浏览器。
-	if !w.test {
+	if !w.test && !w.acpOnly {
 		check := exec.Command("node", "--enable-experimental-regexp-engine", w.script, w.siteArgument(), "--check-browser")
 		check.Env = w.browserEnv()
 		check.Stderr = os.Stderr
@@ -120,7 +131,7 @@ func main() {
 		}
 	}
 	if w.creds.Refresh == "" {
-		fmt.Fprintln(os.Stderr, "确认本机配置的浏览器操作，依次输入设备名、配对码和 YES（每项一行）")
+		fmt.Fprintln(os.Stderr, "确认本机已配置的设备能力，依次输入设备名、配对码和 YES（每项一行）")
 		in := bufio.NewScanner(os.Stdin)
 		read := func() string {
 			if !in.Scan() {
@@ -188,7 +199,10 @@ func (w *worker) connect(parent context.Context) {
 			cancel()
 		}
 	}
-	capabilities := func() []string {
+	browserCapabilities := func() []string {
+		if w.acpOnly {
+			return nil
+		}
 		if _, e := os.Stat(w.script); e != nil {
 			return []string{}
 		}
@@ -197,17 +211,33 @@ func (w *worker) connect(parent context.Context) {
 		}
 		return browserScopes
 	}
+	capabilities := func() []string {
+		caps := append([]string{}, browserCapabilities()...)
+		for scope := range w.acp {
+			caps = append(caps, scope)
+		}
+		return caps
+	}
+	var slot acpSlot
 	if err := w.loadSites(); err != nil {
 		fmt.Fprintln(os.Stderr, "无法读取本地网站列表，停止本次连接")
 		return
 	}
-	browser, err := w.openBrowser(ctx)
-	if err != nil {
-		return
+	var browser *adapter
+	if !w.acpOnly {
+		browser, err = w.openBrowser(ctx)
+		if err != nil {
+			return
+		}
+		defer browser.close()
 	}
-	defer browser.close()
 	caps := capabilities()
-	send("HELLO", data{"access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1", "allowedSites": w.sites, "sitesLocked": w.locked})
+	helloData := data{"access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1", "allowedSites": w.sites, "sitesLocked": w.locked}
+	if w.acpOnly {
+		delete(helloData, "allowedSites")
+		delete(helloData, "sitesLocked")
+	}
+	send("HELLO", helloData)
 	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var hello frame
 	if ws.ReadJSON(&hello) != nil || hello.Type != "WELCOME" || hello.ProtocolVersion != 1 || hello.DeviceID != w.creds.DeviceID || hello.ConnectionID == "" {
@@ -250,7 +280,15 @@ func (w *worker) connect(parent context.Context) {
 		switch f.Type {
 		case "PONG", "EVENT_ACK":
 			continue
+		case "ACP_CALL", "ACP_CANCEL":
+			if !slot.handle(ctx, w, f, send) {
+				return
+			}
 		case "SET_SITES":
+			if browser == nil {
+				send("SITES_RESULT", data{"updateId": f.Payload["updateId"], "status": "REJECTED"})
+				continue
+			}
 			id, ok := f.Payload["updateId"].(string)
 			if !ok || len(id) != 36 {
 				return

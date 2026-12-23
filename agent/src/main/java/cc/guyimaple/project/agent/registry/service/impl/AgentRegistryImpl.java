@@ -9,6 +9,8 @@ import cc.guyimaple.project.agent.registry.NewAgent;
 import cc.guyimaple.project.agent.registry.PublishedAgent;
 import cc.guyimaple.project.agent.registry.service.AgentRegistry;
 import cc.guyimaple.project.babata.common.OffsetPage;
+import cc.guyimaple.project.agent.domain.entity.AgentConnectorEntity;
+import cc.guyimaple.project.agent.domain.repository.AgentConnectorRepository;
 import cc.guyimaple.project.agent.domain.entity.AgentDefinitionEntity;
 import cc.guyimaple.project.agent.domain.entity.AgentDraftEntity;
 import cc.guyimaple.project.agent.domain.entity.AgentVersionEntity;
@@ -24,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.NoSuchElementException;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -32,23 +34,25 @@ import java.util.stream.Collectors;
 public class AgentRegistryImpl implements AgentRegistry {
     private final AgentDefinitionRepository definitions;
     private final AgentDraftRepository drafts;
+    private final AgentConnectorRepository connectors;
     private final AgentVersionRepository versions;
     private final Supplier<Long> owner;
-    private final Predicate<Long> availableModel;
+    private final Function<Long, Long> currentRevision;
     private final List<AgentFactory> factories;
 
     /** 绑定账户和模型查询，并复制已注册的智能体工厂。 */
     public AgentRegistryImpl(AgentDefinitionRepository definitions,
             AgentDraftRepository drafts,
-            AgentVersionRepository versions,
+            AgentVersionRepository versions, AgentConnectorRepository connectors,
             Supplier<Long> owner,
-            Predicate<Long> availableModel,
+            Function<Long, Long> currentRevision,
             List<AgentFactory> factories) {
         this.definitions = definitions;
         this.drafts = drafts;
         this.versions = versions;
+        this.connectors = connectors;
         this.owner = owner;
-        this.availableModel = availableModel;
+        this.currentRevision = currentRevision;
         this.factories = List.copyOf(factories);
     }
 
@@ -117,14 +121,8 @@ public class AgentRegistryImpl implements AgentRegistry {
         return row;
     }
 
-    private void validate(AgentDraft draft) {
-        if (!availableModel.test(draft.modelProfileId())) {
-            throw new NoSuchElementException();
-        }
-    }
-
     private AgentDraft configuration(AgentDraftEntity draft) {
-        return new AgentDraft(draft.getModelProfileId(), draft.getInstructions(), BuiltinTools.active(draft.getCapabilityRefs()));
+        return new AgentDraft(draft.getModelConnectorId(), draft.getInstructions(), BuiltinTools.active(draft.getCapabilityRefs()));
     }
 
     /** 读取所属账户的草稿并还原能力引用列表。 */
@@ -139,11 +137,11 @@ public class AgentRegistryImpl implements AgentRegistry {
     public AgentDefinition save(Long id, long expected, AgentDraft draft) {
         var account = owner.get();
         var definition = lock(account, id, expected);
-        validate(draft);
+        currentRevision.apply(draft.modelConnectorId());
         var row = drafts.findByOwnerIdAndAgentId(account, id).orElseGet(AgentDraftEntity::new);
         row.setAgentId(id);
         row.setOwnerId(account);
-        row.setModelProfileId(draft.modelProfileId());
+        row.setModelConnectorId(draft.modelConnectorId());
         row.setInstructions(draft.instructions());
         row.setCapabilityRefs(draft.capabilityRefs());
         drafts.save(row);
@@ -158,7 +156,7 @@ public class AgentRegistryImpl implements AgentRegistry {
         var definition = lock(account, id, expected);
         var draft = drafts.findByOwnerIdAndAgentId(account, id).orElseThrow(AgentConflict::new);
         var config = configuration(draft);
-        validate(config);
+        var revision = currentRevision.apply(config.modelConnectorId());
         // 从最后发布的版本递增，回滚激活指针不会重用版本号。
         var latest = versions.findByOwnerIdAndAgentIdOrderByVersionNoDesc(account, id, new OffsetPage(1, 0));
         var snapshot = new AgentVersionEntity();
@@ -166,11 +164,14 @@ public class AgentRegistryImpl implements AgentRegistry {
         snapshot.setOwnerId(account);
         snapshot.setAgentId(id);
         snapshot.setKind(definition.getKind());
-        snapshot.setModelProfileId(config.modelProfileId());
+        snapshot.setModelRevisionId(revision);
+        snapshot.setModelConnectorId(config.modelConnectorId());
         snapshot.setInstructions(config.instructions());
         snapshot.setCapabilityRefs(config.capabilityRefs());
         // 先落库不可变快照，再切换外键并删除草稿，任一步失败均回滚。
         versions.saveAndFlush(snapshot);
+        // 默认实例与发布版本同时提交，回滚激活指针时复用原实例。
+        connectors.save(AgentConnectorEntity.builtin(snapshot, definition.getName(), true));
         definition.setCurrentVersionId(snapshot.getId());
         drafts.delete(draft);
         return published(snapshot);
@@ -182,15 +183,15 @@ public class AgentRegistryImpl implements AgentRegistry {
     public AgentDefinition activate(Long id, Long version, long expected) {
         var account = owner.get();
         var definition = lock(account, id, expected);
-        validate(version(id, version).configuration());
+        currentRevision.apply(version(id, version).configuration().modelConnectorId());
         definition.setCurrentVersionId(version);
         return view(definition, drafts.findByOwnerIdAndAgentId(account, id).isPresent());
     }
 
     private PublishedAgent published(AgentVersionEntity row) {
-        var config = new AgentDraft(row.getModelProfileId(), row.getInstructions(), BuiltinTools.active(row.getCapabilityRefs()));
+        var config = new AgentDraft(row.getModelConnectorId(), row.getInstructions(), BuiltinTools.active(row.getCapabilityRefs()));
         return new PublishedAgent(row.getId(), row.getAgentId(), row.getVersionNo(), AgentKind.valueOf(row.getKind()),
-                config, row.getCreateAt());
+                row.getModelRevisionId(), config, row.getCreateAt());
     }
 
     /** 按版本号倒序分页并将实体还原为发布快照。 */
@@ -216,9 +217,8 @@ public class AgentRegistryImpl implements AgentRegistry {
         if (!ref.ownerId().equals(owner.get())) throw new NoSuchElementException();
         var snapshot = version(ref.agentId(), ref.versionId());
         var draft = snapshot.configuration();
-        validate(draft);
         var definition = new ResolvedAgentDefinition(ref, snapshot.kind(),
-                draft.modelProfileId(), draft.instructions(), draft.capabilityRefs());
+                snapshot.modelRevisionId(), draft.instructions(), draft.capabilityRefs());
         return factory(definition.kind()).build(definition);
     }
 }

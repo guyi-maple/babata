@@ -3,7 +3,7 @@ package cc.guyimaple.project.babata.task.service.impl;
 import cc.guyimaple.project.babata.security.TaskAuthentication;
 import cc.guyimaple.project.babata.task.service.ExecutionJournal;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** 对每个模型轮次独立预留和结算，包括工具返回后的后续模型调用。 */
 @RequiredArgsConstructor
-final class BudgetedChatModel implements ChatModel {
-    private final ChatModel delegate;
+final class BudgetedChatModel implements ModelConnector {
+    private final ModelConnector delegate;
     private final TaskAuthentication identity;
     private final ExecutionJournal journal;
     private final AtomicInteger sequence = new AtomicInteger();

@@ -70,7 +70,7 @@ class SecurityIntegrationTest {
     private static RSAKey signingKey;
     @LocalServerPort int port;
     @Autowired AccountRepository accounts;
-    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelProviderRepository providers;
+    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelRevisionRepository revisions;
     @Autowired TaskRepository tasks;
     @Autowired cc.guyimaple.project.babata.task.service.WaitService waits;
     @Autowired cc.guyimaple.project.babata.task.service.TaskMaintenance timers;
@@ -79,7 +79,7 @@ class SecurityIntegrationTest {
     @Autowired cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository subscriptions;
     @Autowired StepLeaseService leases;
     @Autowired cc.guyimaple.project.babata.task.StepWorker worker;
-    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelProfileRepository profiles;
+    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelConnectorRepository connectors;
     @Autowired StepAttemptRepository attempts;
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired jakarta.persistence.EntityManager entityManager;
@@ -270,12 +270,9 @@ class SecurityIntegrationTest {
         var alice = jwt("manual-owner", ISSUER, AUD, expiry, signingKey);
         var bob = jwt("manual-other", ISSUER, AUD, expiry, signingKey);
         var json = JsonMapper.builder().build();
-        var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
+        var model = json.readTree(api(alice, "connectors/models", """
+                {"baseUrl":"%s","apiKey":"test-only-secret","name":"chat","modelKey":"demo","maxTokens":512}
                 """.formatted(baseUrl()), 201));
-        var model = json.readTree(api(alice, "model-profiles", """
-                {"providerId":"%s","name":"chat","modelName":"demo","maxTokens":512}
-                """.formatted(provider.get("id").asString()), 201));
         var agent = json.readTree(api(alice, "agents", "{\"name\":\"manual\"}", 201)).get("id").asString();
         String create = """
                 {"agentId":"%s","objective":"生成摘要"}
@@ -283,7 +280,7 @@ class SecurityIntegrationTest {
         api(alice, "tasks", create, 409);
         api(bob, "tasks", create, 404);
         String draft = """
-                {"modelProfileId":"%s","instructions":"v1","capabilityRefs":[]}
+                {"modelConnectorId":"%s","instructions":"v1","capabilityRefs":[]}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, agent + "/draft", 0, draft).statusCode());
         var first = json.readTree(change(alice, agent + "/publish", 1, null).body()).get("id").asString();
@@ -356,15 +353,12 @@ class SecurityIntegrationTest {
     void concurrentWorkersFenceExpiredAttemptsAndRunAgents() throws Exception {
         var alice = jwt("worker-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
         var json = JsonMapper.builder().build();
-        var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
+        var model = json.readTree(api(alice, "connectors/models", """
+                {"baseUrl":"%s","apiKey":"test-only-secret","name":"worker","modelKey":"demo"}
                 """.formatted(baseUrl()), 201));
-        var model = json.readTree(api(alice, "model-profiles", """
-                {"providerId":"%s","name":"worker","modelName":"demo"}
-                """.formatted(provider.get("id").asString()), 201));
         var agent = json.readTree(api(alice, "agents", "{\"name\":\"worker\"}", 201)).get("id").asString();
         var draft = """
-                {"modelProfileId":"%s","instructions":"original-instructions","capabilityRefs":["mock.write@1"]}
+                {"modelConnectorId":"%s","instructions":"original-instructions","capabilityRefs":["mock.write@1"]}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(alice, agent + "/publish", 1, null).statusCode());
@@ -455,11 +449,11 @@ class SecurityIntegrationTest {
         assertEquals(ExecutionState.CANCELLED, runs.findByOwnerIdAndId(owner, top).orElseThrow().getState());
         assertNull(steps.findByOwnerIdAndRunIdOrderById(owner, top).getFirst().getOutput());
 
-        // 排队后模型策略被修改时不得静默切换。
+        // 停用实例后，排队任务即使已固定修订也不得再调用模型。
         int before = modelRequests.get();
-        var profile = profiles.findByOwnerIdAndId(owner, Long.valueOf(model.get("id").asString())).orElseThrow();
-        profile.setTimeoutSeconds(profile.getTimeoutSeconds() + 1);
-        profiles.saveAndFlush(profile);
+        var connector = connectors.findByOwnerIdAndId(owner, Long.valueOf(model.get("id").asString())).orElseThrow();
+        connector.setEnabled(false);
+        connectors.saveAndFlush(connector);
         assertTrue(worker.poll());
         assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(owner, low).orElseThrow().getState());
         assertEquals(before, modelRequests.get());
@@ -490,15 +484,12 @@ class SecurityIntegrationTest {
 
     private String publishTaskAgent(String token, String name) throws Exception {
         var json = JsonMapper.builder().build();
-        var provider = json.readTree(api(token, "model-providers", """
-                {"name":"%s","baseUrl":"%s","apiKey":"test-only-secret"}
-                """.formatted(name, baseUrl()), 201));
-        var model = json.readTree(api(token, "model-profiles", """
-                {"providerId":"%s","name":"%s","modelName":"demo","maxTokens":512}
-                """.formatted(provider.get("id").asString(), name), 201));
+        var model = json.readTree(api(token, "connectors/models", """
+                {"baseUrl":"%s","apiKey":"test-only-secret","name":"%s","modelKey":"demo","maxTokens":512}
+                """.formatted(baseUrl(), name), 201));
         var agent = json.readTree(api(token, "agents", "{\"name\":\"" + name + "\"}", 201)).get("id").asString();
         var draft = """
-                {"modelProfileId":"%s","instructions":"test","capabilityRefs":[]}
+                {"modelConnectorId":"%s","instructions":"test","capabilityRefs":[]}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(token, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(token, agent + "/publish", 1, null).statusCode());
@@ -1490,6 +1481,56 @@ class SecurityIntegrationTest {
                 assertTrue(result.contains("received-tree"), result);
                 assertEventSequence(result, "run.completed");
                 assertTrue(grants.findByOwnerId(account).isEmpty());
+                // ACP 工具不经模型调用，必须显式选择当前账户已声明的设备目标。
+                socket.sendText(deviceFrame(""+id, first, "CAPABILITIES_UPDATED", java.util.Map.of(
+                        "capabilities", java.util.List.of("acp.local@1"))), true).join();
+                assertEquals("EVENT_ACK", json.readTree(frames.poll(5, java.util.concurrent.TimeUnit.SECONDS)).get("type").asString());
+                assertEquals("[\"local\"]", api(owner, "connectors/devices/" + id + "/acp-tools", null, 200));
+                var config = """
+                        {"implementation":"local-acp","name":"local","deviceConnectorId":"%s","toolId":"local"}
+                        """.formatted(id);
+                api(other, "connectors/agents", config, 404);
+                api(owner, "connectors/agents", config.replace("local\"}", "absent\"}"), 404);
+                var connector = json.readTree(api(owner, "connectors/agents", config, 201));
+                var target = json.writeValueAsString(java.util.Map.of("agentConnectorId", connector.get("id").asString()));
+                api(other, "conversations", target, 404);
+                var local = json.readTree(api(owner, "conversations", target, 201));
+                assertEquals(connector.get("id"), local.get("agentConnectorId"));
+                int before = modelRequests.get();
+                var prompt = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/conversations/"
+                                + local.get("id").asString() + "/messages/stream"))
+                        .header("Authorization", "Bearer " + owner).header("Content-Type", "application/json")
+                        .header("Idempotency-Key", "local-turn")
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"text\":\"hello-acp\"}")).build();
+                var localReply = client.sendAsync(prompt, HttpResponse.BodyHandlers.ofString());
+                var command = json.readTree(frames.poll(8, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals("ACP_CALL", command.get("type").asString());
+                assertEquals("hello-acp", command.at("/payload/input/text").asString());
+                var callId = command.at("/payload/callId").asString();
+                for (int sequence : new int[]{1,1,2}) {
+                    socket.sendText(deviceFrame(""+id, first, "ACP_EVENT", java.util.Map.of(
+                            "callId", callId, "sequence", sequence, "event", sequence == 1 ? "delta" : "completed",
+                            "text", "local-answer")), true).join();
+                }
+                var output = localReply.get(8, java.util.concurrent.TimeUnit.SECONDS).body();
+                assertEventSequence(output, "run.completed");
+                assertTrue(output.contains("local-answer"));
+                assertFalse(output.contains("local-answerlocal-answer"));
+                assertEquals(before, modelRequests.get());
+                var again = HttpRequest.newBuilder(prompt, (k,v) -> !k.equalsIgnoreCase("Idempotency-Key"))
+                        .header("Idempotency-Key", "local-stop").build();
+                var interrupted = client.sendAsync(again, HttpResponse.BodyHandlers.ofString());
+                var next = json.readTree(frames.poll(8, java.util.concurrent.TimeUnit.SECONDS));
+                var nextId = next.at("/payload/callId").asString();
+                assertEquals("local-answer", next.at("/payload/input/history/0/assistant").asString());
+                api(other, "runs/" + nextId + "/cancel", "{}", 404);
+                api(owner, "runs/" + nextId + "/cancel", "{}", 204);
+                var cancellation = json.readTree(frames.poll(8, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals("ACP_CANCEL", cancellation.get("type").asString());
+                assertFalse(interrupted.isDone());
+                socket.sendText(deviceFrame(""+id, first, "ACP_EVENT", java.util.Map.of(
+                        "callId", nextId, "sequence", 1, "event", "cancelled")), true).join();
+                assertEventSequence(interrupted.get(8, java.util.concurrent.TimeUnit.SECONDS).body(), "run.cancelled");
                 var rotated = devices.refresh(credentials.get("refresh").toString());
                 // 离线修改不能覆盖重连时由本机强制指定的规则。
                 api(owner, path, body, 200);
@@ -1553,7 +1594,7 @@ class SecurityIntegrationTest {
                 .header("Authorization", "Bearer " + token);
         if (key != null) request.header("Idempotency-Key", key);
         if (body != null) request.header("Content-Type", "application/json")
-                .method(path.matches("model-(providers|profiles)/[0-9]+") ? "PUT" : "POST",
+                .method(path.matches("connectors/models/[0-9]+") ? "PUT" : "POST",
                         HttpRequest.BodyPublishers.ofString(body));
         try (var client = HttpClient.newHttpClient()) {
             var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
@@ -1572,40 +1613,37 @@ class SecurityIntegrationTest {
         var owner = jwt("models", ISSUER, AUD, expires, signingKey);
         var other = jwt("different", ISSUER, AUD, expires, signingKey);
         var json = JsonMapper.builder().build();
-        String provider = """
-                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
+        String input = """
+                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret","modelKey":"demo","temperature":0.3}
                 """.formatted(baseUrl());
-        api(owner, "model-providers", provider.replace(baseUrl(), "https://not-allowed.example"), 400);
-        api(owner, "model-providers", provider.replace("test-only-secret", ""), 400);
-        var created = api(owner, "model-providers", provider, 201);
-        var providerId = Long.valueOf(json.readTree(created).get("id").asString());
-        var ciphertext = providers.findById(providerId).orElseThrow().getApiKeyCiphertext();
+        var path = "connectors/models";
+        api(owner, path, input.replace(baseUrl(), "https://not-allowed.example"), 400);
+        api(owner, path, input.replace("test-only-secret", ""), 400);
+        api(owner, path, input.replace("0.3", "3.0"), 400);
+        var created = api(owner, path, input, 201);
+        var saved = json.readTree(created);
+        var id = saved.get("id").asString();
+        var revision = Long.valueOf(saved.get("revisionId").asString());
+        var ciphertext = revisions.findById(revision).orElseThrow().getApiKeyCiphertext();
         assertNotNull(ciphertext);
         assertFalse(ciphertext.contains("test-only-secret"));
         assertFalse(created.contains(ciphertext));
-        api(owner, "model-providers", provider, 409);
-        assertEquals("[]", api(other, "model-providers", null, 200));
-        String profile = """
-                {"providerId":"%s","name":"demo","modelName":"demo","temperature":0.3,"maxTokens":20}
-                """.formatted(json.readTree(created).get("id").asString());
-        api(other, "model-profiles", profile, 404);
-        api(owner, "model-profiles", profile.replace("0.3", "3.0"), 400);
-        var saved = api(owner, "model-profiles", profile, 201);
-        String id = json.readTree(saved).get("id").asString();
-        assertTrue(api(owner, "model-profiles", null, 200).contains(id));
-        assertEquals("[]", api(other, "model-profiles", null, 200));
-        String providerPath = "model-providers/" + json.readTree(created).get("id").asString();
-        String profilePath = "model-profiles/" + id;
-        api(other, providerPath, provider, 404);
-        api(other, profilePath, profile, 404);
-        api(owner, providerPath, provider.replace("test-only-secret", "").replace("demo", "updated"), 200);
-        assertEquals(ciphertext, providers.findById(providerId).orElseThrow().getApiKeyCiphertext());
-        assertTrue(api(owner, profilePath, profile.replace("demo", "changed"), 200).contains("changed"));
-        String test = profilePath + "/test";
+        assertFalse(created.contains("test-only-secret"));
+        api(owner, path, input, 409);
+        assertTrue(api(owner, path, null, 200).contains(id));
+        assertEquals("[]", api(other, path, null, 200));
+        var item = path + "/" + id;
+        api(other, item, input, 404);
+        var updated = json.readTree(api(owner, item, input.replace("test-only-secret", "").replace("demo", "changed"), 200));
+        var next = Long.valueOf(updated.get("revisionId").asString());
+        assertNotEquals(revision, next);
+        assertEquals(ciphertext, revisions.findById(next).orElseThrow().getApiKeyCiphertext());
+        assertEquals("demo", revisions.findById(revision).orElseThrow().getModelKey());
+        var test = item + "/test";
         api(other, test, "{}", 404);
         assertEquals("{\"ok\":true}", api(owner, test, "{}", 200, "retry-model"));
         assertEquals("{\"ok\":true}", api(owner, test, "{}", 200, "retry-model"));
-        api(owner, providerPath, provider.replace("test-only-secret", "incorrect"), 200);
+        api(owner, item, input.replace("test-only-secret", "incorrect"), 200);
         assertTrue(api(owner, test, "{}", 502).contains("BAD_GATEWAY"));
     }
 
@@ -1665,12 +1703,9 @@ class SecurityIntegrationTest {
         var alice = jwt("agent-owner", ISSUER, AUD, expiry, signingKey);
         var bob = jwt("agent-other", ISSUER, AUD, expiry, signingKey);
         var json = JsonMapper.builder().build();
-        var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
+        var model = json.readTree(api(alice, "connectors/models", """
+                {"baseUrl":"%s","apiKey":"test-only-secret","name":"chat","modelKey":"demo"}
                 """.formatted(baseUrl()), 201));
-        var model = json.readTree(api(alice, "model-profiles", """
-                {"providerId":"%s","name":"chat","modelName":"demo"}
-                """.formatted(provider.get("id").asString()), 201));
         String create = "{\"name\":\"time agent\"}";
         var id = json.readTree(api(alice, "agents", create, 201)).get("id").asString();
         api(alice, "agents", create, 409);
@@ -1678,7 +1713,7 @@ class SecurityIntegrationTest {
         assertEquals("[]", api(bob, "agents", null, 200));
         assertEquals(409, change(alice, id + "/publish", 0, null).statusCode());
         String draft = """
-                {"modelProfileId":"%s","instructions":"v1 instructions","capabilityRefs":["mock.write@1"]}
+                {"modelConnectorId":"%s","instructions":"v1 instructions","capabilityRefs":["mock.write@1"]}
                 """.formatted(model.get("id").asString());
         String save = id + "/draft";
         assertEquals(404, change(bob, save, 0, draft).statusCode());
@@ -1700,16 +1735,23 @@ class SecurityIntegrationTest {
                     .get("id").asString();
         }
         api(alice, "agents/" + save, null, 404);
+        // 编辑实例只影响之后发布的版本，历史版本仍指向原有模型修订。
+        var edited = json.readTree(api(alice, "connectors/models/" + model.get("id").asString(), """
+                {"baseUrl":"%s","name":"chat","modelKey":"demo","temperature":0.5}
+                """.formatted(baseUrl()), 200));
+        assertNotEquals(model.get("revisionId"), edited.get("revisionId"));
         assertEquals(200, change(alice, save, 2, draft.replace("v1", "v2")).statusCode());
         var second = change(alice, publish, 3, null);
         assertEquals(201, second.statusCode());
         assertEquals(2, json.readTree(second.body()).get("versionNo").asInt());
+        assertEquals(edited.get("revisionId"), json.readTree(second.body()).get("modelRevisionId"));
         String history = "agents/" + id + "/versions";
         assertEquals(2, json.readTree(api(alice, history, null, 200)).size());
         assertTrue(api(alice, history + "/" + v1, null, 200).contains("v1 instructions"));
         api(bob, history + "/" + v1, null, 404);
         // 通过实体更新触发数据库的版本不可变约束。
         var snapshot = snapshots.findById(Long.valueOf(v1)).orElseThrow();
+        assertEquals(model.get("revisionId").asString(), snapshot.getModelRevisionId().toString());
         assertEquals(java.util.List.of("mock.write@1"), snapshot.getCapabilityRefs());
         snapshot.setInstructions("changed");
         assertThrows(DataIntegrityViolationException.class, () -> snapshots.saveAndFlush(snapshot));
@@ -1766,15 +1808,12 @@ class SecurityIntegrationTest {
         var alice = jwt("stream-owner", ISSUER, AUD, expires, signingKey);
         var bob = jwt("stream-foreign", ISSUER, AUD, expires, signingKey);
         var json = JsonMapper.builder().build();
-        var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
+        var model = json.readTree(api(alice, "connectors/models", """
+                {"baseUrl":"%s","apiKey":"test-only-secret","name":"chat","modelKey":"demo"}
                 """.formatted(baseUrl()), 201));
-        var model = json.readTree(api(alice, "model-profiles", """
-                {"providerId":"%s","name":"chat","modelName":"demo"}
-                """.formatted(provider.get("id").asString()), 201));
         var id = json.readTree(api(alice, "agents", "{\"name\":\"stream\"}", 201)).get("id").asString();
         var draft = """
-                {"modelProfileId":"%s","instructions":"test","capabilityRefs":[]}
+                {"modelConnectorId":"%s","instructions":"test","capabilityRefs":[]}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, id + "/draft", 0, draft).statusCode());
         assertEquals(201, change(alice, id + "/publish", 1, null).statusCode());
@@ -1833,14 +1872,39 @@ class SecurityIntegrationTest {
         return workerApp(false);
     }
 
+    @Test
+    void modelUpdateWithoutMasterKeyKeepsPreviousRevision() throws Exception {
+        var token = jwt("connector-key-check", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey);
+        var json = JsonMapper.builder().build();
+        var body = """
+                {"name":"edit","baseUrl":"%s","apiKey":"test-only-secret","modelKey":"demo"}
+                """.formatted(baseUrl());
+        var saved = json.readTree(api(token, "connectors/models", body, 201));
+        int originalPort = port;
+        // 用同一个临时数据库模拟漏配主密钥的另一进程，失败后原密文和指针必须不变。
+        try (var app = workerApp(false, "")) {
+            port = app.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+            var error = api(token, "connectors/models/" + saved.get("id").asString(), body, 503);
+            assertTrue(error.contains("MODEL_ENCRYPTION_KEY_MISSING"));
+            assertFalse(error.contains("test-only-secret"));
+        } finally {
+            port = originalPort;
+        }
+        assertEquals(saved, json.readTree(api(token, "connectors/models", null, 200)).get(0));
+    }
+
     private org.springframework.context.ConfigurableApplicationContext workerApp(boolean enabled) {
+        return workerApp(enabled, ConversationTestConfiguration.KEY);
+    }
+
+    private org.springframework.context.ConfigurableApplicationContext workerApp(boolean enabled, String encryptionKey) {
         return new org.springframework.boot.builder.SpringApplicationBuilder(Application.class, ConversationTestConfiguration.class)
                 .run("--babata.tasks.enabled=" + enabled, "--babata.tasks.lease-seconds=2",
                         "--babata.tasks.poll-ms=100", "--server.port=0", "--server.address=127.0.0.1", "--spring.datasource.url=" + DB.getJdbcUrl(),
                         "--spring.datasource.username=" + DB.getUsername(), "--spring.datasource.password=" + DB.getPassword(),
                         "--babata.oidc.issuer=" + ISSUER, "--babata.oidc.audience=" + AUD,
                         "--babata.oidc.jwks=http://127.0.0.1:" + keys.getAddress().getPort() + "/keys",
-                        "--babata.models.encryption-key=" + ConversationTestConfiguration.KEY,
+                        "--babata.models.encryption-key=" + encryptionKey,
                         "--babata.models.allowed-base-urls=" + baseUrl());
     }
 
@@ -1851,17 +1915,14 @@ class SecurityIntegrationTest {
         var alice = jwt("conversation-owner", ISSUER, AUD, expiry, signingKey);
         var bob = jwt("conversation-foreign", ISSUER, AUD, expiry, signingKey);
         var json = JsonMapper.builder().build();
-        var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
+        var model = json.readTree(api(alice, "connectors/models", """
+                {"baseUrl":"%s","apiKey":"test-only-secret","name":"chat","modelKey":"demo"}
                 """.formatted(baseUrl()), 201));
-        var model = json.readTree(api(alice, "model-profiles", """
-                {"providerId":"%s","name":"chat","modelName":"demo"}
-                """.formatted(provider.get("id").asString()), 201));
         String id = json.readTree(api(alice, "agents", "{\"name\":\"memory\"}", 201)).get("id").asString();
         String create = "{\"agentId\":\"" + id + "\"}";
         api(alice, "conversations", create, 404);
         String draft = """
-                {"modelProfileId":"%s","instructions":"original-instructions"}
+                {"modelConnectorId":"%s","instructions":"original-instructions"}
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, id + "/draft", 0, draft).statusCode());
         var version = json.readTree(change(alice, id + "/publish", 1, null).body()).get("id");
@@ -1998,7 +2059,7 @@ class SecurityIntegrationTest {
         api(token, "me", "{}", 405);
         api(token, "agents?cursor=0&page=1", null, 400);
         api(token, "conversations?limit=101", null, 400);
-        api(token, "model-profiles?cursor=-1", null, 400);
+        api(token, "connectors/models?cursor=-1", null, 400);
         var missing = api(token, "conversations/1/messages", "{}", 400);
         assertTrue(missing.contains("Idempotency-Key"), missing);
         api(token, "agents", "{\"name\":\"first\"}", 201);

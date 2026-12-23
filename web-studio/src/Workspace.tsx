@@ -26,6 +26,7 @@ const Tasks = lazy(() => import('./Tasks').then((m) => ({ default: m.Tasks })))
 const Approvals = lazy(() => import('./Tasks').then((m) => ({ default: m.Approvals })))
 const Models = lazy(() => import('./Settings').then((m) => ({ default: m.Models })))
 const Tools = lazy(() => import('./Settings').then((m) => ({ default: m.Tools })))
+const AgentConnectors = lazy(() => import('./AgentConnectors'))
 const Agents = lazy(() => import('./Agents').then((m) => ({ default: m.Agents })))
 
 const nav = [
@@ -35,7 +36,8 @@ const nav = [
   ['approvals', '审批中心', ShieldCheck],
   ['devices', '设备中心', Monitor],
   ['agents', 'Agent 工作室', Bot],
-  ['models', '模型管理', Boxes],
+  ['agent-connectors', 'Agent 连接器', Bot],
+  ['models', '模型连接器', Boxes],
   ['tools', '内置工具', Wrench],
 ] as const
 export type Page = (typeof nav)[number][0]
@@ -178,6 +180,8 @@ export default function Workspace() {
                   <Approvals go={go} route={id} />
                 ) : page === 'devices' ? (
                   <Devices />
+                ) : page === 'agent-connectors' ? (
+                  <AgentConnectors go={go} />
                 ) : page === 'models' ? (
                   <Models go={go} />
                 ) : page === 'tools' ? (

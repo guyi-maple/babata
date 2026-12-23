@@ -58,7 +58,7 @@ pnpm dev
 
 - 登录使用 `babata-web` 授权码与 PKCE。令牌保存在内存中。刷新时按当前标签页的登录标记重新检查单点登录。
 - Vite 将 `/api` 代理给 `http://127.0.0.1:8080`。如需调整，在前端运行配置中设置 `BABATA_API_URL`。认证地址可通过 `web-studio/.env.local` 中的 `VITE_OIDC_ISSUER` 修改，需与后端 issuer 一致。生产部署需将 `/api` 反向代理到后端，并关闭 SSE 响应缓冲。
-- 在「模型管理」添加提供商，直接输入 API Key，保存后立即生效。提供商和模型均可点击「编辑」修改。在模型配置中填写模型 ID 后测试连接，调用真实模型可能计费。
+- 在「模型连接器」点击「添加连接器」，填写名称、服务地址、API Key 和模型 ID，一次保存。测试连接会调用真实模型，可能计费。Agent 工作室只允许选择已启用且配置好密钥的实例。
 - 可在「内置工具」直接试用当前时间和网络搜索。进入「Agent 工作室」创建助手，选择模型、填写系统指令并发布。在「调试」中测试版本，或开始对话。会话顶部的 Token 按钮展示输入、输出和完成轮次，切换版本只影响新会话。
 - 对话和工作室调试回复支持 Markdown 表格、任务列表和数学公式。行内公式可写成 `$x^2$` 或 `\(x^2\)`，独立公式使用 `$$` 或 `\[ … \]` 包围。
 - 在代码围栏后标注语言（如 `java`、`python`、`ts`）启用对应语法高亮。点击「复制」可复制原始代码。标注 `mermaid` 可渲染流程图和时序图等，点击「查看源码」切换视图。图表渲染失败时自动显示源码。
@@ -96,8 +96,8 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 前端客户端 babata-web 使用授权码与 PKCE S256，开发回调位于 http://127.0.0.1:5173/。API 只接受 Bearer 访问令牌，默认 audience 为 babata-api。
 - 可通过 BABATA_OIDC_ISSUER、BABATA_OIDC_JWKS、BABATA_OIDC_AUDIENCE 修改配置。默认 issuer 为 http://127.0.0.1:18080/realms/babata。改变端口时需要同步调整 issuer。
 - GET /api/v1/me 返回当前账户的 ownerId。未登录返回 401。服务端按 issuer 与 sub 绑定 Long 类型的账户 ID，不接受请求指定账户。
-- 首次使用模型管理前，用 `openssl rand -base64 32` 生成一次主密钥，写入受限的外部 Spring 配置文件中的 `babata.models.encryption-key`。所有实例和重启后使用同一值，单独备份，勿提交到仓库或存入数据库。缺少主密钥时无法保存或解密 API Key。
-- 所有 Agent 自动获得内置工具和本人在线设备上报的全部能力。设备操作的结果会返回给模型。
+- 首次使用模型连接器前，用 `openssl rand -base64 32` 生成一次主密钥，写入受限的外部 Spring 配置文件中的 `babata.models.encryption-key`。所有实例和重启后使用同一值，单独备份，勿提交到仓库或存入数据库。从仓库根目录启动时，可使用已被 Git 忽略的 `config/application.properties`，设置 `babata.models.encryption-key=<Base64 主密钥>` 并限制文件仅本人可读写。已有密文时必须恢复原主密钥。缺少主密钥时保存 API Key 返回 503 和 `MODEL_ENCRYPTION_KEY_MISSING`。
+- 内置 Agent 自动获得内置工具和本人在线设备上报的普通工具。设备操作的结果会返回给模型。
 
 ## HTTP 接口约定
 
@@ -117,6 +117,16 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 消息发送与工具调用必须提供 `Idempotency-Key`，运行记录保存在数据库。模型测试、Agent 调试和取消运行可选提供该头。后者按账户、操作和目标 ID 隔离，最多保留 1024 条记录，最长 10 分钟，仅在当前进程内有效。相同键在执行中或参数不一致时返回 409。完成后同键重试返回先前结果，流式重试只返回原终态。重启、过期或缓存淘汰后可能重新执行。
 - 请求 SSE 时先检查 HTTP 状态及 Content-Type。流开启后只通过事件通知终态，客户端以 runId 和 sequence 区分运行与事件顺序。调试或会话运行取消成功返回 204，原事件流收到 run.cancelled。
 
+## Agent 连接器
+
+「Agent 工作室」负责编辑、调试和发布内置助手。每个发布版本自动创建一个连接器，切换当前版本只改变新会话的默认选择。已有会话和显式绑定的任务保留原目标。也可在「Agent 连接器」手动固定历史版本，或选择在线电脑上的 [本地 ACP 工具](docs/device/README.md#本地-acp-agent)。
+
+- GET `/api/v1/connectors/agents` 分页返回实例。新建会话时从 `available=true` 的实例中选择。历史自动实例仍可用于原会话。
+- POST `/api/v1/connectors/agents` 接受 `{"name":"会议助手","implementation":"builtin","agentVersionId":"202"}` 或 `{"name":"本机助手","implementation":"local-acp","deviceConnectorId":"301","toolId":"coding"}`。
+- PUT `/api/v1/connectors/agents/401` 提交 `{"enabled":false}` 停止接受新调用。更换目标需新建实例。
+- 会话和手动任务使用 `agentConnectorId`，工作流和团队使用 `agent-connector:401@1`。旧版 `agentId` 与 `agent:101@202` 仍可使用。旧版手动任务在每次触发时选择当前发布版本。
+- 本地 ACP 需要服务进程接入设备网关。建议使用一体化应用，独立会话服务无法直接调用其他进程中的设备连接。本地工具没有可核验的模型 Token 用量，不能配置 Token 预算。
+
 ## 持久任务与运行控制
 
 默认启用后台调度。启动应用后会自动领取数据库中已到期的单步 Agent 任务，并可能产生模型调用费用。仅需创建或查看任务时，可设置 `BABATA_TASKS_ENABLED=false` 关闭当前实例的轮询。
@@ -125,13 +135,13 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 |操作|请求|预期|
 |---|---|---|
-|创建|POST `/api/v1/tasks`，提交 `{"agentId":"101","objective":"生成摘要"}`|201，返回 `{"id":"201"}`，任务已启用|
+|创建|POST `/api/v1/tasks`，提交 `{"agentConnectorId":"401","objective":"生成摘要"}`|201，返回 `{"id":"201"}`，任务已启用|
 |启动|POST `/api/v1/tasks/201/runs`，请求头 `Idempotency-Key: summary-1`，提交 `{"text":"会议内容"}`|202，返回 `{"runId":"301","statusUrl":"/api/v1/runs/301"}`|
 |查看|GET `/api/v1/runs/301`|200，返回运行 ID、任务 ID 和 state，成功后 text 为最终回复|
 |步骤|GET `/api/v1/runs/301/steps`|200，返回步骤状态、尝试次数、等待原因、重试时间和结果|
 |取消|POST `/api/v1/runs/301/cancel`|204，排队时直接取消，执行中由 Worker 确认，已完成的运行保持原结果|
 
-手动任务默认不重入，总截止时间为启动后一小时。每次新启动固定当时的 Agent 发布版本、模型策略、提供方版本和能力引用。手动幂等键按账户和任务隔离，文本保留原始空白。即使取消或服务重启，同键同输入仍返回原运行。同键异参、前次运行未结束时换键启动均返回 409。取消后用新键可创建下一次运行。
+手动任务默认不重入，总截止时间为启动后一小时。每次新启动固定所选执行目标，内置 Agent 另记录模型配置与能力引用。手动幂等键按账户和任务隔离，文本保留原始空白。即使取消或服务重启，同键同输入仍返回原运行。同键异参、前次运行未结束时换键启动均返回 409。取消后用新键可创建下一次运行。
 
 ### 后台执行
 
@@ -152,7 +162,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 |---|---:|---|
 |`babata.tasks.global-limit`|5|集群活跃步骤数|
 |`babata.tasks.owner-limit`|3|单账户活跃步骤数|
-|`babata.tasks.model-limit`|2|单模型配置活跃步骤数|
+|`babata.tasks.model-limit`|2|单模型连接器活跃步骤数|
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
 
 ### 里程碑三　Workflow 与 Supervisor
@@ -171,7 +181,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
   "entry": "asr",
   "nodes": [
     {"id":"asr","type":"TOOL","ref":"asr.transcribe@1","input":{"audioId":"${input.audioId}"}},
-    {"id":"summary","type":"AGENT","ref":"agent:101@202","input":{"transcriptId":"${steps.asr.output.artifactId}"}},
+    {"id":"summary","type":"AGENT","ref":"agent-connector:401@1","input":{"transcriptId":"${steps.asr.output.artifactId}"}},
     {"id":"approve","type":"APPROVAL","input":{"draft":"${steps.summary.output}"}},
     {"id":"publish","type":"TOOL","ref":"mock.write@1","input":{"draft":"${steps.summary.output}"}}
   ],
@@ -186,7 +196,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 工作流和团队的 `policy.tokenBudget` 指定所有分支共享的 Token 预算，省略时不限额，显式设置时范围为 1 到 131072。分支最终失败后停止派发，保留已完成的输出。
 - `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。审批与最终发布必须使用完全相同的 draft 路径。
 - `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
-- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent:101@202","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。P2 只允许一层委派。并行上限同时受调度器额度约束。
+- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。P2 只允许一层委派。并行上限同时受调度器额度约束。
 - 团队及本地模拟转写在发布时获得按版本隔离的只读授权，默认有效 24 小时、最多 100 次。转写和发布仍使用模拟服务。可运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneThree*' -Dsurefire.failIfNoSpecifiedTests=false` 验证以上行为。
 
 ### 里程碑二　可靠等待、审批和定时触发
@@ -229,7 +239,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 ## 设备与 Agent 工具
 
-设备配对后通过 WebSocket 上报能力。平台为当前用户的所有 Agent 装配在线设备工具。业务步骤由 Agent 按用户指令组织。详见[设备协议和能力](docs/device/README.md)。
+设备配对后通过 WebSocket 上报能力。平台为当前用户的内置 Agent 装配在线设备普通工具。业务步骤由 Agent 按用户指令组织。详见[设备协议和能力](docs/device/README.md)。
 
 桌面客户端需要 Go 1.22.2 以上、Node 24、工作台依赖和 Playwright Chromium。Linux 需要已解锁的活动会话、systemd-logind 和 Secret Service。首次启动无需指定站点，默认允许全部 HTTP 和 HTTPS 网站。
 
@@ -245,13 +255,15 @@ go run . -server http://127.0.0.1:8080 -headless
 
 ## 模型和工具 API
 
+[模型连接器](docs/Degsion.md#24-连接器)目前支持 OpenAI 兼容协议。Liquibase 023 按原模型 ID 创建实例及初始修订，保留草稿和已发布 Agent 的引用。原提供商表归档为 `legacy_model_provider`。升级时同步更新前后端，旧的提供商和模型配置接口已移除。仅有历史密钥别名的实例需补录 API Key 并重新发布 Agent。
+
 以下接口均以 `/api/v1` 开头，使用当前账户的 Bearer 访问令牌。首次启动由 Liquibase 在空库中建表。实体主键由 Yitter 生成，数据库使用 BIGINT，接口用十进制字符串传递 ID，以免浏览器丢失精度。调试和会话的 runId 保留 UUID，持久任务的 runId 使用十进制字符串。
 
-1. 按上文配置后端主密钥。提供商 API Key 使用 AES-256-GCM 加密入库，与账户和服务地址绑定，响应仅通过 `apiKeyConfigured` 标识是否已填写。历史别名不能转换成密钥，升级后需编辑原提供商补录。
-2. `POST /model-providers` 提交 `{"name":"openai","baseUrl":"https://api.openai.com/v1","apiKey":"<API Key>"}`。默认允许 OpenAI 和 DeepSeek，BABATA_MODEL_BASE_URLS 可覆盖为逗号分隔的完整地址。只允许 HTTPS，回环地址可用 HTTP。
-3. `POST /model-profiles` 提交 `{"providerId":"101","name":"assistant","modelName":"模型名称","timeoutSeconds":30}`。temperature 和 maxTokens 可省略。两个资源均可用 GET 列表查询。使用 `PUT /model-providers/{id}` 和 `PUT /model-profiles/{id}` 提交同结构的完整配置进行编辑。服务地址不变时，省略或留空 apiKey 会保留原密钥。
-4. `POST /model-profiles/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
-5. `GET /capabilities` 返回内置工具。所有 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史版本里的模拟天气引用在读取时忽略。
+1. 配置后端主密钥。API Key 使用 AES-256-GCM 加密入库，绑定账户和服务地址。响应只返回 `apiKeyConfigured` 标志。
+2. `POST /connectors/models` 提交 `{"implementation":"openai-compatible","name":"assistant","baseUrl":"https://api.openai.com/v1","apiKey":"<API Key>","modelKey":"模型名称","timeoutSeconds":30}`。可选参数包括 temperature、maxTokens 和 enabled。默认允许 OpenAI 和 DeepSeek，可用 BABATA_MODEL_BASE_URLS 配置完整地址白名单。仅回环地址允许 HTTP。
+3. `GET /connectors/models` 分页列出实例。`PUT /connectors/models/{id}` 提交完整配置，地址不变时可留空 apiKey。每次保存产生新 revisionId。Agent 发布时固定修订，修改模型或密钥后需重新发布，旧版本仍使用原密钥。停用实例可阻止所有版本发起新调用。
+4. `POST /connectors/models/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
+5. `GET /capabilities` 返回内置工具。内置 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史版本里的模拟天气引用在读取时忽略。
 6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。
 
 |工具|模型函数名|请求示例|行为|
@@ -263,13 +275,13 @@ go run . -server http://127.0.0.1:8080 -headless
 
 ## Agent 草稿、发布和调试
 
-以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型配置。capabilityRefs 可省略，历史配置不会限制工具可用范围。
+以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型连接器。capabilityRefs 可省略，历史配置不会限制工具可用范围。
 
 | 操作 | 请求 | 请求体或条件 |
 |---|---|---|
 | 创建 | POST /agents | `{"name":"查询助手","kind":"CHAT_CLIENT","description":"时间与搜索演示"}` |
 | 列表与详情 | GET /agents、GET /agents/{id} | 列表支持 page 和 size，详情返回当前修订号 version、currentVersionId、hasDraft |
-| 保存草稿 | PUT /agents/{id}/draft | `{"modelProfileId":"102","instructions":"使用工具查询时间和公开资料，搜索时附上来源","capabilityRefs":[]}` |
+| 保存草稿 | PUT /agents/{id}/draft | `{"modelConnectorId":"102","instructions":"使用工具查询时间和公开资料，搜索时附上来源","capabilityRefs":[]}` |
 | 查看草稿 | GET /agents/{id}/draft | 草稿不存在时返回 404 |
 | 发布 | POST /agents/{id}/publish | 无请求体。返回不可变版本，清除已发布草稿 |
 | 查看版本 | GET /agents/{id}/versions、GET /agents/{id}/versions/{versionId} | 列表按发布序号倒序，支持 page 和 size |
@@ -306,7 +318,7 @@ curl -i -X POST "http://127.0.0.1:8080/api/v1/runs/$RUN_ID/cancel" \
 
 | 请求 | 用途 |
 |---|---|
-| POST /api/v1/conversations | 请求体 `{"agentId":"103","title":"时间查询"}`。title 可选，也可传 agentVersionId 指定历史版本 |
+| POST /api/v1/conversations | 请求体 `{"agentConnectorId":"401","title":"时间查询"}`。title 可选 |
 | GET /api/v1/conversations | 按最近发送时间倒序列出自己的会话 |
 | GET /api/v1/conversations/{id} | 读取标题、Agent 和绑定的版本 |
 | POST /api/v1/conversations/{id}/messages | 发送 `{"text":"现在上海几点？"}`，返回本轮终态事件 |

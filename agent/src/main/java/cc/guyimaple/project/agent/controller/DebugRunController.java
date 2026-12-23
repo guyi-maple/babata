@@ -1,6 +1,6 @@
 package cc.guyimaple.project.agent.controller;
 
-import cc.guyimaple.project.agent.registry.service.RunService;
+import cc.guyimaple.project.agent.registry.service.AgentConnectorService;
 import cc.guyimaple.project.api.service.ExecutionKeys;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -12,7 +12,7 @@ import java.util.UUID;
 @RestController
 @RequiredArgsConstructor
 public class DebugRunController {
-    private final RunService runtime;
+    private final AgentConnectorService runtime;
     private final ExecutionKeys keys;
 
     /** 校验调试运行标识并在当前账户内幂等取消。 */

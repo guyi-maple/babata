@@ -1,7 +1,7 @@
 package cc.guyimaple.project.agent.service;
 
 import org.springframework.ai.agent.checkpoint.CheckpointStore;
-import org.springframework.ai.chat.model.ChatModel;
+import cc.guyimaple.project.babata.model.ModelConnector;
 
 /** 由持久执行环境为当前调用提供检查点和受预算约束的模型。 */
 public interface AgentExecution {
@@ -9,5 +9,5 @@ public interface AgentExecution {
     CheckpointStore checkpoint();
 
     /** 按当前身份选择普通模型或带预算校验的模型。 */
-    ChatModel model(Long id);
+    ModelConnector model(Long revisionId);
 }
