@@ -1,20 +1,21 @@
 package cc.guyimaple.project.application;
 
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ExpressionStatementTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.DocTrees;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreePathScanner;
-import javax.lang.model.element.Modifier;
-import javax.tools.ToolProvider;
-import org.junit.jupiter.api.Test;
-
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import javax.lang.model.element.Modifier;
+import javax.tools.ToolProvider;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,13 +25,10 @@ class SourceLayoutTest extends TreePathScanner<Void, Path> {
     private DocTrees docs;
 
     @Test
-    void verifySourceLayoutAndDocumentation() throws IOException {
-        Path root = Files.isDirectory(Path.of("application")) ? Path.of(".") : Path.of("..");
+    void verifySourceLayoutAndDocumentation() throws Exception {
         List<Path> sources = new ArrayList<>();
-        for (String dir : List.of("application/src", "common/src", "agent/src", "collector/src", "domain/src",
-                "security/src", "model/src", "capability/src", "conversation/src", "api/src",
-                "task/src", "device/src", "event/src", "orchestration/src")) {
-            try (var paths = Files.walk(root.resolve(dir))) {
+        for (var module : ModuleLayout.modules()) {
+            try (var paths = Files.walk(module.resolve("src"))) {
                 paths.filter(path -> path.toString().endsWith(".java")).forEach(sources::add);
             }
         }
@@ -54,6 +52,13 @@ class SourceLayoutTest extends TreePathScanner<Void, Path> {
     public Void visitClass(ClassTree type, Path file) {
         if (!type.getSimpleName().isEmpty()) {
             assertTrue(!foundType, () -> "Move " + type.getSimpleName() + " to a separate file in " + file.getParent());
+            // Lombok 注解只保留在源码中，编译后的反射无法验证。
+            var annotations = type.getModifiers().getAnnotations().stream()
+                    .map(a -> a.getAnnotationType().toString()).toList();
+            if (annotations.contains("Entity") || annotations.contains("jakarta.persistence.Entity")) {
+                assertTrue(annotations.contains("Data") || annotations.contains("lombok.Data"),
+                        () -> file + " 缺少 @Data");
+            }
             foundType = true;
             requireDocumentation(file, type.getSimpleName().toString());
         }
@@ -67,6 +72,19 @@ class SourceLayoutTest extends TreePathScanner<Void, Path> {
         boolean contract = parent == Tree.Kind.INTERFACE || parent == Tree.Kind.ANNOTATION_TYPE;
         if (method.getReturnType() != null && (contract || method.getModifiers().getFlags().contains(Modifier.PUBLIC))) {
             requireDocumentation(file, method.getName().toString());
+        }
+        // 排除空构造器、委托构造器以及带校验或防御性复制的构造器。
+        if (method.getReturnType() == null && method.getBody() != null && !method.getParameters().isEmpty()) {
+            var statements = method.getBody().getStatements();
+            var parameters = method.getParameters().stream().map(p -> p.getName().toString()).toList();
+            boolean direct = !statements.isEmpty() && statements.stream().allMatch(statement ->
+                    statement instanceof ExpressionStatementTree expression
+                    && expression.getExpression() instanceof AssignmentTree assignment
+                    && assignment.getExpression() instanceof IdentifierTree id
+                    && parameters.contains(id.getName().toString())
+                    && (assignment.getVariable() instanceof IdentifierTree
+                        || assignment.getVariable().toString().startsWith("this.")));
+            assertTrue(!direct, () -> file + " 纯赋值构造器应使用 @RequiredArgsConstructor");
         }
         return super.visitMethod(method, file);
     }

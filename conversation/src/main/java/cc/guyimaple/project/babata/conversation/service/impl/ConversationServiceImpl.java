@@ -1,14 +1,13 @@
 package cc.guyimaple.project.babata.conversation.service.impl;
 
 import cc.guyimaple.project.babata.common.OffsetPage;
-import cc.guyimaple.project.babata.common.domain.entity.ConversationEntity;
-import cc.guyimaple.project.babata.common.domain.entity.ConversationTurnEntity;
-import cc.guyimaple.project.babata.common.domain.entity.MessageEntity;
-import cc.guyimaple.project.babata.common.domain.repository.AgentDefinitionRepository;
-import cc.guyimaple.project.babata.common.domain.repository.AgentVersionRepository;
-import cc.guyimaple.project.babata.common.domain.repository.ConversationRepository;
-import cc.guyimaple.project.babata.common.domain.repository.ConversationTurnRepository;
-import cc.guyimaple.project.babata.common.domain.repository.MessageRepository;
+import cc.guyimaple.project.babata.conversation.domain.entity.ConversationEntity;
+import cc.guyimaple.project.babata.conversation.domain.entity.ConversationTurnEntity;
+import cc.guyimaple.project.babata.conversation.domain.entity.MessageEntity;
+import cc.guyimaple.project.agent.registry.service.AgentRegistry;
+import cc.guyimaple.project.babata.conversation.domain.repository.ConversationRepository;
+import cc.guyimaple.project.babata.conversation.domain.repository.ConversationTurnRepository;
+import cc.guyimaple.project.babata.conversation.domain.repository.MessageRepository;
 import cc.guyimaple.project.babata.conversation.Conversation;
 import cc.guyimaple.project.babata.conversation.ConversationConflict;
 import cc.guyimaple.project.babata.conversation.ConversationMessage;
@@ -50,8 +49,7 @@ public class ConversationServiceImpl implements ConversationService {
     private final ConversationRepository conversations;
     private final ConversationTurnRepository turns;
     private final MessageRepository messages;
-    private final AgentDefinitionRepository definitions;
-    private final AgentVersionRepository versions;
+    private final AgentRegistry agents;
     private final TransactionTemplate tx;
     private final AgentRuntime runtime;
     private final Supplier<Long> currentOwner;
@@ -64,15 +62,13 @@ public class ConversationServiceImpl implements ConversationService {
             throw new IllegalArgumentException("Invalid conversation");
         }
         var owner = currentOwner.get();
-        var agent = definitions.findByOwnerIdAndId(owner, input.agentId()).orElseThrow();
-        // 会话固定到创建时的版本，后续激活其他版本不会改变历史会话。
-        var version = input.agentVersionId() == null ? agent.getCurrentVersionId() : input.agentVersionId();
-        versions.findByOwnerIdAndAgentIdAndId(owner, agent.getId(), version).orElseThrow();
+        // 创建时固定版本，后续激活其他版本不会改变历史会话。
+        var agent = agents.select(input.agentId(), input.agentVersionId());
         var row = new ConversationEntity();
         row.setOwnerId(owner);
-        row.setAgentId(agent.getId());
-        row.setAgentVersionId(version);
-        row.setTitle(input.title() == null ? agent.getName() : input.title());
+        row.setAgentId(agent.agentId());
+        row.setAgentVersionId(agent.versionId());
+        row.setTitle(input.title() == null ? agent.name() : input.title());
         return view(conversations.saveAndFlush(row));
     }
 

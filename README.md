@@ -8,6 +8,28 @@
 
 默认使用脚本模型。需要真实调用时，在本地安全设置 BABATA_MODEL_URL、BABATA_MODEL_KEY、BABATA_MODEL_NAME，再执行 `BABATA_LIVE_TEST=true mvn -pl agent -am test`。此操作会向配置的服务发送一条测试提示词，可能产生费用。
 
+## 后端模块
+
+| 模块 | 职责 |
+| --- | --- |
+| `task` | 任务、编排和设备执行。设备回执、图节点推进与任务检查点共用事务和锁顺序，保留各自的 Java 子包 |
+| `conversation` | 会话、轮次和消息。通过智能体注册服务校验并固定发布版本 |
+| `agent`、`model`、`capability`、`security` | 两个业务模块共用的智能体运行、模型、工具与鉴权能力，各自管理接口、实体和仓库 |
+| `api`、`common`、`domain` | HTTP 通用处理、持久化基础设施与迁移、共享领域类型 |
+| `application` | 组合启动，保留现有 Web 工作台和 CLI 入口 |
+
+`task` 和 `conversation` 互不依赖。跨业务调用使用被调用方的 SDK Starter 或事件。新增 Maven 模块时，在 [ModuleLayout](application/src/test/java/cc/guyimaple/project/application/ModuleLayout.java) 登记职责。架构测试同时检查 POM 和实际类引用。
+
+组合启动仍使用 `Application`。独立部署可以执行以下命令，两个进程分别使用自己的端口。示例沿用开发环境配置，部署时将配置路径换为外部文件。
+
+```bash
+mvn -pl task,conversation -am package
+java -jar task/target/task-1.0-SNAPSHOT-exec.jar --spring.config.location=file:./application/src/main/resources/application.yml --server.port=8081
+java -jar conversation/target/conversation-1.0-SNAPSHOT-exec.jar --spring.config.location=file:./application/src/main/resources/application.yml --server.port=8082
+```
+
+独立进程仍共享 PostgreSQL 中的账户、模型和智能体数据，以及同一套 Liquibase 迁移。两个进程需使用一致的 OIDC 设置和模型密钥。交互运行和短期幂等缓存保存在进程内，多实例部署时需将同一交互运行的取消、重试请求路由到原实例。
+
 ## 本地基础设施
 
 从项目根目录执行以下命令。本地测试凭据直接配置在 `deploy/compose/compose.yaml` 中，启动和检查服务均无需 `.env` 文件。

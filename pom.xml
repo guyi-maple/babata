@@ -10,9 +10,7 @@
     <modules>
         <module>domain</module>
         <module>task</module>
-        <module>device</module>
         <module>event</module>
-        <module>orchestration</module>
         <module>security</module>
         <module>model</module>
         <module>capability</module>

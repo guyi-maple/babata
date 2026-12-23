@@ -1,5 +1,11 @@
 # Babata Java 规范整改复核
 
+## 2026-12-23 模块调整
+
+当前模块划分与启动方式见 [README](../README.md#后端模块)。下文保留上次复核的统计与验证范围，文件链接已更新。
+
+## 2026-12-22 复核记录
+
 2026-12-22 按仓库 babata-java 规范复查 10 个 Maven 模块。共 146 个 Java 文件，其中生产源码 133 个、测试源码 13 个。以下结果对应本次工作区。
 
 ## 整改对照
@@ -9,9 +15,9 @@
 | 6 个生产文件中有 41 处直接 JDBC 读写 | 全部改为 JPA 实体读写，未使用原生查询或字符串拼接 SQL |
 | 6 个控制器包名不符合要求，直接依赖业务实现 | 统一移入 api.controller，项目内注入依赖均为服务接口 |
 | 业务接口和实现混合 | 9 个服务契约位于 .service，对应实现位于 .service.impl |
-| 示例实体和仓库包名顺序错误 | [AgentEntity](../common/src/main/java/cc/guyimaple/project/babata/common/agent/domain/entity/AgentEntity.java) 和 [AgentRepository](../common/src/main/java/cc/guyimaple/project/babata/common/agent/domain/repository/AgentRepository.java) 已迁至 common.agent.domain 下，[Application](../application/src/main/java/cc/guyimaple/project/application/Application.java) 已更新扫描范围 |
+| 示例实体和仓库包名顺序错误 | [AgentEntity](../agent/src/main/java/cc/guyimaple/project/agent/domain/entity/AgentEntity.java) 和 [AgentRepository](../agent/src/main/java/cc/guyimaple/project/agent/domain/repository/AgentRepository.java) 已迁至 common.agent.domain 下，[Application](../application/src/main/java/cc/guyimaple/project/application/Application.java) 已更新扫描范围 |
 | 106 个类型和 126 个方法缺少 Javadoc | 复查当前 146 个具名类型及 200 个公开或接口方法，中文 Javadoc 缺失 0 处 |
-| 测试直接执行 SQL | [SecurityIntegrationTest](../application/src/test/java/cc/guyimaple/project/application/SecurityIntegrationTest.java) 使用仓库，[MigrationTest](../common/src/test/java/cc/guyimaple/project/babata/common/MigrationTest.java) 使用升级前后的两套实体映射。数据库连接仅提供给 Liquibase 执行迁移 |
+| 测试直接执行 SQL | [SecurityIntegrationTest](../application/src/test/java/cc/guyimaple/project/application/SecurityIntegrationTest.java) 使用仓库，[MigrationTest](../agent/src/test/java/cc/guyimaple/project/agent/migration/MigrationTest.java) 使用升级前后的两套实体映射。数据库连接仅提供给 Liquibase 执行迁移 |
 
 ## 查询与事务
 

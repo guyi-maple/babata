@@ -1,25 +1,23 @@
 package cc.guyimaple.project.api.service.impl;
 
-import cc.guyimaple.project.agent.registry.AgentTestFailure;
-import cc.guyimaple.project.agent.registry.AgentTestInput;
 import cc.guyimaple.project.api.service.ExecutionKeys;
 import cc.guyimaple.project.babata.domain.RunEvent;
+import cc.guyimaple.project.babata.domain.UpstreamException;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
-import reactor.core.publisher.Flux;
-import tools.jackson.databind.ObjectMapper;
-
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.ObjectMapper;
 
 /** 缓存短期调试请求的结果，持久化调用由各业务服务处理。 */
 @Component
@@ -49,7 +47,7 @@ final class ExecutionKeysImpl implements ExecutionKeys {
         if (!Arrays.equals(previous.fingerprint(), fingerprint) || !previous.result().isDone()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
-        if (previous.result().isCompletedExceptionally()) throw new AgentTestFailure();
+        if (previous.result().isCompletedExceptionally()) throw new UpstreamException();
         return previous;
     }
 
@@ -64,8 +62,8 @@ final class ExecutionKeysImpl implements ExecutionKeys {
             T result = action.get();
             entry.result().complete(result);
             return result;
-        } catch (AgentTestFailure failure) {
-            entry.result().completeExceptionally(new AgentTestFailure());
+        } catch (UpstreamException failure) {
+            entry.result().completeExceptionally(new UpstreamException());
             throw failure;
         } catch (RuntimeException rejected) {
             requests.asMap().remove(key, entry);
@@ -75,7 +73,7 @@ final class ExecutionKeysImpl implements ExecutionKeys {
 
     /** 首次请求转发事件并记录终态，同键重试仅返回终态。 */
     @Override
-    public Flux<RunEvent> stream(String resource, String value, AgentTestInput input, Supplier<Flux<RunEvent>> action) {
+    public Flux<RunEvent> stream(String resource, String value, Object input, Supplier<Flux<RunEvent>> action) {
         if (value == null) return action.get();
         var key = key("agent-stream", resource, value);
         var entry = claim(key, input);
@@ -87,7 +85,7 @@ final class ExecutionKeysImpl implements ExecutionKeys {
                     default -> { }
                 }
             }).doFinally(signal -> {
-                if (!entry.result().isDone()) entry.result().completeExceptionally(new AgentTestFailure());
+                if (!entry.result().isDone()) entry.result().completeExceptionally(new UpstreamException());
             });
         } catch (RuntimeException rejected) {
             requests.asMap().remove(key, entry);

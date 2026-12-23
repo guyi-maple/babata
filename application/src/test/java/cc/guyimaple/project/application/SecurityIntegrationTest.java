@@ -2,11 +2,11 @@ package cc.guyimaple.project.application;
 
 import cc.guyimaple.project.agent.registry.ChatAgentHandle;
 import cc.guyimaple.project.agent.registry.service.AgentRegistry;
-import cc.guyimaple.project.babata.common.domain.entity.PermissionGrantEntity;
-import cc.guyimaple.project.babata.common.domain.repository.AccountRepository;
-import cc.guyimaple.project.babata.common.domain.repository.AgentVersionRepository;
-import cc.guyimaple.project.babata.common.domain.repository.CapabilityInvocationRepository;
-import cc.guyimaple.project.babata.common.domain.repository.PermissionGrantRepository;
+import cc.guyimaple.project.babata.security.domain.entity.PermissionGrantEntity;
+import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
+import cc.guyimaple.project.agent.domain.repository.AgentVersionRepository;
+import cc.guyimaple.project.babata.capability.domain.repository.CapabilityInvocationRepository;
+import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.AgentVersionRef;
 import cc.guyimaple.project.babata.security.service.PolicyEngine;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
@@ -72,7 +72,7 @@ class SecurityIntegrationTest {
     private static RSAKey signingKey;
     @LocalServerPort int port;
     @Autowired AccountRepository accounts;
-    @Autowired cc.guyimaple.project.babata.common.domain.repository.ModelProviderRepository providers;
+    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelProviderRepository providers;
     @Autowired TaskRepository tasks;
     @Autowired cc.guyimaple.project.babata.task.service.WaitService waits;
     @Autowired cc.guyimaple.project.babata.task.service.TaskMaintenance timers;
@@ -81,7 +81,7 @@ class SecurityIntegrationTest {
     @Autowired cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository subscriptions;
     @Autowired StepLeaseService leases;
     @Autowired cc.guyimaple.project.babata.task.StepWorker worker;
-    @Autowired cc.guyimaple.project.babata.common.domain.repository.ModelProfileRepository profiles;
+    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelProfileRepository profiles;
     @Autowired StepAttemptRepository attempts;
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired jakarta.persistence.EntityManager entityManager;
@@ -927,7 +927,7 @@ class SecurityIntegrationTest {
                 .filter(s -> s.getExecutorRef().startsWith("agent:")).allMatch(s -> s.getStatus() == ExecutionState.CANCELLED));
     }
 
-    @Autowired cc.guyimaple.project.babata.domain.task.service.FlowGramService flowGram;
+    @Autowired cc.guyimaple.project.babata.task.service.FlowGramService flowGram;
     @Autowired org.springframework.context.ApplicationContext context;
 
     @Test
@@ -2345,7 +2345,7 @@ class SecurityIntegrationTest {
         assertEquals(2,invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId()).size());
     }
 
-    @Autowired cc.guyimaple.project.babata.domain.task.service.RenderService renders;
+    @Autowired cc.guyimaple.project.babata.task.service.RenderService renders;
     private static java.nio.file.Path renderRoot;
 
     @Test

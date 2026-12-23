@@ -1,10 +1,10 @@
 package cc.guyimaple.project.babata.model.service.impl;
 
 import cc.guyimaple.project.babata.common.OffsetPage;
-import cc.guyimaple.project.babata.common.domain.entity.ModelProfileEntity;
-import cc.guyimaple.project.babata.common.domain.entity.ModelProviderEntity;
-import cc.guyimaple.project.babata.common.domain.repository.ModelProfileRepository;
-import cc.guyimaple.project.babata.common.domain.repository.ModelProviderRepository;
+import cc.guyimaple.project.babata.model.domain.entity.ModelProfileEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelProviderEntity;
+import cc.guyimaple.project.babata.model.domain.repository.ModelProfileRepository;
+import cc.guyimaple.project.babata.model.domain.repository.ModelProviderRepository;
 import cc.guyimaple.project.babata.model.ModelProfile;
 import cc.guyimaple.project.babata.model.ProfileInput;
 import cc.guyimaple.project.babata.model.Provider;

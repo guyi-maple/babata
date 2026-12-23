@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
+import cc.guyimaple.project.babata.task.domain.entity.CheckpointEntity;
 import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.domain.task.StepAttempt;
@@ -62,7 +63,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
             row.setStartedAt(started);
             row.setStatus(RUNNING);
             attempts.save(row);
-            checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
+            checkpoints.save(CheckpointEntity.snapshot(run, step));
             String key = "step:" + step.getId();
             return new StepAttempt(owner, run.getId(), step.getId(), step.getAttemptNo(), step.getFenceToken(),
                     worker, step.getExecutorRef(), key + ":input", key, run.getDeadline());
@@ -98,7 +99,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
             if (!run.getDeadline().isAfter(Instant.now())) move(run, step, FAILED, "DEADLINE_EXCEEDED");
             else move(run, step, QUEUED, null);
         }
-        checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
+        checkpoints.save(CheckpointEntity.snapshot(run, step));
         // 原生领取语句可能立即选中这一步，清除旧托管对象以读到递增后的令牌。
         entities.flush();
         entities.clear();
@@ -175,7 +176,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
         move(run, step, state, reason);
         step.setLeaseOwner(null);
         step.setLeaseUntil(null);
-        checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
+        checkpoints.save(CheckpointEntity.snapshot(run, step));
         return true;
     }
 

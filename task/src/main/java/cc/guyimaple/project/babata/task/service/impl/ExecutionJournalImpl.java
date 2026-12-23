@@ -77,7 +77,7 @@ public class ExecutionJournalImpl implements ExecutionJournal {
         var step = locked(a);
         if (step == null || step.getStatus() != ExecutionState.RUNNING) throw new IllegalStateException("Lease lost");
         var run = runs.findByOwnerIdAndId(a.ownerId(), a.runId()).orElseThrow();
-        var checkpoint = snapshot(run, step);
+        var checkpoint = CheckpointEntity.snapshot(run, step);
         checkpoint.setFrameworkKey(key);
         checkpoint.setFrameworkState(state);
         checkpoints.save(checkpoint);
@@ -88,26 +88,5 @@ public class ExecutionJournalImpl implements ExecutionJournal {
     public String restore(StepAttempt a) {
         return checkpoints.findFirstByOwnerIdAndRunIdAndStepIdAndFrameworkStateIsNotNullOrderByIdDesc(
                 a.ownerId(), a.runId(), a.stepId()).map(CheckpointEntity::getFrameworkState).orElse(null);
-    }
-
-    /** 记录图节点和单步任务共用的输入输出引用及预算位置。 */
-    public static CheckpointEntity snapshot(TaskRunEntity run, TaskStepEntity step) {
-        var row = new CheckpointEntity();
-        row.setOwnerId(run.getOwnerId());
-        row.setRunId(run.getId());
-        row.setStepId(step.getId());
-        row.setPlanVersion(run.getPlanVersion());
-        if (step.getAttemptNo() > 0) row.setAttemptNo(step.getAttemptNo());
-        String ref = "step:" + step.getId();
-        row.setInputRef(ref + ":input");
-        if (step.getOutput() != null) row.setOutputRef(ref + ":output");
-        else if (step.getPartialText() != null) row.setOutputRef(ref + ":partial");
-        row.setPayloadRef(row.getOutputRef() == null ? row.getInputRef() : row.getOutputRef());
-        row.setReason(step.getReason());
-        row.setTokenBudget(run.getTokenBudget());
-        row.setReservedTokens(run.getReservedTokens());
-        row.setUsedTokens(run.getUsedTokens());
-        row.setCommittedAt(Instant.now());
-        return row;
     }
 }

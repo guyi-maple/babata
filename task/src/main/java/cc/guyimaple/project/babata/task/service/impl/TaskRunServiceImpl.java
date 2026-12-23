@@ -1,9 +1,10 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
+import cc.guyimaple.project.babata.task.domain.entity.CheckpointEntity;
 import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
-import cc.guyimaple.project.babata.domain.task.service.TaskRunService;
 import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
+import cc.guyimaple.project.babata.task.service.TaskRunService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,7 +46,7 @@ public class TaskRunServiceImpl implements TaskRunService {
             if (step.getStatus().requestCancellation() == step.getStatus()) continue;
             step.setStatus(step.getStatus().requestCancellation());
             step.setReason(next.name());
-            checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
+            checkpoints.save(CheckpointEntity.snapshot(run, step));
         }
     }
 }

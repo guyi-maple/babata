@@ -24,32 +24,16 @@
         </dependency>
         <dependency>
             <groupId>cc.guyimaple.project.babata</groupId>
-            <artifactId>agent</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>cc.guyimaple.project.babata</groupId>
-            <artifactId>model</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>cc.guyimaple.project.babata</groupId>
-            <artifactId>capability</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>cc.guyimaple.project.babata</groupId>
             <artifactId>security</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>cc.guyimaple.project.babata</groupId>
-            <artifactId>conversation</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-core</artifactId>
         </dependency>
     </dependencies>
 </project>

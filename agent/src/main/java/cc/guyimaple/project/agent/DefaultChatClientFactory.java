@@ -37,7 +37,7 @@ public class DefaultChatClientFactory implements ChatClientFactory {
     @Override
     public ChatClient.Builder create(ChatModel model, String conversationId) {
         var client = ChatClient.builder(model);
-        if (!tools.isEmpty()) client.defaultToolCallbacks(tools);
+        if (!tools.isEmpty()) client.defaultTools(tools.toArray());
         return client
                 .defaultAdvisors(SessionAdvisors.builder(sessions)
                         .compaction(new TurnCountTrigger(10), WindowCompactionStrategy.builder().lastTurns(10).build())

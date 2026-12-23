@@ -1,40 +1,39 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
-import cc.guyimaple.project.babata.domain.BuiltinTools;
+import cc.guyimaple.project.agent.domain.entity.AgentVersionEntity;
+import cc.guyimaple.project.agent.domain.repository.AgentDefinitionRepository;
+import cc.guyimaple.project.agent.domain.repository.AgentVersionRepository;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
-import cc.guyimaple.project.babata.common.domain.entity.AgentVersionEntity;
-import cc.guyimaple.project.babata.common.domain.repository.AgentDefinitionRepository;
-import cc.guyimaple.project.babata.common.domain.repository.AgentVersionRepository;
-import cc.guyimaple.project.babata.common.domain.repository.ModelProfileRepository;
-import cc.guyimaple.project.babata.common.domain.repository.ModelProviderRepository;
+import cc.guyimaple.project.babata.common.OffsetPage;
+import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.domain.task.RunStatus;
 import cc.guyimaple.project.babata.domain.task.StepStatus;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
+import cc.guyimaple.project.babata.domain.task.TaskOptions;
 import cc.guyimaple.project.babata.domain.task.TaskState;
-import cc.guyimaple.project.babata.domain.task.service.ManualTaskService;
+import cc.guyimaple.project.babata.model.domain.repository.ModelProfileRepository;
+import cc.guyimaple.project.babata.model.domain.repository.ModelProviderRepository;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.task.domain.entity.*;
 import cc.guyimaple.project.babata.task.domain.repository.*;
-import lombok.RequiredArgsConstructor;
-import org.springframework.transaction.annotation.Transactional;
-
+import cc.guyimaple.project.babata.task.service.ManualTaskService;
+import cc.guyimaple.project.babata.task.service.TaskMaintenance;
+import cc.guyimaple.project.babata.task.service.WaitService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.ZoneId;
-import org.springframework.scheduling.support.CronExpression;
-import cc.guyimaple.project.babata.common.OffsetPage;
-import cc.guyimaple.project.babata.domain.task.TaskOptions;
-import cc.guyimaple.project.babata.task.service.TaskMaintenance;
-import cc.guyimaple.project.babata.task.service.WaitService;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.scheduling.support.CronExpression;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 将手动任务的一次触发原子地转换为固定版本的单步计划。 */
 @RequiredArgsConstructor
@@ -186,7 +185,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         steps.save(step);
 
         // 初始检查点只引用已持久化的输入，尚未领取时没有尝试或框架状态。
-        checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
+        checkpoints.save(CheckpointEntity.snapshot(run, step));
     }
 
     private TaskTriggerEntity configure(TaskOptions options, Map<String, Object> policy, AgentVersionEntity agent) {

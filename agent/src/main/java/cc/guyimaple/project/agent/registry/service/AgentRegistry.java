@@ -1,6 +1,7 @@
 package cc.guyimaple.project.agent.registry.service;
 
 import cc.guyimaple.project.agent.registry.AgentDefinition;
+import cc.guyimaple.project.agent.registry.AgentSelection;
 import cc.guyimaple.project.agent.registry.AgentDraft;
 import cc.guyimaple.project.agent.registry.NewAgent;
 import cc.guyimaple.project.agent.registry.PublishedAgent;
@@ -11,6 +12,9 @@ import java.util.List;
 
 /** 约定账户内智能体编辑、发布和运行解析操作。 */
 public interface AgentRegistry {
+
+    /** 核对账户和版本归属，省略版本时返回当前已发布的版本。 */
+    AgentSelection select(Long id, Long versionId);
 
     /** 分页列出定义及草稿状态。 */
     List<AgentDefinition> list(int limit, int offset);

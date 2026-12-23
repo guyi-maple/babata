@@ -1,7 +1,7 @@
 package cc.guyimaple.project.babata.security;
 
-import cc.guyimaple.project.babata.common.domain.repository.AccountRepository;
-import cc.guyimaple.project.babata.common.domain.repository.PermissionGrantRepository;
+import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
+import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.SecretResolver;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.security.service.PolicyEngine;

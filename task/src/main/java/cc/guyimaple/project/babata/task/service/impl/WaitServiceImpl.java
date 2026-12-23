@@ -2,9 +2,9 @@ package cc.guyimaple.project.babata.task.service.impl;
 
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.OffsetPage;
-import cc.guyimaple.project.babata.common.domain.repository.PermissionGrantRepository;
+import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.task.*;
-import cc.guyimaple.project.babata.domain.task.service.RunControl;
+import cc.guyimaple.project.babata.task.service.RunControl;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.task.domain.entity.*;
 import cc.guyimaple.project.babata.task.domain.repository.*;
@@ -279,10 +279,10 @@ public class WaitServiceImpl implements WaitService, RunControl {
                     target.setStatus(CANCELLED);
                     target.setReason(phase);
                 }
-                checkpoints.save(ExecutionJournalImpl.snapshot(run, target));
+                checkpoints.save(CheckpointEntity.snapshot(run, target));
             }
         }
-        checkpoints.save(ExecutionJournalImpl.snapshot(run, step));
+        checkpoints.save(CheckpointEntity.snapshot(run, step));
     }
 
     /** 仅列出本人审批并提供目标、风险和绑定摘要。 */

@@ -1,9 +1,7 @@
 package cc.guyimaple.project.api.controller;
 
-import cc.guyimaple.project.agent.registry.AgentConflict;
-import cc.guyimaple.project.agent.registry.AgentTestFailure;
-import cc.guyimaple.project.babata.capability.IdempotencyConflict;
-import cc.guyimaple.project.babata.conversation.ConversationConflict;
+import cc.guyimaple.project.babata.domain.ResourceConflict;
+import cc.guyimaple.project.babata.domain.UpstreamException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -58,13 +56,10 @@ public final class ApiErrors implements AuthenticationEntryPoint, AccessDeniedHa
             case AccessDeniedException denied -> HttpStatus.FORBIDDEN;
             case NoSuchElementException missing -> HttpStatus.NOT_FOUND;
             case cc.guyimaple.project.babata.domain.task.TaskConflict conflict -> HttpStatus.CONFLICT;
-            case AgentConflict conflict -> HttpStatus.CONFLICT;
-            case ConversationConflict conflict -> HttpStatus.CONFLICT;
-            case IdempotencyConflict conflict -> HttpStatus.CONFLICT;
+            case ResourceConflict conflict -> HttpStatus.CONFLICT;
             case org.springframework.dao.OptimisticLockingFailureException conflict -> HttpStatus.CONFLICT;
             case DataIntegrityViolationException duplicate -> HttpStatus.CONFLICT;
-            case cc.guyimaple.project.babata.capability.SearchUnavailable unavailable -> HttpStatus.BAD_GATEWAY;
-            case AgentTestFailure failed -> HttpStatus.BAD_GATEWAY;
+            case UpstreamException failed -> HttpStatus.BAD_GATEWAY;
             case UpstreamFailure failed -> HttpStatus.BAD_GATEWAY;
             case TypeMismatchException invalid -> HttpStatus.BAD_REQUEST;
             case HttpMessageNotReadableException invalid -> HttpStatus.BAD_REQUEST;

@@ -31,4 +31,26 @@ public class CheckpointEntity extends SuperEntity {
     private String frameworkKey;
     private String payloadRef;
     private Instant committedAt;
+
+    /** 记录图节点和单步任务共用的输入输出引用及预算位置。 */
+    public static CheckpointEntity snapshot(TaskRunEntity run, TaskStepEntity step) {
+        var row = new CheckpointEntity();
+        row.setOwnerId(run.getOwnerId());
+        row.setRunId(run.getId());
+        row.setStepId(step.getId());
+        row.setPlanVersion(run.getPlanVersion());
+        if (step.getAttemptNo() > 0) row.setAttemptNo(step.getAttemptNo());
+        // 未完成的步骤只记录局部输出，恢复时仍可定位原始输入。
+        String ref = "step:" + step.getId();
+        row.setInputRef(ref + ":input");
+        if (step.getOutput() != null) row.setOutputRef(ref + ":output");
+        else if (step.getPartialText() != null) row.setOutputRef(ref + ":partial");
+        row.setPayloadRef(row.getOutputRef() == null ? row.getInputRef() : row.getOutputRef());
+        row.setReason(step.getReason());
+        row.setTokenBudget(run.getTokenBudget());
+        row.setReservedTokens(run.getReservedTokens());
+        row.setUsedTokens(run.getUsedTokens());
+        row.setCommittedAt(Instant.now());
+        return row;
+    }
 }

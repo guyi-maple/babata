@@ -1,7 +1,7 @@
 package cc.guyimaple.project.babata.security.service.impl;
 
-import cc.guyimaple.project.babata.common.domain.entity.AccountEntity;
-import cc.guyimaple.project.babata.common.domain.repository.AccountRepository;
+import cc.guyimaple.project.babata.security.domain.entity.AccountEntity;
+import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
 import cc.guyimaple.project.babata.security.TaskAuthentication;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import org.springframework.dao.DataIntegrityViolationException;

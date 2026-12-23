@@ -1,7 +1,7 @@
 package cc.guyimaple.project.babata.task;
 
-import cc.guyimaple.project.babata.common.domain.entity.ModelProfileEntity;
-import cc.guyimaple.project.babata.common.domain.entity.ModelProviderEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelProfileEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelProviderEntity;
 import java.util.HashMap;
 import java.util.Map;
 

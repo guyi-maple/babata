@@ -1,6 +1,5 @@
 package cc.guyimaple.project.api.service;
 
-import cc.guyimaple.project.agent.registry.AgentTestInput;
 import cc.guyimaple.project.babata.domain.RunEvent;
 import reactor.core.publisher.Flux;
 
@@ -13,5 +12,5 @@ public interface ExecutionKeys {
     <T> T execute(String operation, String resource, String value, Object input, Class<T> type, Supplier<T> action);
 
     /** 为流式请求保存终态并拒绝并发重复执行。 */
-    Flux<RunEvent> stream(String resource, String value, AgentTestInput input, Supplier<Flux<RunEvent>> action);
+    Flux<RunEvent> stream(String resource, String value, Object input, Supplier<Flux<RunEvent>> action);
 }

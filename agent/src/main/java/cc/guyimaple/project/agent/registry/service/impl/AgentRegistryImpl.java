@@ -3,17 +3,18 @@ package cc.guyimaple.project.agent.registry.service.impl;
 import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.agent.registry.AgentConflict;
 import cc.guyimaple.project.agent.registry.AgentDefinition;
+import cc.guyimaple.project.agent.registry.AgentSelection;
 import cc.guyimaple.project.agent.registry.AgentDraft;
 import cc.guyimaple.project.agent.registry.NewAgent;
 import cc.guyimaple.project.agent.registry.PublishedAgent;
 import cc.guyimaple.project.agent.registry.service.AgentRegistry;
 import cc.guyimaple.project.babata.common.OffsetPage;
-import cc.guyimaple.project.babata.common.domain.entity.AgentDefinitionEntity;
-import cc.guyimaple.project.babata.common.domain.entity.AgentDraftEntity;
-import cc.guyimaple.project.babata.common.domain.entity.AgentVersionEntity;
-import cc.guyimaple.project.babata.common.domain.repository.AgentDefinitionRepository;
-import cc.guyimaple.project.babata.common.domain.repository.AgentDraftRepository;
-import cc.guyimaple.project.babata.common.domain.repository.AgentVersionRepository;
+import cc.guyimaple.project.agent.domain.entity.AgentDefinitionEntity;
+import cc.guyimaple.project.agent.domain.entity.AgentDraftEntity;
+import cc.guyimaple.project.agent.domain.entity.AgentVersionEntity;
+import cc.guyimaple.project.agent.domain.repository.AgentDefinitionRepository;
+import cc.guyimaple.project.agent.domain.repository.AgentDraftRepository;
+import cc.guyimaple.project.agent.domain.repository.AgentVersionRepository;
 import cc.guyimaple.project.babata.domain.AgentFactory;
 import cc.guyimaple.project.babata.domain.AgentHandle;
 import cc.guyimaple.project.babata.domain.AgentKind;
@@ -52,6 +53,18 @@ public class AgentRegistryImpl implements AgentRegistry {
         this.availableModel = availableModel;
         this.allowedTools = allowedTools;
         this.factories = List.copyOf(factories);
+    }
+
+    /** 在当前账户下读取定义并核对指定版本，未指定时固定当前发布版本。 */
+    @Override
+    @Transactional(readOnly = true)
+    public AgentSelection select(Long id, Long versionId) {
+        var account = owner.get();
+        var agent = definitions.findByOwnerIdAndId(account, id).orElseThrow();
+        var selected = versionId == null ? agent.getCurrentVersionId() : versionId;
+        if (selected == null) throw new NoSuchElementException();
+        versions.findByOwnerIdAndAgentIdAndId(account, id, selected).orElseThrow();
+        return new AgentSelection(id, selected, agent.getName());
     }
 
     /** 按创建时间分页并批量匹配已有草稿的定义。 */

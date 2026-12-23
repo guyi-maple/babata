@@ -40,7 +40,7 @@ public final class ChatClientAgentFactory implements AgentFactory {
         var client = ChatClient.builder(models.apply(definition.modelProfileId()));
         // 未勾选额外权限的版本同样需要装配默认工具。
         var callbacks = tools.apply(definition.capabilityRefs());
-        if (!callbacks.isEmpty()) client.defaultToolCallbacks(callbacks);
+        if (!callbacks.isEmpty()) client.defaultTools(callbacks.toArray());
         var builder = ChatClientAgent.builder(client.build()).promptInput();
         var store = checkpoints.get();
         if (store != null) builder.enable(new CheckpointFeature(store));
