@@ -45,6 +45,26 @@ async function clickByName(page, name) {
   throw new BrowserError('CLICK_TARGET_NOT_FOUND')
 }
 
+async function fillByName(page, name, text) {
+  if (typeof name !== 'string' || !name.trim()) throw new BrowserError('INPUT_TARGET_NOT_FOUND')
+  const options = { name, exact: true }
+  // 带联想提示的搜索框常声明为 combobox，排除只供选择的下拉菜单。
+  const combo = page.getByRole('combobox', options).and(page.locator('input, textarea, [contenteditable]'))
+  const target = page.getByRole('textbox', options)
+    .or(page.getByRole('searchbox', options))
+    .or(combo)
+    .filter({ visible: true })
+  try {
+    await target.first().waitFor({ state: 'visible' })
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw new BrowserError('INPUT_TARGET_NOT_FOUND')
+    throw error
+  }
+  // 跨角色检查重名，实际填写时仍由 Playwright 严格匹配唯一目标。
+  if (await target.count() > 1) throw new BrowserError('INPUT_TARGET_AMBIGUOUS')
+  await target.fill(text)
+}
+
 async function execute({ capability, input, deadline }) {
   const end = Date.parse(deadline)
   if (!(end > Date.now())) throw new BrowserError('DEADLINE_EXCEEDED')
@@ -57,7 +77,6 @@ async function execute({ capability, input, deadline }) {
   } else {
     if (page.url() === 'about:blank') throw new BrowserError('NAVIGATION_REQUIRED')
     if (!allowed(page.url())) throw new BrowserError('ORIGIN_NOT_ALLOWED')
-    const options = { name: input.name, exact: true }
     switch (capability) {
       case 'browser.tree@1': {
         const tree = await page.locator('body').ariaSnapshot()
@@ -67,7 +86,7 @@ async function execute({ capability, input, deadline }) {
         await clickByName(page, input.name)
         break
       case 'browser.input@1':
-        await page.getByRole('textbox', options).fill(input.text)
+        await fillByName(page, input.name, input.text)
         break
       default: throw Error()
     }

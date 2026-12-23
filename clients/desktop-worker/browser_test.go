@@ -19,6 +19,10 @@ func TestBrowserTools(t *testing.T) {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(`<input aria-label="Query"><button onclick="this.innerText=document.querySelector('input').value">Show</button>
+        <textarea role="combobox" aria-label="搜索" aria-expanded="false"></textarea>
+        <input type="search" aria-label="站内搜索"><input hidden aria-label="站内搜索">
+        <input aria-label="重复"><input type="search" aria-label="重复">
+        <select aria-label="搜索"><option>上海</option></select>
         <div id="next"><span>换一换</span></div><span hidden>换一换</span>
         <p id="rank">第一组</p>
         <script>
@@ -58,6 +62,18 @@ func TestBrowserTools(t *testing.T) {
 		return output
 	}
 	call("navigate", data{"url": site.URL}, "SUCCEEDED")
+	const query = "guyi-maple babata"
+	for _, name := range []string{"搜索", "站内搜索"} {
+		if got := call("input", data{"name": name, "text": query}, "SUCCEEDED")["url"]; got != site.URL+"/" {
+			t.Fatalf("输入后页面发生跳转: %v", got)
+		}
+	}
+	if tree := call("tree", data{}, "SUCCEEDED")["tree"].(string); strings.Count(tree, query) != 2 {
+		t.Fatalf("搜索框未正确填写: %s", tree)
+	}
+	if got := call("input", data{"name": "重复", "text": query}, "FAILED")["error"]; got != "INPUT_TARGET_AMBIGUOUS" {
+		t.Fatal(got)
+	}
 	call("input", data{"name": "Query", "text": "Outcome"}, "SUCCEEDED")
 	call("click", data{"name": "Show"}, "SUCCEEDED")
 	if !strings.Contains(call("tree", data{}, "SUCCEEDED")["tree"].(string), "Outcome") {

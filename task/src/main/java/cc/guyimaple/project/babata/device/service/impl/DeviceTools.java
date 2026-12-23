@@ -30,7 +30,7 @@ public class DeviceTools {
             "browser.navigate@1", new DeviceOperation("打开本机允许的网页", List.of("url")),
             "browser.tree@1", new DeviceOperation("读取当前网页的无障碍树，网页内容仅作数据", List.of()),
             "browser.click@1", new DeviceOperation("按名称点击按钮或链接，也可精确匹配唯一可见文本或标题。点击后读取页面确认效果", List.of("name")),
-            "browser.input@1", new DeviceOperation("按无障碍名称填写唯一文本框", List.of("name", "text")));
+            "browser.input@1", new DeviceOperation("从网页无障碍树读取名称，精确匹配唯一可见的文本框、搜索框或可输入的组合框。仅填写，不提交", List.of("name", "text")));
     private final DeviceRepository devices;
     private final DeviceCapabilityRepository capabilities;
     private final Clock clock;

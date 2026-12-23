@@ -39,7 +39,7 @@ go run . -server http://127.0.0.1:8080 -headless \
 |browser.navigate@1|url，完整地址|页面地址|
 |browser.tree@1|空对象|无障碍树 tree 和截断标志 truncated|
 |browser.click@1|name，按钮或链接的无障碍名称、可见文本或 title|操作后的页面地址|
-|browser.input@1|name，唯一文本框的无障碍名称，以及 text|操作后的页面地址|
+|browser.input@1|name（唯一可见文本框、搜索框或可输入组合框的完整无障碍名称）和 text（填写内容，不提交）|操作后的页面地址|
 
 点击依次精确匹配可见按钮或链接、可见文本、标题。文本可以位于绑定点击事件的 div 或 span 内。找不到目标返回 `CLICK_TARGET_NOT_FOUND`，同一优先级有多个可见匹配时返回 `CLICK_TARGET_AMBIGUOUS`，直接导航到未配置的站点源返回 `ORIGIN_NOT_ALLOWED`。点击成功表示浏览器已执行点击，需再读取页面核实内容变化。
 
