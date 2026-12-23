@@ -12,7 +12,7 @@ record CliToolCallback(BuiltinTool tool) implements ToolCallback {
     /** 与账户工具共用函数名和输入协议。 */
     @Override
     public ToolDefinition getToolDefinition() {
-        return GrantedToolCallback.definition(tool.descriptor());
+        return BuiltinToolCallback.definition(tool.descriptor());
     }
 
     /** 仅执行预先绑定的只读工具，不接受模型指定的能力标识。 */

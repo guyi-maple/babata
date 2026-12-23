@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:browser": "node --test tests/browser-session.test.mjs",
     "e2e": "playwright test"
   },
   "dependencies": {
@@ -16,11 +17,19 @@
     "@tanstack/react-query": "^5.108.9",
     "antd": "^6.7.4",
     "eventsource-parser": "^3.1.1",
+    "hast-util-to-string": "^3.0.1",
+    "highlight.js": "^11.13.0",
+    "katex": "^0.16.47",
     "keycloak-js": "^26.2.5",
     "lucide-react": "^1.95.0",
+    "mermaid": "^11.17.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

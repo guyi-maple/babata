@@ -39,9 +39,7 @@ class StudioE2eIT {
                     .put("temporary", false);
         }
         var image = System.getenv().getOrDefault("STUDIO_KEYCLOAK_IMAGE", "quay.io/keycloak/keycloak:26.4.7");
-        try (var audio = new GenericContainer<>("minio/minio:RELEASE.2025-04-22T22-12-26Z")
-                     .withCommand("server","/data").withExposedPorts(9000);
-             var db = new PostgreSQLContainer("postgres:17");
+        try (var db = new PostgreSQLContainer("postgres:17");
              var auth = new GenericContainer<>(image).withExposedPorts(8080)
                      .withEnv("JAVA_OPTS_KC_HEAP", "-Xms64m -Xmx320m")
                      .withEnv("JAVA_OPTS_APPEND", "-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1")
@@ -49,11 +47,6 @@ class StudioE2eIT {
                      .withCommand("start-dev", "--import-realm")
                      .waitingFor(Wait.forHttp("/realms/babata/.well-known/openid-configuration")
                              .withStartupTimeout(Duration.ofSeconds(220)))) {
-            audio.start();
-            var endpoint = "http://"+audio.getHost()+":"+audio.getMappedPort(9000);
-            try (var client = io.minio.MinioClient.builder().endpoint(endpoint).credentials("minioadmin","minioadmin").build()) {
-                client.makeBucket(io.minio.MakeBucketArgs.builder().bucket("babata").build());
-            }
             db.start();
             auth.start();
             var issuer = "http://127.0.0.1:" + auth.getMappedPort(8080) + "/realms/babata";
@@ -64,7 +57,7 @@ class StudioE2eIT {
             browser.environment().put("STUDIO_TEST_PASSWORD", password);
             browser.environment().put("STUDIO_ISSUER", issuer);
             browser.environment().put("STUDIO_CONTROL", control.toString());
-            var app = start(db, issuer, endpoint);
+            var app = start(db, issuer);
             Process process = null;
             try {
                 process = browser.start();
@@ -74,7 +67,7 @@ class StudioE2eIT {
                 while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
                     if (Files.exists(restart)) {
                         app.close();
-                        app = start(db, issuer, endpoint);
+                        app = start(db, issuer);
                         Files.delete(restart);
                     }
                     if (Files.exists(expire)) {
@@ -94,9 +87,9 @@ class StudioE2eIT {
         }
     }
 
-    private ConfigurableApplicationContext start(PostgreSQLContainer db, String issuer, String endpoint) {
+    private ConfigurableApplicationContext start(PostgreSQLContainer db, String issuer) {
         return new SpringApplicationBuilder(Application.class, ConversationTestConfiguration.class)
-                .run("--babata.audio.endpoint="+endpoint,"--babata.audio.access=minioadmin","--babata.audio.secret=minioadmin",
+                .run(
                         "--server.address=127.0.0.1", "--server.port=18089", "--babata.tasks.poll-ms=200",
                         "--spring.datasource.url=" + db.getJdbcUrl(), "--spring.datasource.username=" + db.getUsername(),
                         "--spring.datasource.password=" + db.getPassword(), "--babata.oidc.issuer=" + issuer,

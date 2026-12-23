@@ -1,0 +1,15 @@
+{
+  "protocolVersion": 1,
+  "deviceId": "101",
+  "connectionId": "747d8ed0-00e7-473d-ae9c-50ad228206df",
+  "type": "TOOL_RESULT",
+  "msgId": "947cefe2-ad02-4864-8fdf-a12005288d9b",
+  "sentAt": "2026-12-23T02:00:00Z",
+  "payload": {
+    "callId": "cb9baf07-5245-4326-bd51-61c0af7bea18",
+    "status": "SUCCEEDED",
+    "output": {
+      "tree": "- button Search"
+    }
+  }
+}

@@ -1,12 +1,10 @@
 package cc.guyimaple.project.babata.device;
 
 import cc.guyimaple.project.babata.device.service.DeviceService;
-import cc.guyimaple.project.babata.device.service.RecruitmentService;
 import jakarta.websocket.DeploymentException;
 import jakarta.websocket.server.ServerContainer;
 import jakarta.websocket.server.ServerEndpointConfig;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationStartedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -31,10 +29,8 @@ public class DeviceSocket {
             throw new IllegalStateException(e);
         }
     }
-    private final RecruitmentService jobs;
     private final ObjectMapper json;
     private final Map<String, DeviceLink> links = new ConcurrentHashMap<>();
-    @Value("${babata.tasks.enabled:true}") private boolean scheduling;
 
     /** 在内嵌容器就绪后注册设备专用端点。 */
     @EventListener
@@ -52,15 +48,6 @@ public class DeviceSocket {
 
     @Scheduled(fixedDelayString = "${babata.devices.poll-ms:1000}")
     void dispatch() {
-        // 优先把取消发给在线终端，后台再清理离线设备的等待。
         links.values().forEach(DeviceLink::poll);
-    }
-
-    @Scheduled(fixedDelayString = "${babata.devices.poll-ms:1000}")
-    void maintain() {
-        if (scheduling) {
-            devices.expire();
-            jobs.tick();
-        }
     }
 }

@@ -1,16 +1,15 @@
+import { AgentMarkdown } from './AgentMarkdown'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Form, Input, Modal, Popconfirm, Select, Spin, Tabs, Tag } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Spin, Tabs, Tag } from 'antd'
 import { Bot, ChevronRight, History, MessageSquarePlus, Plus, Send } from 'lucide-react'
 import {
   api,
-  ref,
   refresh,
   useList,
   type Agent,
   type Config,
   type Model,
-  type Tool,
   type Version,
 } from './api'
 import { Fail, Header, time, useAction } from './ui'
@@ -104,7 +103,6 @@ export function Agents({ go }: { go: Go }) {
 function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => void }) {
   const path = 'agents/' + initial.id
   const models = useList<Model>('model-profiles')
-  const tools = useList<Tool>('capabilities')
   const versions = useList<Version>(path + '/versions')
   const [rev, bump] = useState(0)
   const state = useQuery({
@@ -127,7 +125,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
   const agent = state.data?.agent || initial
   const current = versions.data?.find((v) => v.id === agent.currentVersionId)
   const config = state.data?.draft || current?.configuration
-  const error = [models, tools, versions, state].find((q) => q.isError)
+  const error = [models, versions, state].find((q) => q.isError)
   const reload = async () => {
     mark(false)
     setAnswer(undefined)
@@ -141,15 +139,12 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
   }
   const [dialog, holder] = Modal.useModal()
   const leave = () => (dirty ? dialog.confirm({ title: '放弃尚未保存的修改？', onOk: close }) : close())
-  const available = tools.data?.filter(t => t.grantId).map(ref) || []
-  const [extra, setExtra] = useState<string[]>([])
-  const refs = Array.from(new Set([...available, ...(config?.capabilityRefs || []), ...extra]))
   return (
     <Modal open title={agent.name} width={730} onCancel={leave} footer={null} mask={{ closable: false }}>
       {holder}
       {error ? (
         <Fail query={error} />
-      ) : !state.data || !models.data || !versions.data || !tools.data ? (
+      ) : !state.data || !models.data || !versions.data ? (
         <Spin />
       ) : (
         <>
@@ -193,22 +188,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                 >
                   <Input.TextArea maxLength={32000} rows={6} placeholder="描述助手的角色、目标和工作方式…" />
                 </Form.Item>
-                <Form.Item
-                  label="额外授权"
-                  name="capabilityRefs"
-                  extra={
-                    !refs.length
-                      ? '所有 Agent 均可查询当前时间和搜索网络。其他工具可在「工具与授权」中启用。'
-                      : '查询当前时间和网络搜索默认可用。不可用的额外工具需要重新授权或移除。'
-                  }
-                >
-                  <Checkbox.Group
-                    options={refs.map((value) => ({
-                      value,
-                      label: value + (available.includes(value) ? '' : '（不可用）'),
-                    }))}
-                  />
-                </Form.Item>
+                <p>所有 Agent 均可查询当前时间、搜索网络，并调用本人在线设备上报的全部能力。</p>
                 <div className="row end">
                   <Button
                     disabled={!!busy}
@@ -268,15 +248,13 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                       {models.data?.find((m) => m.id === v.configuration.modelProfileId)?.name}
                     </p>
                     <details>
-                      <summary>查看指令与工具</summary>
+                      <summary>查看指令</summary>
                       <pre>{v.configuration.instructions}</pre>
-                      {v.configuration.capabilityRefs.join(', ')}
                     </details>
                   </div>
                   <Button
                     disabled={dirty}
                     onClick={() => {
-                      setExtra(v.configuration.capabilityRefs)
                       form.setFieldsValue(v.configuration)
                       mark(true)
                       select('draft')
@@ -360,7 +338,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                 </div>
                 {answer && (
                   <div className="answer">
-                    <pre>{answer.output}</pre>
+                    <AgentMarkdown text={answer.output} />
                     <small>用量 {answer.usage?.totalTokens} Token</small>
                   </div>
                 )}

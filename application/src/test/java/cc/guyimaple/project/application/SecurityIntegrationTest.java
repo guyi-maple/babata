@@ -8,7 +8,6 @@ import cc.guyimaple.project.agent.domain.repository.AgentVersionRepository;
 import cc.guyimaple.project.babata.capability.domain.repository.CapabilityInvocationRepository;
 import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.AgentVersionRef;
-import cc.guyimaple.project.babata.security.service.PolicyEngine;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.domain.task.StepAttempt;
 import cc.guyimaple.project.babata.domain.task.StepOutcome;
@@ -36,7 +35,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -98,13 +96,8 @@ class SecurityIntegrationTest {
         grants.saveAndFlush(grant);
     }
     @Autowired JwtDecoder decoder;
-    @Autowired PolicyEngine policy;
     @Autowired AgentRegistry registry;
     private static final java.util.concurrent.atomic.AtomicInteger modelRequests = new java.util.concurrent.atomic.AtomicInteger();
-
-    private static final org.testcontainers.containers.GenericContainer<?> AUDIO =
-            new org.testcontainers.containers.GenericContainer<>("minio/minio:RELEASE.2025-04-22T22-12-26Z")
-                    .withCommand("server","/data").withExposedPorts(9000);
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry props) throws Exception {
@@ -112,14 +105,6 @@ class SecurityIntegrationTest {
         renderRoot = java.nio.file.Files.createTempDirectory("render-test");
         props.add("babata.creative.directory",renderRoot::toString);
         DB.start();
-        AUDIO.start();
-        var endpoint = "http://"+AUDIO.getHost()+":"+AUDIO.getMappedPort(9000);
-        props.add("babata.audio.endpoint", () -> endpoint);
-        props.add("babata.audio.access", () -> "minioadmin");
-        props.add("babata.audio.secret", () -> "minioadmin");
-        try (var client = io.minio.MinioClient.builder().endpoint(endpoint).credentials("minioadmin","minioadmin").build()) {
-            client.makeBucket(io.minio.MakeBucketArgs.builder().bucket("babata").build());
-        }
         signingKey = new RSAKeyGenerator(2048).keyID("test").generate();
         byte[] jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
         keys = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -180,7 +165,10 @@ class SecurityIntegrationTest {
                         String answer = payload.contains("original-instructions") ? "V1" : "V2";
                         data = data.replace("hello", answer).replace(" world", remembered ? " purple" : " unknown");
                     }
-                    if (payload.contains("stream-case-tools") && !payload.contains("epochMillis")) {
+                    boolean deviceTool = payload.contains("stream-case-device");
+                    if (deviceTool && payload.contains("device-tree-marker")) {
+                        data = data.replace("hello", "received-tree");
+                    } else if (deviceTool || payload.contains("stream-case-tools") && !payload.contains("epochMillis")) {
                         data = """
                                 data: {"id":"s","object":"chat.completion.chunk","created":123,"model":"demo","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"current_time","arguments":"{}"}}]}}]}
 
@@ -189,6 +177,21 @@ class SecurityIntegrationTest {
                                 data: [DONE]
 
                                 """;
+                        // 模拟模型按顺序导航、读取页面，收到树后才总结。
+                        if (deviceTool) {
+                            boolean opened = payload.contains("navigation-marker");
+                            var operation = opened ? "tree" : "navigate";
+                            var name = java.util.regex.Pattern.compile("device_[0-9]+_browser_" + operation + "_1").matcher(payload);
+                            if (name.find()) {
+                                data = data.replace("current_time", name.group()).replace("call1", operation);
+                                if (!opened) {
+                                    var arguments = java.util.Map.of("url", "https://www.baidu.com");
+                                    var mapper = JsonMapper.builder().build();
+                                    data = data.replace(mapper.writeValueAsString("{}"),
+                                            mapper.writeValueAsString(mapper.writeValueAsString(arguments)));
+                                }
+                            } else data = "data: [DONE]\n\n";
+                        }
                     }
                     if (payload.contains("stream-case-partial")) {
                         int split = data.indexOf("data:", 5);
@@ -241,7 +244,6 @@ class SecurityIntegrationTest {
     @AfterAll
     static void close() {
         if (keys != null) keys.stop(0);
-        AUDIO.close();
         DB.close();
     }
 
@@ -361,7 +363,6 @@ class SecurityIntegrationTest {
                 {"providerId":"%s","name":"worker","modelName":"demo"}
                 """.formatted(provider.get("id").asString()), 201));
         var agent = json.readTree(api(alice, "agents", "{\"name\":\"worker\"}", 201)).get("id").asString();
-        api(alice, "capabilities/mock-write/enable", "{}", 200);
         var draft = """
                 {"modelProfileId":"%s","instructions":"original-instructions","capabilityRefs":["mock.write@1"]}
                 """.formatted(model.get("id").asString());
@@ -421,7 +422,7 @@ class SecurityIntegrationTest {
             assertTrue(leases.finish(skipped, new StepOutcome(ExecutionState.FAILED, null, null, "TEST")));
         });
 
-        // 使用独立应用的真实定时器和后台身份调用本地模型与授权工具。
+        // 使用独立应用的真实定时器和后台身份调用本地模型与默认工具。
         try (var app = workerApp(true)) {
             awaitTask(alice, higher, "SUCCEEDED");
             var visible = json.readTree(api(alice, "runs/" + higher, null, 200));
@@ -454,17 +455,13 @@ class SecurityIntegrationTest {
         assertEquals(ExecutionState.CANCELLED, runs.findByOwnerIdAndId(owner, top).orElseThrow().getState());
         assertNull(steps.findByOwnerIdAndRunIdOrderById(owner, top).getFirst().getOutput());
 
-        // 排队后模型策略被修改时不得静默切换；撤销权限也不能继续调用。
+        // 排队后模型策略被修改时不得静默切换。
         int before = modelRequests.get();
         var profile = profiles.findByOwnerIdAndId(owner, Long.valueOf(model.get("id").asString())).orElseThrow();
         profile.setTimeoutSeconds(profile.getTimeoutSeconds() + 1);
         profiles.saveAndFlush(profile);
         assertTrue(worker.poll());
         assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(owner, low).orElseThrow().getState());
-        var revoked = json.readTree(api(alice, path, input, 202, "revoked")).get("runId").asString();
-        changeGrant(grants.findByOwnerId(owner).getFirst().getId(), grant -> grant.setRevokedAt(Instant.now()));
-        assertTrue(worker.poll());
-        assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(owner, Long.valueOf(revoked)).orElseThrow().getState());
         assertEquals(before, modelRequests.get());
         assertEquals(1, invocations.findByOwnerId(owner).size());
     }
@@ -503,10 +500,6 @@ class SecurityIntegrationTest {
         var draft = """
                 {"modelProfileId":"%s","instructions":"test","capabilityRefs":[]}
                 """.formatted(model.get("id").asString());
-        if (name.equals("writes")) {
-            api(token, "capabilities/mock-write/enable", "{}", 200);
-            draft = draft.replace("[]", "[\"mock.write@1\"]");
-        }
         assertEquals(200, change(token, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(token, agent + "/publish", 1, null).statusCode());
         return agent;
@@ -537,10 +530,10 @@ class SecurityIntegrationTest {
         var bob = jwt("writes-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var agent = publishTaskAgent(alice, "writes");
         var json = JsonMapper.builder().build();
-        for (String mode : java.util.List.of("TIMEOUT", "ASYNC", "SYNC", "CANCEL", "REJECT", "EXPIRE", "REVOKE")) {
+        for (String mode : java.util.List.of("TIMEOUT", "ASYNC", "SYNC", "CANCEL", "REJECT", "EXPIRE")) {
             var task = configured(alice, agent, """
                     {"target":"private-target","mode":"%s"}
-                    """.formatted(java.util.Set.of("REJECT", "EXPIRE", "REVOKE").contains(mode) ? "SYNC" : mode));
+                    """.formatted(java.util.Set.of("REJECT", "EXPIRE").contains(mode) ? "SYNC" : mode));
             var run = enqueue(alice, task + "/runs", "write", "private-message");
             var path = "runs/" + run;
             awaitTask(alice, run, "WAITING_USER");
@@ -564,9 +557,7 @@ class SecurityIntegrationTest {
                 assertEquals(204, revisionRequest(alice, decision, body, 0).statusCode());
                 assertEquals(409, revisionRequest(alice, decision, body, 0).statusCode());
             }
-            if (mode.equals("REVOKE")) {
-                changeGrant(Long.valueOf(audit.get("grantId").asString()), g -> g.setRevokedAt(Instant.now()));
-            }
+            assertFalse(audit.has("grantId"));
             waits.deliver();
             waits.resume();
             if (mode.equals("TIMEOUT") || mode.equals("ASYNC")) {
@@ -578,7 +569,7 @@ class SecurityIntegrationTest {
                     assertTrue(recovered.resume());
                 }
             }
-            var failed = java.util.Set.of("REJECT", "EXPIRE", "REVOKE").contains(mode);
+            var failed = java.util.Set.of("REJECT", "EXPIRE").contains(mode);
             var result = json.readTree(api(alice, path + "/audit", null, 200));
             assertEquals(failed ? 0 : 1, result.get("calls").asInt());
             if (failed) {
@@ -746,7 +737,6 @@ class SecurityIntegrationTest {
         var alice = jwt("meeting", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var bob = jwt("meeting-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var agent = specialist(alice, "meeting");
-        api(alice, "capabilities/mock-write/enable", "{}", 200);
         var json = JsonMapper.builder().build();
         var definition = """
                 {"name":"meeting","schemaVersion":1,"entry":"wait","nodes":[
@@ -1364,19 +1354,6 @@ class SecurityIntegrationTest {
         assertEquals(401, me(jwt("a", ISSUER, AUD, valid, new RSAKeyGenerator(2048).generate())).statusCode());
     }
 
-    private boolean reserve(String token, Long id, Long resource) {
-        try {
-            var jwt = decoder.decode(token);
-            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, java.util.List.of()));
-            policy.reserveRead(id, "weather.read", resource, "local", "public");
-            return true;
-        } catch (AccessDeniedException denied) {
-            return false;
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
-    }
-
     @Test
     void concurrentFirstLoginUsesOneAccount() throws Exception {
         var token = jwt("first-login", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey);
@@ -1390,7 +1367,7 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    void isolatesAccountsAndAtomicallyReservesTheLastCall() throws Exception {
+    void isolatesAccounts() throws Exception {
         var expiry = Instant.now().plusSeconds(120);
         String alice = jwt("alice", ISSUER, AUD, expiry, signingKey);
         String bob = jwt("bob", ISSUER, AUD, expiry, signingKey);
@@ -1400,51 +1377,6 @@ class SecurityIntegrationTest {
         assertTrue(response.body().contains(owner.toString()));
         assertEquals(response.body(), me(alice).body());
         assertNotEquals(response.body(), me(bob).body());
-        var resource = 101L;
-        var permission = new PermissionGrantEntity();
-        permission.setOwnerId(owner);
-        permission.setScope("weather.read");
-        permission.setResourceId(resource);
-        permission.setOrigin("local");
-        permission.setDataScope("public");
-        permission.setExpiresAt(Instant.now().plusSeconds(3600));
-        permission.setMaxCalls(1);
-        var grant = grants.saveAndFlush(permission).getId();
-        assertFalse(reserve(alice, grant, resource));
-        changeGrant(grant, g -> g.setApprovalMode("READ_ONLY"));
-        assertFalse(reserve(bob, grant, resource));
-        assertThrows(AccessDeniedException.class, () ->
-                policy.reserveRead(grant, "weather.read", resource, "local", "public"));
-        SecurityContextHolder.getContext().setAuthentication(
-                new JwtAuthenticationToken(decoder.decode(alice), java.util.List.of()));
-        try {
-            assertThrows(AccessDeniedException.class, () ->
-                    policy.reserveRead(grant, "weather.write", resource, "local", "public"));
-            assertThrows(AccessDeniedException.class, () ->
-                    policy.reserveRead(grant, "weather.read", resource, "remote", "public"));
-            assertThrows(AccessDeniedException.class, () ->
-                    policy.reserveRead(grant, "weather.read", resource, "local", "private"));
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
-        assertFalse(reserve(alice, grant, 102L));
-        assertFalse(reserve(alice, 103L, resource));
-        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var one = pool.submit(() -> reserve(alice, grant, resource));
-            var two = pool.submit(() -> reserve(alice, grant, resource));
-            assertNotEquals(one.get(), two.get());
-        }
-        assertFalse(reserve(alice, grant, resource));
-        changeGrant(grant, g -> {
-            g.setMaxCalls(2);
-            g.setExpiresAt(Instant.now());
-        });
-        assertFalse(reserve(alice, grant, resource));
-        changeGrant(grant, g -> {
-            g.setExpiresAt(Instant.now().plusSeconds(3600));
-            g.setRevokedAt(Instant.now());
-        });
-        assertFalse(reserve(alice, grant, resource));
     }
 
     @Test
@@ -1453,9 +1385,9 @@ class SecurityIntegrationTest {
         var dir = java.nio.file.Path.of("../docs/device");
         var schema = com.networknt.schema.SchemaRegistry.withDefaultDialect(com.networknt.schema.SpecificationVersion.DRAFT_2020_12)
                 .getSchema(json.readTree(dir.resolve("v1.schema.json").toFile()));
-        var frame = (tools.jackson.databind.node.ObjectNode) json.readTree(dir.resolve("command.json").toFile());
+        var frame = (tools.jackson.databind.node.ObjectNode) json.readTree(dir.resolve("tool-call.json").toFile());
         assertTrue(schema.validate(frame).isEmpty());
-        assertTrue(schema.validate(json.readTree(dir.resolve("record.json").toFile())).isEmpty());
+        assertTrue(schema.validate(json.readTree(dir.resolve("tool-result.json").toFile())).isEmpty());
         frame.put("protocolVersion",2);
         assertFalse(schema.validate(frame).isEmpty());
         frame.put("protocolVersion",1);
@@ -1465,179 +1397,117 @@ class SecurityIntegrationTest {
 
     @Autowired cc.guyimaple.project.babata.device.service.DeviceService devices;
 
-    private String plan(String device, String scenario) {
-        return """
-                {"deviceId":"%s","resume":"Java-v1","region":"上海","keyword":"Java","salary":"20",
-                 "work":"混合","exclude":"外包","limit":"20","minutes":"0","days":"1",
-                 "strategy":"confirm","scenario":"%s"}
-                """.formatted(device,scenario);
+    private String deviceFrame(String id, String session, String type, java.util.Map<String,Object> payload) {
+        return JsonMapper.builder().build().writeValueAsString(java.util.Map.of("deviceId", id, "type", type,
+                "protocolVersion", 1, "connectionId", session, "msgId", UUID.randomUUID().toString(),
+                "sentAt", Instant.now().toString(), "payload", payload));
     }
 
+
     @Test
-    void deviceRecoveryRejectsStaleSessionsAndDuplicateResults() throws Exception {
+    void deviceToolsFollowReportedCapabilities() throws Exception {
         var json = JsonMapper.builder().build();
-        var owner = jwt("computer", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey);
-        var other = jwt("visitor-device", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey);
+        var owner = jwt("tool-owner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var other = jwt("tool-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var ticket = json.readTree(api(owner,"devices/pair-tickets","{}",200)).get("ticket").asString();
-        String body = json.writeValueAsString(java.util.Map.of("ticket",ticket,"name","sim"));
-        var creds = json.readTree(api(owner,"device-link",body,200));
-        api(owner,"device-link",body,409);
-        long id = creds.get("deviceId").asLong();
-        String path = "devices/"+id;
-        api(other,path+"/revoke","{}",404);
-        assertEquals("[]",api(other,"devices",null,200));
-        var caps = java.util.List.of("browser.recruitment.mock@1");
-        devices.receive("a",id,"HELLO",java.util.Map.of("access",creds.get("access").asString(),"capabilities",caps));
-        api(owner,"recruitment",plan(""+id,"normal"),409);
-        api(owner,path+"/allow","{}",200);
-        devices.disconnect("a",id);
-        api(owner,"recruitment",plan(""+id,"normal"),200);
-        assertTrue(api(owner,"recruitment",null,200).contains("QUEUED"));
-        var second = devices.refresh(creds.get("refresh").asString());
-        assertThrows(java.util.NoSuchElementException.class,()->devices.refresh(creds.get("refresh").asString()));
-        devices.receive("b",id,"HELLO",java.util.Map.of("access",second.get("access"),"capabilities",caps));
-        var cmd = devices.poll("b",id);
-        devices.receive("b",id,"COMMAND_ACK",cmd);
-        assertTrue(api(owner,"recruitment",null,200).contains("ACKED"));
-        // 重建应用上下文，在另一实例用相同数据库恢复 ACK 后断开的会话。
-        java.util.Map<String,Object> third;
-        try (var app = workerApp(false)) {
-            var recovered = app.getBean(cc.guyimaple.project.babata.device.service.DeviceService.class);
-            third = recovered.refresh(second.get("refresh").toString());
-            recovered.receive("c",id,"HELLO",java.util.Map.of("access",third.get("access"),"capabilities",caps));
+        var credentials = devices.link(ticket, "desktop");
+        long id = Long.parseLong(credentials.get("deviceId").toString());
+        var scopes = java.util.List.of("browser.tree@1", "browser.click@1", "browser.navigate@1");
+        var agent = publishTaskAgent(owner, "writes");
+        var conversation = json.readTree(api(owner, "conversations",
+                json.writeValueAsString(java.util.Map.of("agentId", agent)), 201));
+        var account = accounts.findByIssuerAndOidcSubject(ISSUER, "tool-owner").orElseThrow().getId();
+        var frames = new java.util.concurrent.LinkedBlockingQueue<String>();
+        try (var client = HttpClient.newHttpClient()) {
+            var socket = client.newWebSocketBuilder().buildAsync(URI.create("ws://127.0.0.1:" + port + "/api/v1/device-ws"),
+                    new java.net.http.WebSocket.Listener() {
+                        private final StringBuilder parts = new StringBuilder();
+
+                        /** 拼接分片后按帧顺序交给测试设备。 */
+                        @Override
+                        public java.util.concurrent.CompletionStage<?> onText(java.net.http.WebSocket ws, CharSequence text, boolean last) {
+                            parts.append(text);
+                            if (last) {
+                                frames.add(parts.toString());
+                                parts.setLength(0);
+                            }
+                            ws.request(1);
+                            return null;
+                        }
+                    }).join();
+            try {
+                socket.sendText(deviceFrame(""+id, "", "HELLO", java.util.Map.of("access", credentials.get("access"),
+                        "capabilities", scopes, "version", "1", "allowedSites", java.util.List.of(), "sitesLocked", false)), true).join();
+                var welcome = json.readTree(frames.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals("WELCOME", welcome.get("type").asString());
+                var first = welcome.get("connectionId").asString();
+                assertEquals("[]", api(other, "devices", null, 200));
+                var entries = json.readTree(api(owner,"devices",null,200)).at("/0/capabilities");
+                assertEquals(3, entries.size());
+                assertFalse(entries.get(0).has("allowed"));
+                assertEquals("browser.click@1", entries.get(0).get("scope").asString());
+
+                // 设备确认前只展示待下发列表，当前规则仍由客户端报告。
+                var path = "devices/" + id + "/sites";
+                var rules = java.util.List.of("re:https://(www|top)[.]baidu[.]com");
+                var body = json.writeValueAsString(java.util.Map.of("allowedSites", rules));
+                api(other, path, body, 404);
+                api(owner, path, body.replace(rules.getFirst(), "re:["), 400);
+                api(owner, path, body, 200);
+                var update = json.readTree(frames.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals("SET_SITES", update.get("type").asString());
+                assertEquals(rules.getFirst(), update.at("/payload/allowedSites/0").asString());
+                assertEquals(0, json.readTree(api(owner, "devices", null, 200)).at("/0/allowedSites").size());
+                socket.sendText(deviceFrame(""+id, first, "SITES_RESULT", java.util.Map.of(
+                        "updateId", update.at("/payload/updateId").asString(), "status", "APPLIED")), true).join();
+                socket.sendText(deviceFrame(""+id, first, "PING", java.util.Map.of()), true).join();
+                assertEquals("PONG", json.readTree(frames.poll(5, java.util.concurrent.TimeUnit.SECONDS)).get("type").asString());
+                assertEquals(rules.getFirst(), json.readTree(api(owner, "devices", null, 200)).at("/0/allowedSites/0").asString());
+
+                // 通过完整模型请求触发调用，仅在模型收到工具输出后返回约定标记。
+                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/conversations/"
+                                + conversation.get("id").asString() + "/messages/stream"))
+                        .header("Authorization", "Bearer " + owner).header("Content-Type", "application/json")
+                        .header("Idempotency-Key", "device-turn")
+                        .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
+                                java.util.Map.of("text", "stream-case-device 操作浏览器打开 https://www.baidu.com 并概述网页")))).build();
+                var response = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+                var frame = frames.poll(8, java.util.concurrent.TimeUnit.SECONDS);
+                assertNotNull(frame, () -> response.isDone() ? response.join().body() : "未收到工具调用");
+                var navigation = json.readTree(frame);
+                assertEquals("browser.navigate@1", navigation.at("/payload/capability").asString());
+                assertEquals("https://www.baidu.com", navigation.at("/payload/input/url").asString());
+                socket.sendText(deviceFrame(""+id, first, "TOOL_RESULT", java.util.Map.of(
+                        "callId", navigation.at("/payload/callId").asString(), "status", "SUCCEEDED",
+                        "output", java.util.Map.of("url", "https://www.baidu.com/#navigation-marker"))), true).join();
+                var call = json.readTree(frames.poll(8, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals("TOOL_CALL", call.get("type").asString());
+                assertEquals("browser.tree@1", call.at("/payload/capability").asString());
+                socket.sendText(deviceFrame(""+id, first, "TOOL_RESULT", java.util.Map.of(
+                        "callId", call.at("/payload/callId").asString(), "status", "SUCCEEDED",
+                        "output", java.util.Map.of("tree", "device-tree-marker"))), true).join();
+                var result = response.get(10, java.util.concurrent.TimeUnit.SECONDS).body();
+                assertTrue(result.contains("received-tree"), result);
+                assertEventSequence(result, "run.completed");
+                assertTrue(grants.findByOwnerId(account).isEmpty());
+                var rotated = devices.refresh(credentials.get("refresh").toString());
+                // 离线修改不能覆盖重连时由本机强制指定的规则。
+                api(owner, path, body, 200);
+                devices.receive("second",id,"HELLO",java.util.Map.of("access",rotated.get("access"),"capabilities",scopes,
+                        "allowedSites", java.util.List.of("https://example.org"), "sitesLocked", true));
+                api(owner, path, body, 409);
+                assertTrue(devices.poll("second",id).isEmpty());
+                var locked = json.readTree(api(owner, "devices", null, 200)).get(0);
+                assertTrue(locked.get("sitesLocked").asBoolean());
+                assertEquals("https://example.org", locked.at("/allowedSites/0").asString());
+                assertFalse(locked.has("pendingSites"));
+                assertThrows(RuntimeException.class, () -> devices.poll(first,id));
+                api(owner,"devices/"+id+"/revoke","{}",200);
+                assertThrows(RuntimeException.class, () -> devices.poll("second",id));
+            } finally {
+                socket.abort();
+            }
         }
-        assertThrows(RuntimeException.class,()->devices.poll("b",id));
-        var replay = new java.util.HashMap<>(devices.poll("c",id));
-        assertEquals(cmd.get("commandId"),replay.get("commandId"));
-        assertThrows(RuntimeException.class,()->devices.receive("c",id,"COMMAND_RESULT",cmd));
-        devices.receive("c",id,"COMMAND_ACK",replay);
-        replay.put("status","SUCCEEDED");
-        replay.put("records",java.util.List.of());
-        devices.receive("c",id,"COMMAND_RESULT",replay);
-        devices.receive("c",id,"COMMAND_RESULT",replay);
-        assertEquals("SUCCEEDED",json.readTree(api(owner,"recruitment",null,200)).at("/commands/0/state").asString());
-        api(owner,"recruitment",plan(""+id,"normal"),200);
-        var queued = deviceCommands.findFirstByDeviceIdAndStateInOrderById(id,java.util.List.of("QUEUED")).orElseThrow();
-        queued.setDeadline(Instant.EPOCH);
-        deviceCommands.saveAndFlush(queued);
-        devices.expire();
-        assertEquals("EXPIRED",json.readTree(api(owner,"recruitment",null,200)).at("/commands/0/receipt").asString());
-        api(owner,path+"/revoke","{}",200);
-        assertThrows(RuntimeException.class,()->devices.poll("c",id));
-        assertThrows(RuntimeException.class,()->devices.refresh(third.get("refresh").toString()));
-    }
-
-    @Test
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="P3_WORKER",matches=".+")
-    void desktopBrowserRoundTrip(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
-        var json=JsonMapper.builder().build();
-        var owner=jwt("go-desktop",ISSUER,AUD,Instant.now().plusSeconds(180),signingKey);
-        var ticket=json.readTree(api(owner,"devices/pair-tickets","{}",200)).get("ticket").asString();
-        var builder=new ProcessBuilder(System.getenv("P3_WORKER"),"-local-test","-server","http://127.0.0.1:"+port,
-                "-browser","../web-studio/device-browser.mjs").redirectError(ProcessBuilder.Redirect.INHERIT);
-        builder.environment().put("XDG_CONFIG_HOME",dir.toString());
-        var process=builder.start();
-        try {
-            try (var pipe=process.getOutputStream()) {
-                pipe.write(("test\n"+ticket+"\nYES\n").getBytes(StandardCharsets.UTF_8));
-            }
-            var list = awaitDevice(owner,"devices","ONLINE");
-            String id=list.at("/0/id").asString();
-            api(owner,"devices/"+id+"/allow","{}",200);
-            api(owner,"recruitment",plan(id,"lost"),200);
-            var table=awaitDevice(owner,"recruitment","SUCCEEDED");
-            assertEquals(5,table.get("items").size());
-            String item="";
-            for(var row:table.get("items")) if ("m1".equals(row.get("externalId").asString())) item=row.get("id").asString();
-            String submit="recruitment/items/"+item+"/submit";
-            api(owner,submit,"{\"text\":\"first\"}",200);
-            var first=json.readTree(api(owner,"approvals",null,200)).get(0);
-            api(owner,submit,"{\"text\":\"updated\"}",200);
-            var approval=json.readTree(api(owner,"approvals",null,200)).get(0);
-            assertNotEquals(first.get("id"),approval.get("id"));
-            for(var row:java.util.List.of(first,approval)){
-                var decision=revisionRequest(owner,"approvals/"+row.get("id").asString()+"/decision",
-                        "{\"approved\":true,\"payloadHash\":\""+row.get("payloadHash").asString()+"\"}",row.get("version").asLong());
-                assertEquals(row==first?409:204,decision.statusCode(),decision.body());
-            }
-            // 共享测试库可能存在超过一批的历史事件，按真实轮询顺序推进到本次写命令入队。
-            for (int batch=0;batch<32;batch++) {
-                waits.deliver();
-                for(int i=0;i<32 && waits.resume();i++) { /* 每轮推进上限与生产调度一致。 */ }
-                if (json.readTree(api(owner,"recruitment",null,200)).get("commands").size()==2) break;
-            }
-            var finished=awaitDevice(owner,"recruitment","mock-"+item);
-            assertEquals("SUCCEEDED",finished.at("/commands/0/state").asString());
-            try(var files=java.nio.file.Files.walk(dir)){
-                assertEquals(1,files.filter(f->f.getFileName().toString().startsWith("receipt-")).count());
-            }
-            api(owner,"devices/"+id+"/revoke","{}",200);
-        } finally { process.destroyForcibly(); }
-    }
-
-    private tools.jackson.databind.JsonNode awaitDevice(String owner,String path,String value) throws Exception {
-        String last="";
-        for(int i=0;i<100;i++){
-            last=api(owner,path,null,200);
-            if(last.contains(value)) return JsonMapper.builder().build().readTree(last);
-            Thread.sleep(200);
-        }
-        throw new AssertionError(value+" missing: "+last);
-    }
-
-    @Autowired cc.guyimaple.project.babata.device.domain.repository.RecruitmentPlanRepository recruitmentPlans;
-    @Autowired cc.guyimaple.project.babata.device.domain.repository.DeviceCommandRepository deviceCommands;
-    @Autowired cc.guyimaple.project.babata.device.service.RecruitmentService recruitment;
-
-    @Test
-    void scheduledSearchHonoursPauseDailyLimitAndRevocation() throws Exception {
-        var json = JsonMapper.builder().build();
-        var owner = jwt("limits", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
-        var ticket = json.readTree(api(owner,"devices/pair-tickets","{}",200)).get("ticket").asString();
-        var cred = devices.link(ticket,"limited");
-        long id = Long.parseLong(cred.get("deviceId").toString());
-        devices.receive("local",id,"HELLO",java.util.Map.of("access",cred.get("access"),
-                "capabilities",java.util.List.of("browser.recruitment.mock@1")));
-        api(owner,"devices/"+id+"/allow","{}",200);
-        var cfg = plan(""+id,"normal").replace("\"limit\":\"20\"","\"limit\":\"1\"")
-                .replace("\"minutes\":\"0\"","\"minutes\":\"15\"").replace("confirm","draft");
-        var task = json.readTree(api(owner,"recruitment",cfg,200)).get("taskId").asString();
-        var command = new java.util.HashMap<>(devices.poll("local",id));
-        devices.receive("local",id,"COMMAND_ACK",command);
-        command.put("status","SUCCEEDED");
-        command.put("records",java.util.List.of(
-                java.util.Map.of("id","j1","body","上海 Java 混合 35K","thread","hr1"),
-                java.util.Map.of("id","j2","body","上海 Java 混合 30K","thread","hr2")));
-        devices.receive("local",id,"COMMAND_RESULT",command);
-        var dash = json.readTree(api(owner,"recruitment",null,200));
-        assertEquals(1,dash.get("items").size());
-        String item = dash.at("/items/0/id").asString();
-        api(owner,"recruitment/items/"+item+"/submit","{\"text\":\"draft only\"}",409);
-        String base = "recruitment/"+task+"/";
-        api(owner,base+"search","{}",409);
-        api(owner,base+"pause","{}",200);
-        var account = accounts.findByIssuerAndOidcSubject(ISSUER,"limits").orElseThrow().getId();
-        var row = recruitmentPlans.findByOwnerIdOrderByIdDesc(account).getFirst();
-        row.setNextAt(Instant.EPOCH);
-        row.setQuotaDate("2000-01-01");
-        recruitmentPlans.saveAndFlush(row);
-        recruitment.tick();
-        assertTrue(devices.poll("local",id).isEmpty());
-        api(owner,base+"resume","{}",200);
-        row = recruitmentPlans.findById(row.getId()).orElseThrow();
-        row.setNextAt(Instant.EPOCH);
-        recruitmentPlans.saveAndFlush(row);
-        recruitment.tick();
-        var second = devices.poll("local",id);
-        assertEquals("scan",second.get("action"));
-        devices.receive("local",id,"COMMAND_ACK",second);
-        var progress = new java.util.HashMap<>(second);
-        progress.put("status","TAKEOVER");
-        devices.receive("local",id,"COMMAND_PROGRESS",progress);
-        api(owner,"devices/"+id+"/revoke","{}",200);
-        devices.expire();
-        assertEquals("CANCELLED",json.readTree(api(owner,"recruitment",null,200)).at("/commands/0/state").asString());
-        api(owner,base+"search","{}",409);
     }
 
     @Autowired cc.guyimaple.project.babata.device.domain.repository.PairTicketRepository pairTickets;
@@ -1775,8 +1645,6 @@ class SecurityIntegrationTest {
         var history = invocations.findByOwnerId(owner);
         assertEquals(1, history.size());
         assertNull(history.getFirst().getGrantId());
-        var write = json.readTree(api(alice, "capabilities/mock-write/enable", "{}", 200));
-        api(alice, "capabilities/" + write.get("id").asString() + "/invoke", "{}", 403, "b");
     }
 
     private HttpResponse<String> change(String token, String path, long revision, String draft) throws Exception {
@@ -1813,8 +1681,6 @@ class SecurityIntegrationTest {
                 {"modelProfileId":"%s","instructions":"v1 instructions","capabilityRefs":["mock.write@1"]}
                 """.formatted(model.get("id").asString());
         String save = id + "/draft";
-        assertEquals(404, change(alice, save, 0, draft).statusCode());
-        api(alice, "capabilities/mock-write/enable", "{}", 200);
         assertEquals(404, change(bob, save, 0, draft).statusCode());
         var other = json.readTree(api(bob, "agents", create, 201)).get("id").asString();
         assertEquals(404, change(bob, other + "/draft", 0, draft).statusCode());
@@ -1878,13 +1744,11 @@ class SecurityIntegrationTest {
         assertEquals("tool returned time", json.readTree(tool).get("output").asString());
         assertEquals(1, invocations.findByOwnerId(ownerId).size());
         assertEquals(200, change(alice, save, 5, draft).statusCode());
-        var permissions = grants.findByOwnerId(ownerId);
-        permissions.forEach(g -> g.setRevokedAt(Instant.now()));
-        grants.saveAllAndFlush(permissions);
-        api(alice, debugPath, debug, 404);
-        assertEquals(404, change(alice, publish, 6, null).statusCode());
-        assertEquals(2, json.readTree(api(alice, history, null, 200)).size());
-        assertEquals(json.readTree(draft), json.readTree(api(alice, "agents/" + save, null, 200)));
+        assertTrue(grants.findByOwnerId(ownerId).isEmpty());
+        api(alice, debugPath, debug, 200);
+        assertEquals(201, change(alice, publish, 6, null).statusCode());
+        assertEquals(3, json.readTree(api(alice, history, null, 200)).size());
+        api(alice, "agents/" + save, null, 404);
     }
 
     private HttpRequest streamRequest(String jwt, String agent, String text) {
@@ -2156,134 +2020,6 @@ class SecurityIntegrationTest {
                     + UUID.randomUUID() + "/cancel")).POST(HttpRequest.BodyPublishers.noBody()).build();
             assertError(client.send(cancel, HttpResponse.BodyHandlers.ofString()), 401);
         }
-    }
-    @Autowired cc.guyimaple.project.babata.device.domain.repository.ArtifactRepository audioAssets;
-    @Autowired cc.guyimaple.project.babata.device.service.MeetingService meetingService;
-    @Autowired cc.guyimaple.project.babata.device.service.impl.MeetingWorker meetingWorker;
-
-    @Test
-    void meetingResumeReviewAndApprove() throws Exception {
-        var json = JsonMapper.builder().build();
-        var user = jwt("meeting-phone",ISSUER,AUD,Instant.now().plusSeconds(300),signingKey);
-        var other = jwt("meeting-other",ISSUER,AUD,Instant.now().plusSeconds(300),signingKey);
-        var ticket = json.readTree(api(user,"devices/pair-tickets","{}",200)).get("ticket").asString();
-        var cred = devices.link(ticket,"phone");
-        long id = Long.parseLong(cred.get("deviceId").toString());
-        var caps = java.util.List.of("meeting.record@1");
-        devices.receive("first",id,"HELLO",java.util.Map.of("access",cred.get("access"),"capabilities",caps));
-        api(user,"devices/"+id+"/allow","{}",409);
-        api(user,"devices/"+id+"/allow-recording","{}",200);
-        String mid = json.readTree(api(user,"meetings","{\"deviceId\":\""+id+"\"}",200)).get("id").asString();
-        assertTrue(json.readTree(api(other,"meetings",null,200)).isEmpty());
-        var command = new java.util.HashMap<>(devices.poll("first",id));
-        command.put("recordingId",mid);
-        devices.receive("first",id,"COMMAND_ACK",command);
-        byte[] audio = new byte[4194404];
-        var body = new java.util.HashMap<String,String>();
-        body.put("deviceId",""+id);
-        body.put("commandId",command.get("commandId").toString());
-        body.put("recordingId",mid);
-        body.put("fenceToken","1");
-        body.put("start",Instant.now().minusSeconds(130).toString());
-        body.put("end",Instant.now().toString());
-        body.put("action","prepare");
-        body.put("size",""+audio.length);
-        body.put("sha256",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(audio)));
-        var client = HttpClient.newHttpClient();
-        var urls = (java.util.Map<?,?>)meetingService.upload("first",body).get("missing");
-        assertEquals(2,urls.size());
-        putPart(client,urls.get("0"),audio,0,4194304);
-        // 更换连接后旧凭据不可用，已上传的分片无需重传。
-        var refreshed = devices.refresh(cred.get("refresh").toString());
-        devices.receive("second",id,"HELLO",java.util.Map.of("access",refreshed.get("access"),"capabilities",caps));
-        var replay = new java.util.HashMap<>(devices.poll("second",id));
-        assertEquals(command.get("commandId"),replay.get("commandId"));
-        replay.put("recordingId",mid);
-        devices.receive("second",id,"COMMAND_ACK",replay);
-        assertThrows(RuntimeException.class,()->meetingService.upload("first",body));
-        body.put("fenceToken","2");
-        urls = (java.util.Map<?,?>)meetingService.upload("second",body).get("missing");
-        assertEquals(1,urls.size());
-        audio[4194304]=1;
-        putPart(client,urls.get("1"),audio,4194304,100);
-        body.put("action","complete");
-        assertThrows(RuntimeException.class,()->meetingService.upload("second",body));
-        body.put("action","prepare");
-        urls = (java.util.Map<?,?>)meetingService.upload("second",body).get("missing");
-        assertEquals(2,urls.size());
-        putPart(client,urls.get("0"),audio,0,4194304);
-        body.put("action","complete");
-        audio[4194304]=0;
-        putPart(client,urls.get("1"),audio,4194304,100);
-        var ready = meetingService.upload("second",body);
-        assertEquals(ready,meetingService.upload("second",body));
-        meetingWorker.tick();
-        meetingWorker.tick();
-        var m = json.readTree(api(user,"meetings",null,200)).get(0);
-        assertEquals("REVIEW",m.get("phase").asString());
-        assertEquals(ready.get("artifactId"),m.get("artifactId").asString());
-        String path = "meetings/"+mid+"/";
-        var file = json.readTree(api(user,path+"download","{}",200));
-        assertArrayEquals(audio,client.send(HttpRequest.newBuilder(URI.create(file.get("url").asString())).build(),
-                HttpResponse.BodyHandlers.ofByteArray()).body());
-        var notes = m.get("notes").asString();
-        api(user,path+"submit",json.writeValueAsString(java.util.Map.of("target","mock-folder","notes",notes.replace("[1]","[9]"))),400);
-        // 拒绝和过期不能预留任何发布调用，重新送审需绑定新审批。
-        for (boolean reject : java.util.List.of(true,false)) {
-            var submission = json.readTree(api(user,path+"submit",json.writeValueAsString(
-                    java.util.Map.of("target","mock-folder","notes",notes)),200));
-            var pending = json.readTree(api(user,"approvals",null,200)).get(0);
-            if (reject) {
-                var res = revisionRequest(user,"approvals/"+pending.get("id").asString()+"/decision",
-                        "{\"approved\":false,\"payloadHash\":\""+pending.get("payloadHash").asString()+"\"}",pending.get("version").asLong());
-                assertEquals(204,res.statusCode());
-            } else {
-                var expiring = subscriptions.findById(Long.valueOf(pending.get("id").asString())).orElseThrow();
-                expiring.setExpiresAt(Instant.now().minusSeconds(10));
-                subscriptions.saveAndFlush(expiring);
-                for (int i=0;i<32 && waits.resume();i++) { /* 处理已过期的审批。 */ }
-            }
-            meetingWorker.tick();
-            var audit = json.readTree(api(user,"runs/"+submission.get("runId").asString()+"/audit",null,200));
-            assertEquals(0,audit.get("calls").asInt());
-            assertEquals("REVIEW",json.readTree(api(user,"meetings",null,200)).at("/0/phase").asString());
-        }
-        for (var target : java.util.List.of("mock-folder","mock-other")) {
-            api(user,path+"submit",json.writeValueAsString(java.util.Map.of("target",target,"notes",notes)),200);
-            var a = json.readTree(api(user,"approvals",null,200)).get(0);
-            if ("mock-folder".equals(target)) {
-                api(user,path+"submit",json.writeValueAsString(java.util.Map.of("target","mock-other","notes",notes)),200);
-            }
-            var res = revisionRequest(user,"approvals/"+a.get("id").asString()+"/decision",
-                    "{\"approved\":true,\"payloadHash\":\""+a.get("payloadHash").asString()+"\"}",a.get("version").asLong());
-            assertEquals("mock-folder".equals(target)?409:204,res.statusCode(),res.body());
-        }
-        for(int i=0;i<10;i++) {
-            waits.deliver();
-            while(waits.resume()) { /* 消费已提交事件。 */ }
-        }
-        meetingWorker.tick();
-        meetingWorker.tick();
-        var published = json.readTree(api(user,"meetings",null,200)).get(0);
-        assertEquals("PUBLISHED",published.get("phase").asString());
-        var audit = json.readTree(api(user,"runs/"+published.get("publicationId").asString()+"/audit",null,200));
-        assertEquals(1,audit.get("calls").asInt());
-        api(other,path+"download","{}",404);
-        // 模拟签名到期后触发清理，验证之前的下载地址不再能取得对象。
-        var asset = audioAssets.findById(Long.valueOf(ready.get("artifactId").toString())).orElseThrow();
-        asset.setCleanupAt(Instant.now().minusSeconds(1));
-        audioAssets.saveAndFlush(asset);
-        api(user,path+"delete","{}",200);
-        meetingWorker.cleanup();
-        assertEquals(404,client.send(HttpRequest.newBuilder(URI.create(file.get("url").asString())).build(),
-                HttpResponse.BodyHandlers.discarding()).statusCode());
-        assertTrue(json.readTree(api(user,"meetings",null,200)).isEmpty());
-    }
-
-    private void putPart(HttpClient client,Object url,byte[] audio,int start,int size) throws Exception {
-        var res = client.send(HttpRequest.newBuilder(URI.create(url.toString()))
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(audio,start,size)).build(),HttpResponse.BodyHandlers.ofString());
-        assertEquals(200,res.statusCode());
     }
     private void completeAgent(String output) throws Exception {
         var claim = awaitBranch("planner-worker");

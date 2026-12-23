@@ -24,7 +24,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.NoSuchElementException;
-import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -36,22 +35,20 @@ public class AgentRegistryImpl implements AgentRegistry {
     private final AgentVersionRepository versions;
     private final Supplier<Long> owner;
     private final Predicate<Long> availableModel;
-    private final Supplier<Set<String>> allowedTools;
     private final List<AgentFactory> factories;
 
+    /** 绑定账户和模型查询，并复制已注册的智能体工厂。 */
     public AgentRegistryImpl(AgentDefinitionRepository definitions,
             AgentDraftRepository drafts,
             AgentVersionRepository versions,
             Supplier<Long> owner,
             Predicate<Long> availableModel,
-            Supplier<Set<String>> allowedTools,
             List<AgentFactory> factories) {
         this.definitions = definitions;
         this.drafts = drafts;
         this.versions = versions;
         this.owner = owner;
         this.availableModel = availableModel;
-        this.allowedTools = allowedTools;
         this.factories = List.copyOf(factories);
     }
 
@@ -121,8 +118,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     }
 
     private void validate(AgentDraft draft) {
-        if (!availableModel.test(draft.modelProfileId())
-                || (!draft.capabilityRefs().isEmpty() && !allowedTools.get().containsAll(draft.capabilityRefs()))) {
+        if (!availableModel.test(draft.modelProfileId())) {
             throw new NoSuchElementException();
         }
     }
@@ -180,7 +176,7 @@ public class AgentRegistryImpl implements AgentRegistry {
         return published(snapshot);
     }
 
-    /** 锁定定义并重新校验目标快照的模型及授权。 */
+    /** 锁定定义并重新校验目标快照的模型。 */
     @Transactional
     @Override
     public AgentDefinition activate(Long id, Long version, long expected) {
@@ -217,16 +213,12 @@ public class AgentRegistryImpl implements AgentRegistry {
     /** 核验所有者并交由匹配种类的工厂构造句柄。 */
     @Override
     public AgentHandle resolve(AgentVersionRef ref) {
-        var definition = definition(ref);
-        return factory(definition.kind()).build(definition);
-    }
-
-    private ResolvedAgentDefinition definition(AgentVersionRef ref) {
         if (!ref.ownerId().equals(owner.get())) throw new NoSuchElementException();
         var snapshot = version(ref.agentId(), ref.versionId());
         var draft = snapshot.configuration();
         validate(draft);
-        return new ResolvedAgentDefinition(ref, snapshot.kind(),
+        var definition = new ResolvedAgentDefinition(ref, snapshot.kind(),
                 draft.modelProfileId(), draft.instructions(), draft.capabilityRefs());
+        return factory(definition.kind()).build(definition);
     }
 }

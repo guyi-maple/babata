@@ -15,9 +15,6 @@ public interface PermissionGrantRepository extends JpaRepository<PermissionGrant
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<PermissionGrantEntity> findLockedByOwnerIdAndId(Long ownerId, Long id);
 
-    /** 加载指定账户对资源的授权记录。 */
-    List<PermissionGrantEntity> findByOwnerIdAndResourceId(Long ownerId, Long resourceId);
-
     /** 按账户读取全部资源授权及调用额度。 */
     List<PermissionGrantEntity> findByOwnerId(Long ownerId);
 

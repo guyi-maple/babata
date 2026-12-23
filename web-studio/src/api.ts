@@ -32,7 +32,6 @@ export type Model = {
 }
 export type Tool = {
   id: string
-  grantId: string | null
   descriptor: {
     code: string
     description: string
@@ -56,8 +55,8 @@ export class ApiError extends Error {
     const hint: Record<number, string> = {
       400: '参数无效，请检查输入与模型地址白名单',
       401: '登录已失效，请重新登录',
-      403: '授权已失效或调用额度不足',
-      404: '资源不存在或授权已失效',
+      403: '当前操作不可用',
+      404: '资源不存在',
       409: '记录冲突或请求正在执行，请刷新后再试',
       502: '上游服务不可用，请检查网络或服务配置后重试',
     }
@@ -130,4 +129,3 @@ export async function stream(
 }
 export const refresh = (...paths: string[]) =>
   Promise.all(paths.map((path) => cache.invalidateQueries({ queryKey: [path] })))
-export const ref = (tool: Tool) => tool.descriptor.code + '@' + tool.descriptor.version

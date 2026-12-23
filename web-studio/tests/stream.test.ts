@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readRun } from '../src/stream.ts'
+import { readRun, runFailureMessage } from '../src/stream.ts'
 function event(sequence: number, type: string, runId = 'one') {
   return `id: ${sequence}\r\nevent: ${type}\r\ndata: ${JSON.stringify({ sequence, type, runId, payload: '天气☀️' })}\r\n\r\n`
 }
@@ -39,4 +39,10 @@ test('拒绝跳序、跨运行和意外断流', async () => {
     readRun(bytes(start), () => {}),
     /连接已中断/,
   )
+})
+
+test('区分启动失败和超时，未知原因不回显上游内容', () => {
+  assert.match(runFailureMessage('AGENT_UNAVAILABLE'), /未能启动/)
+  assert.match(runFailureMessage('DEADLINE_EXCEEDED'), /超时/)
+  assert.doesNotMatch(runFailureMessage('private-error'), /private-error/)
 })

@@ -248,7 +248,7 @@ public class ConversationServiceImpl implements ConversationService {
         // 在已认证的请求线程上解析凭据，推理期间不持有数据库事务。
         RunHandle run;
         try {
-            var agent = runtime.resolve(new AgentVersionRef(owner, conversation.agentId(), conversation.agentVersionId()));
+            var agent = agents.resolve(new AgentVersionRef(owner, conversation.agentId(), conversation.agentVersionId()));
             var input = new AgentInput(id.toString(), text, history(owner, id));
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),
                     "conversation", UUID.randomUUID().toString(), Instant.now().plusSeconds(120), key);

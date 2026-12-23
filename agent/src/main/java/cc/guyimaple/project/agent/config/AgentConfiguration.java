@@ -9,8 +9,6 @@ import cc.guyimaple.project.agent.registry.service.AgentRegistry;
 import cc.guyimaple.project.agent.registry.service.RunService;
 import cc.guyimaple.project.agent.registry.service.impl.AgentRegistryImpl;
 import cc.guyimaple.project.agent.registry.service.impl.DefaultAgentRuntime;
-import cc.guyimaple.project.babata.capability.BuiltinTool;
-import cc.guyimaple.project.babata.capability.GrantedCapability;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.capability.service.impl.CapabilityDispatcherImpl;
 import cc.guyimaple.project.babata.domain.AgentFactory;
@@ -18,7 +16,6 @@ import cc.guyimaple.project.babata.model.service.ModelService;
 import cc.guyimaple.project.babata.security.SecurityConfiguration;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import java.util.List;
-import java.util.stream.Collectors;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
@@ -39,21 +36,27 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 @EnableJpaRepositories({"cc.guyimaple.project.agent.domain.repository", "cc.guyimaple.project.babata.model.domain.repository",
         "cc.guyimaple.project.babata.security.domain.repository", "cc.guyimaple.project.babata.capability.domain.repository"})
 public class AgentConfiguration {
-    private static String reference(GrantedCapability grant) {
-        return grant.descriptor().code() + "@" + grant.descriptor().version();
-    }
-
     @Bean
     ChatClientAgentFactory chatClientAgentFactory(ModelService models, CapabilityDispatcher dispatcher,
-                                                   ObjectProvider<AgentExecution> execution) {
+                                                   ObjectProvider<AgentExecution> execution,
+                                                   OwnerContext owners, org.springframework.context.ApplicationEventPublisher events) {
         // 交互应用不装配持久任务组件，只有后台执行需要检查点和预算控制。
         var context = execution.getIfAvailable();
         return new ChatClientAgentFactory(() -> context == null ? null : context.checkpoint(),
                 id -> context == null ? models.byId(id) : context.model(id),
-                refs -> dispatcher.catalog().stream()
-                // 所有版本都获得内置工具，显式授权的写入只能经过任务审批网关。
-                .filter(tool -> tool.grantId() == null && BuiltinTool.catalog().containsKey(tool.descriptor().code()))
-                .<ToolCallback>map(tool -> new GrantedToolCallback(tool, dispatcher)).toList());
+                () -> {
+            var callbacks = new java.util.ArrayList<ToolCallback>();
+            dispatcher.catalog().forEach(tool -> callbacks.add(new BuiltinToolCallback(tool, dispatcher)));
+            // 设备回调沿用当前用户令牌或后台任务租约的有效期。
+            var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+            if (auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt
+                    && jwt.isAuthenticated() && jwt.getToken().getExpiresAt() != null)
+                events.publishEvent(new InteractiveTools(owners.currentId(),
+                        () -> java.time.Instant.now().isBefore(jwt.getToken().getExpiresAt()), callbacks));
+            else if (auth instanceof cc.guyimaple.project.babata.security.TaskAuthentication task)
+                events.publishEvent(new InteractiveTools(owners.currentId(), task::active, callbacks));
+            return callbacks;
+        });
     }
 
     @Bean
@@ -64,9 +67,8 @@ public class AgentConfiguration {
     @Bean
     AgentRegistry agentRegistry(AgentDefinitionRepository definitions, AgentDraftRepository drafts,
                                 AgentVersionRepository versions, OwnerContext owners, ModelService models,
-                                CapabilityDispatcher dispatcher, List<AgentFactory> factories) {
+                                List<AgentFactory> factories) {
         return new AgentRegistryImpl(definitions, drafts, versions, owners::currentId, models::available,
-                () -> dispatcher.catalog().stream().map(AgentConfiguration::reference).collect(Collectors.toSet()),
                 factories);
     }
 }

@@ -43,6 +43,6 @@ public interface AgentRegistry {
     /** 在指定智能体内查询目标版本。 */
     PublishedAgent version(Long id, Long version);
 
-    /** 验证版本归属与资源权限后取得运行句柄。 */
+    /** 验证版本归属与模型可用性后取得运行句柄。 */
     AgentHandle resolve(AgentVersionRef ref);
 }

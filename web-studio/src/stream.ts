@@ -2,6 +2,22 @@ import { EventSourceParserStream } from 'eventsource-parser/stream'
 export type Usage = { promptTokens: number; completionTokens: number; totalTokens: number }
 export type Run = { runId: string; sequence: number; type: string; payload: string; usage?: Usage }
 
+// 仅展示已知终态的说明，不把上游错误正文或凭据回显到界面。
+export function runFailureMessage(code: string) {
+  switch (code) {
+    case 'AGENT_UNAVAILABLE':
+      return '智能体未能启动，请检查此会话绑定的智能体版本和模型是否可用。'
+    case 'DEADLINE_EXCEEDED':
+      return '本次运行超时。若调用了设备，请先确认操作结果再重试。'
+    case 'STREAM_FAILED':
+    case 'SLOW_CONSUMER':
+    case 'INTERRUPTED':
+      return '运行已中断，请刷新会话查看结果。'
+    default:
+      return '智能体执行失败，请查看运行日志。'
+  }
+}
+
 export async function readRun(body: ReadableStream<Uint8Array<ArrayBuffer>>, onEvent: (event: Run) => void) {
   const reader = body
     .pipeThrough(new TextDecoderStream())

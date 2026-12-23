@@ -85,7 +85,7 @@ final class AgentStepExecutor implements StepExecutor {
         long versionId = Long.parseLong((String) snapshot.get("agentVersionId"));
         if (!ref.equals("agent:" + agentId + "@" + versionId)) throw new IllegalStateException();
         verifyModel(a.ownerId(), (Map<?, ?>) snapshot.get("model"));
-        // 同一持久化上下文内解析模型并复验工具授权，不按当前发布指针动态换版。
+        // 同一持久化上下文内解析模型并加载当前账户工具，不按当前发布指针动态换版。
         var agent = runtime.resolve(new AgentVersionRef(a.ownerId(), agentId, versionId));
         UUID execution = UUID.randomUUID();
         var session = "run:" + a.runId() + (run.getGraphReady() == null ? "" : ":step:" + a.stepId());

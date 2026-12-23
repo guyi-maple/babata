@@ -541,17 +541,84 @@ summary {
   gap: 14px;
   margin-bottom: 30px;
 }
-.reply img {
+.reply > img {
+  flex: none;
   width: 32px;
 }
 .markdown {
   min-width: 0;
-  line-height: 1.85;
+  width: 100%;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
 }
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.2em 0 0.45em;
+  line-height: 1.4;
+}
+.markdown h1 { font-size: 1.5em; }
+.markdown h2 { font-size: 1.3em; }
+.markdown h3 { font-size: 1.15em; }
 .markdown p {
   color: inherit;
-  margin-bottom: 10px;
+  margin-bottom: 0.75em;
 }
+.markdown :is(ol, ul) {
+  padding-left: 1.6em;
+  margin: 0.5em 0;
+}
+.markdown .task-list-item {
+  list-style: none;
+  margin-left: -1.4em;
+}
+.markdown blockquote {
+  margin: 1em 0;
+  padding-left: 1em;
+  border-left: 3px solid #b1a4fa;
+  color: #575d76;
+}
+.markdown :not(pre) > code {
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  background: #eeedf6;
+  font-size: 0.92em;
+}
+.markdown pre {
+  white-space: pre;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+.markdownTable {
+  max-width: 100%;
+  margin: 1em 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.markdownTable table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.95em;
+  line-height: 1.6;
+}
+.markdownTable :is(th, td) {
+  min-width: 6em;
+  padding: 9px 13px;
+  vertical-align: top;
+}
+.markdownTable th {
+  background: #f5f4fb;
+  font-weight: 600;
+  text-align: inherit;
+}
+.markdownTable td {
+  border-top: 1px solid var(--line);
+}
+.markdownTable :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--line);
+}
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
 .toolEvent,
 .thinking {
   margin: 12px 0;
@@ -707,4 +774,83 @@ summary {
   .halo {
     margin-bottom: 10px;
   }
+}
+
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.3em 0;
+}
+.markdown .katex-display > .katex {
+  width: max-content;
+  margin: auto;
+}
+.markdown .katex {
+  font-size: 1.12em;
+  overflow-wrap: normal;
+}
+.markdownCode {
+  margin: 1em 0;
+  background: white;
+  color: #24283c;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.codeToolbar,
+.codeToolbar button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.codeToolbar {
+  padding: 5px 10px 5px 14px;
+  background: #f5f4fb;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: #565975;
+}
+.codeToolbar > span {
+  flex: 1;
+}
+.codeToolbar button {
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+.codeToolbar button:hover {
+  color: var(--purple);
+  background: #eae7fa;
+}
+.markdownCode pre {
+  background: transparent;
+  margin: 0;
+  padding: 14px;
+  font-size: 0.92em;
+  tab-size: 4;
+}
+.markdownCode pre code.hljs {
+  padding: 0;
+  overflow: visible;
+}
+.diagramViewport {
+  padding: 14px;
+  overflow: auto;
+  max-height: 70vh;
+}
+.diagramViewport iframe {
+  display: block;
+  margin: auto;
+  height: auto;
+  border: none;
+  pointer-events: none;
+}
+.markdownCode pre, .codeToolbar > span {
+  font-family: ui-monospace, monospace, 'Noto Sans SC Variable';
+}
+.markdownCode code {
+  font-family: inherit;
+}
+.markdownCode > p {
+  margin: 12px 14px;
+  font-size: 13px;
 }

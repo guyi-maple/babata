@@ -1,6 +1,5 @@
 package cc.guyimaple.project.babata.orchestration.service.impl;
 
-import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.capability.service.PlanCall;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.OffsetPage;
@@ -271,11 +270,8 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     private List<Map<String, Object>> resolve(Long owner, long root, String kind, Map<String, Object> body, String text) {
         var plan = "teams".equals(kind) ? team(owner,root,body,text) : PlanCompiler.compile(body,false,text);
         var allow = (List<?>) object(body.get("policy")).getOrDefault("allow", List.of());
-        var current = capabilities.catalogFor(owner).stream()
-                .map(g -> g.descriptor().code() + "@" + g.descriptor().version()).collect(Collectors.toSet());
         if ("teams".equals(kind) && allow.contains("mock.write@1"))
             throw new AccessDeniedException("Read-only delegation");
-        if (allow.stream().anyMatch(ref -> !BuiltinTools.implicit(ref) && !current.contains(ref))) throw new AccessDeniedException("Grant unavailable");
         // 每一层去重后批量读取，所有节点共享同一份版本和模型查询结果。
         var ids = plan.stream().filter(n -> "AGENT".equals(n.get("type")))
                 .map(n -> Long.valueOf(n.get("ref").toString().split("@")[1])).collect(Collectors.toSet());
@@ -294,7 +290,6 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         return plan.stream().map(node -> {
             if (!"AGENT".equals(node.get("type"))) return node;
             var agent = Optional.ofNullable(members.get(node.get("ref"))).orElseThrow();
-            if (agent.getCapabilityRefs().stream().anyMatch(ref -> !BuiltinTools.implicit(ref) && !allow.contains(ref))) throw new AccessDeniedException("Scope expansion");
             var model = models.get(agent.getModelProfileId());
             Map<String, Object> fixed = new HashMap<>(node);
             fixed.put("model", ModelSnapshot.of(model, sources.get(model.getProviderId())));

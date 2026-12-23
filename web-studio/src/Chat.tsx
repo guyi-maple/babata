@@ -16,7 +16,7 @@ import {
   Square,
   Wrench,
 } from 'lucide-react'
-import Markdown from 'react-markdown'
+import { AgentMarkdown } from './AgentMarkdown'
 import {
   api,
   refresh,
@@ -31,27 +31,13 @@ import {
 } from './api'
 import { Fail, useAction } from './ui'
 import type { Go } from './Workspace'
-import type { Run } from './stream'
+import { runFailureMessage, type Run } from './stream'
 
 function Reply({ text }: { text: string }) {
   return (
     <div className="reply">
       <img src="/mark.svg" alt="Babata" />
-      <div className="markdown">
-        <Markdown
-          skipHtml
-          components={{
-            img: () => null,
-            a: ({ href, children }) => (
-              <a href={href} target="_blank" rel="noopener noreferrer">
-                {children}
-              </a>
-            ),
-          }}
-        >
-          {text}
-        </Markdown>
-      </div>
+      <AgentMarkdown text={text} />
     </div>
   )
 }
@@ -150,7 +136,7 @@ export function ChatView({
         abort.signal,
         update,
       )
-      if (terminal.type === 'run.failed') setError('生成失败，请检查模型配置与工具授权。')
+      if (terminal.type === 'run.failed') setError(runFailureMessage(terminal.payload))
     } catch (e) {
       if (!abort.signal.aborted) {
         setError(e instanceof Error ? e.message : '发送失败')

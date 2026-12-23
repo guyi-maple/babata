@@ -19,11 +19,17 @@
 .pairCode .ant-qrcode {
   margin: 20px auto;
 }
-.jobGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
+.siteRules {
+  margin: 16px 0;
+  padding-top: 12px;
+  border-top: 1px solid #e6e9ee;
 }
-.jobGrid .ant-input-number {
-  width: 100%;
+.siteRules ul {
+  padding-left: 20px;
+  max-height: 160px;
+  overflow: auto;
+}
+.siteRules code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

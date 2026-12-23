@@ -6,7 +6,7 @@ import jakarta.persistence.*;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
-/** 本地声明及用户批准的浏览器能力。 */
+/** 本地声明的设备能力。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity
@@ -15,7 +15,6 @@ import lombok.EqualsAndHashCode;
 public class DeviceCapabilityEntity extends SuperEntity {
     private Long ownerId;
     private Long deviceId;
-    private String scope = "browser.recruitment.mock@1";
+    private String scope;
     private boolean declared;
-    private Long grantId;
 }

@@ -3,7 +3,6 @@ package cc.guyimaple.project.babata.task.service.impl;
 import cc.guyimaple.project.agent.domain.entity.AgentVersionEntity;
 import cc.guyimaple.project.agent.domain.repository.AgentDefinitionRepository;
 import cc.guyimaple.project.agent.domain.repository.AgentVersionRepository;
-import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.OffsetPage;
 import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
@@ -30,7 +29,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,7 +53,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
     private final AgentVersionRepository versions;
     private final ModelProfileRepository profiles;
     private final ModelProviderRepository providers;
-    private final CapabilityDispatcher capabilities;
 
     /** 校验目标和已发布版本后，同时创建任务与唯一的手动触发器。 */
     @Override
@@ -65,13 +62,13 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
             throw new IllegalArgumentException();
         }
         var owner = owners.currentId();
-        var agent = published(owner, agentId);
+        published(owner, agentId);
         var policy = new HashMap<String, Object>();
         policy.put("timeoutSeconds", 3600);
         if (tokenBudget != null) policy.put("tokenBudget", Math.toIntExact(tokenBudget));
         policy.put("allowOverlap", false);
         policy.put("autonomy", "L1");
-        var timer = configure(options, policy, agent);
+        var timer = configure(options, policy);
         var task = new TaskEntity();
         task.setOwnerId(owner);
         task.setObjective(objective);
@@ -124,9 +121,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         }
 
         var agent = published(owner, Long.parseLong(task.getExecutorRef().substring(AGENT.length())));
-        // 新发布版本可能移除了写权限，必须在保存运行前拒绝。
-        if (task.getPolicySnapshot().containsKey("target") && !agent.getCapabilityRefs().contains("mock.write@1"))
-            throw new TaskConflict();
         var executor = task.getExecutorRef() + "@" + agent.getId();
         var snapshot = snapshot(task, agent, executor);
         var run = new TaskRunEntity();
@@ -158,13 +152,8 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var model = profiles.findByOwnerIdAndId(owner, agent.getModelProfileId()).orElseThrow();
         var provider = providers.findByOwnerIdAndId(owner, model.getProviderId()).orElseThrow();
         if (!model.isEnabled() || !provider.isEnabled()) throw new TaskConflict();
-        // 已发布引用包含能力版本；批量校验当前授权，不将授权本身复制成永久权限。
+        // 历史版本的工具选择仅用于展示，运行时按账户发现工具。
         var refs = BuiltinTools.active(agent.getCapabilityRefs());
-        if (!refs.isEmpty()) {
-            var allowed = capabilities.catalogFor(owner).stream()
-                    .map(c -> c.descriptor().code() + "@" + c.descriptor().version()).collect(Collectors.toSet());
-            if (!allowed.containsAll(refs)) throw new java.util.NoSuchElementException();
-        }
         var policy = cc.guyimaple.project.babata.task.ModelSnapshot.of(model, provider);
         return Map.of("agentVersionId", agent.getId().toString(), "model", policy, "capabilityRefs", refs,
                 "objective", task.getObjective(), "policy", task.getPolicySnapshot(), "triggerVersion", task.getTriggerVersion(),
@@ -188,11 +177,10 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         checkpoints.save(CheckpointEntity.snapshot(run, step));
     }
 
-    private TaskTriggerEntity configure(TaskOptions options, Map<String, Object> policy, AgentVersionEntity agent) {
+    private TaskTriggerEntity configure(TaskOptions options, Map<String, Object> policy) {
         if (options == null) return null;
         if (options.target() != null) {
-            if (options.target().isBlank() || options.target().length() > 256 || options.waitType() != null
-                    || !agent.getCapabilityRefs().contains("mock.write@1")) throw new IllegalArgumentException();
+            if (options.target().isBlank() || options.target().length() > 256 || options.waitType() != null) throw new IllegalArgumentException();
             var mode = options.mode() == null ? "SYNC" : options.mode();
             if (!Set.of("SYNC", "ASYNC", "TIMEOUT", "CANCEL").contains(mode)) throw new IllegalArgumentException();
             policy.put("target", options.target());

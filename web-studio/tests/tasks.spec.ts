@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process"
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -41,11 +40,10 @@ async function seed(page: Page) {
   const name = '验收' + Date.now()
   const provider = await api('model-providers', { name, baseUrl:'http://127.0.0.1:18999/v1', apiKey:'test-only-secret' })
   const profile = await api('model-profiles',{ providerId:provider.id, name, modelName:'demo', maxTokens:512 })
-  await api('capabilities/mock-write/enable', {})
   const agent = await api('agents', { name })
   const publish = async (instructions:string, version:number) => {
     await api('agents/' + agent.id + '/draft', {modelProfileId:profile.id, instructions,
-      capabilityRefs:['mock.write@1']}, {version})
+      capabilityRefs:[]}, {version})
     return api('agents/' + agent.id + '/publish', {}, {version:version+1})
   }
   const first = await publish('原始指令',0)
@@ -252,108 +250,4 @@ test('受控重试保留历史，超时发布对账后只调用一次', async ({
   await expect(page.getByText('超时对账 · 回执已确认')).toBeVisible()
   await expect(page.locator('.pageHead')).toContainText('已完成')
   expect((await api('runs/'+write.runId+'/audit')).calls).toBe(1)
-})
-
-test('电脑配对、搜索去重、审批模拟回复与撤销', async ({page}) => {
-  test.skip(!process.env.P3_WORKER, '需要本地 Go 客户端')
-  const api = await login(page, 'visitor')
-  const click = (name:string) => button(page,name).click()
-  await click('设备中心')
-  await click('配对电脑')
-  const ticket = await page.locator('.pairCode code').innerText()
-  const worker = spawn(process.env.P3_WORKER!, ['-local-test','-server','http://127.0.0.1:18089',
-    '-browser','device-browser.mjs'], { env:{...process.env,XDG_CONFIG_HOME:control} })
-  try {
-    worker.stdin.end('测试电脑\n' + ticket + '\nYES\n')
-    await page.keyboard.press('Escape')
-    await expect(page.getByText('在线',{exact:true})).toBeVisible()
-    await click('授权模拟站点')
-    await click('确认授权')
-    await click('进入求职模拟')
-    await click('新建搜索')
-    await page.getByLabel('沟通策略').click()
-    await page.locator('.ant-select-item-option').filter({hasText:'逐次审批模拟发送'}).click()
-    await click('开始模拟搜索')
-    await expect(page.locator('section .device')).toHaveCount(5)
-    await page.reload()
-    const msg = page.locator('article.device').filter({hasText:'请介绍开发方向'})
-    await msg.getByText('编辑并送审').click()
-    await click('提交审批')
-    await expect(page.locator('.review pre')).toContainText('Java')
-    await click('批准发布')
-    await click('确认批准')
-    await expect(page.locator('.pageHead')).toContainText('已完成')
-    await expect(page.locator('.taskNote')).toContainText('实际调用 1 次')
-    await click('设备中心')
-    await click('撤销设备')
-    await click('确认撤销')
-    await expect(page.getByText('已撤销',{exact:true})).toBeVisible()
-    expect((await api('recruitment')).commands).toHaveLength(2)
-  } finally { worker.kill() }
-})
-
-test('手机会议 · 断线重启后续传、核对纪要与审批',async ({page},info)=>{
-  const api=await login(page,'visitor')
-  const ticket=await api('devices/pair-tickets',{})
-  let cred=await api('device-link',{ticket:ticket.ticket,name:'隔离测试手机'})
-  const deviceId=cred.deviceId
-  const click=(label:string)=>button(page,label).click()
-  const connect=async ()=>{
-    const ws=new WebSocket('ws://127.0.0.1:18089/api/v1/device-ws')
-    let connectionId=''
-    const send=(type:string,payload:object)=>ws.send(JSON.stringify({protocolVersion:1,deviceId,
-      connectionId,type,payload,msgId:crypto.randomUUID(),sentAt:new Date().toISOString()}))
-    let command:any
-    let ack=false
-    ws.onmessage=e=>{
-      const frame=JSON.parse(e.data)
-      if(frame.type==='WELCOME') connectionId=frame.connectionId
-      if(frame.type==='COMMAND'){
-        command=frame.payload
-        send('COMMAND_ACK',{commandId:command.commandId,fenceToken:command.fenceToken,recordingId:command.input.recordingId})
-      }
-      if(frame.type==='EVENT_ACK') ack=true
-    }
-    ws.onopen=()=>send('HELLO',{access:cred.access,tag:'phone',cursor:'WAL',version:'1',capabilities:['meeting.record@1']})
-    await expect.poll(()=>!!connectionId).toBeTruthy()
-    const upload=async (data:object)=>{
-      await expect.poll(()=>ack).toBeTruthy()
-      const result=await page.request.post('/api/v1/device-upload',{headers:{'X-Device-Session':connectionId},
-        data:{...data,deviceId,commandId:command.commandId,fenceToken:command.fenceToken,recordingId:command.input.recordingId}})
-      expect(result.status()).toBe(200)
-      return result.json()
-    }
-    return {ws,upload}
-  }
-  const first=await connect()
-  await api('devices/'+deviceId+'/allow-recording',{})
-  await click('会议纪要')
-  await click('请求录音')
-  await page.getByLabel('参与者').fill('样例会议')
-  await click('发送请求')
-  const data=Buffer.alloc(4194404)
-  const hash=Buffer.from(await crypto.subtle.digest('SHA-256',data)).toString('hex')
-  const body={action:'prepare',size:data.length,sha256:hash,start:new Date().toISOString(),end:new Date().toISOString()}
-  const plan=await first.upload(body)
-  expect((await fetch(plan.missing['0'],{method:'PUT',body:data.subarray(0,plan.partSize)})).ok).toBeTruthy()
-  first.ws.close()
-  await fault('restart')
-  cred=await api('device-refresh',{refresh:cred.refresh})
-  const second=await connect()
-  const remaining=await second.upload(body)
-  expect(Object.keys(remaining.missing)).toEqual(['1'])
-  expect((await fetch(remaining.missing['1'],{method:'PUT',body:data.subarray(plan.partSize)})).ok).toBeTruthy()
-  await second.upload({...body,action:'complete'})
-  second.ws.close()
-  await page.reload()
-  await expect(page.getByText('待核对',{exact:true})).toBeVisible({timeout:30000})
-  await page.setViewportSize({width:390,height:844})
-  await page.locator('summary').filter({hasText:'转写原文'}).click()
-  await expect(page.locator("details").getByText(/#1 · 0 秒/)).toBeVisible()
-  await page.screenshot({path:info.outputPath('meeting.png')})
-  await click('提交审批')
-  await click('批准发布')
-  await click('确认批准')
-  await expect(page.getByText(/模拟回执 mock/)).toBeVisible({timeout:30000})
-  await api('devices/'+deviceId+'/revoke',{})
 })

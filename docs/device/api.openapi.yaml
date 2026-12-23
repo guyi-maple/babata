@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Babata 设备、手机会议与本地招聘模拟
+  title: Babata 设备能力
   version: 1.0.0
 servers:
   - url: /api/v1
@@ -23,7 +23,7 @@ paths:
                   expiresAt: {type: string, format: date-time}
   /devices:
     get:
-      summary: 当前账户的设备与显式授权
+      summary: 当前账户的设备与已声明能力
       responses:
         '200':
           description: 设备列表
@@ -33,28 +33,46 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [id, name, state, lastSeen, scope, declared, allowed]
+                  required: [id, name, state, lastSeen, capabilities]
                   properties:
                     id: {$ref: '#/components/schemas/Id'}
                     name: {type: string}
                     tag: {type: string}
                     state: {enum: [ONLINE, OFFLINE, REVOKED]}
                     lastSeen: {type: string}
-                    scope: {enum: ['browser.recruitment.mock@1', 'meeting.record@1']}
-                    declared: {type: boolean}
-                    allowed: {type: boolean}
-  /devices/{id}/allow:
+                    allowedSites: {$ref: '#/components/schemas/Sites'}
+                    sitesLocked: {type: boolean, description: 本机强安全模式下只读}
+                    pendingSites: {$ref: '#/components/schemas/Sites'}
+                    siteError: {type: boolean, description: 设备未能应用上次更新}
+                    capabilities:
+                      type: array
+                      items:
+                        type: object
+                        required: [scope]
+                        properties:
+                          scope: {type: string}
+  /devices/{id}/sites:
     parameters: [{$ref: '#/components/parameters/id'}]
     post:
-      summary: 仅授权本地模拟站点，写入须单次审批
+      summary: 保存本人设备待同步的完整网站列表
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowedSites]
+              properties:
+                allowedSites: {$ref: '#/components/schemas/Sites'}
       responses:
-        '200': {description: 授权已登记}
+        '200': {description: 已保存，等待设备确认}
+        '400': {description: 网站规则格式无效}
         '404': {description: 设备不存在或非本人所有}
-        '409': {description: 未声明能力、已有授权或已撤销}
+        '409': {description: 本机锁定、设备已撤销或不支持网站配置}
   /devices/{id}/revoke:
     parameters: [{$ref: '#/components/parameters/id'}]
     post:
-      summary: 作废凭据、会话和授权
+      summary: 作废凭据和会话
       responses:
         '200': {description: 已撤销}
         '404': {description: 设备不存在或非本人所有}
@@ -93,184 +111,18 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/credentials'}
         '404': {description: 刷新凭据无效}
-  /recruitment:
-    get:
-      summary: 当前账户计划和最近一百条业务记录、命令
-      responses:
-        '200':
-          description: 模拟运行看板
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  plans: {type: array, items: {type: object}}
-                  items: {type: array, items: {type: object}}
-                  commands: {type: array, items: {type: object}}
-    post:
-      summary: 在指定电脑创建计划并搜索
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [deviceId, resume, keyword, region, work, exclude, salary, limit, minutes, days, strategy, scenario]
-              properties:
-                deviceId: {$ref: '#/components/schemas/Id'}
-                resume: {enum: [Java-v1, Go-v1]}
-                keyword: {type: string}
-                region: {type: string}
-                work: {type: string}
-                exclude: {type: string}
-                salary: {type: string, description: 最低月薪千元数 0–999}
-                limit: {type: string, description: 日上限 1–100}
-                minutes: {type: string, description: 搜索间隔 0–1440，0 表示手动}
-                days: {type: string, description: 持续天数 1–30}
-                strategy: {enum: [draft, confirm]}
-                scenario: {enum: [normal, takeover, limit, lost, injection, failed]}
-      responses:
-        '200': {description: 返回 taskId}
-        '409': {description: 缺少授权或额度}
-  /recruitment/{task}/{action}:
-    post:
-      summary: 管理模拟任务
-      parameters:
-        - {name: task, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {name: action, in: path, required: true, schema: {enum: [search, pause, resume, stop]}}
-      responses:
-        '200': {description: 操作已提交}
-        '409': {description: 当前状态不允许操作}
-  /recruitment/items/{id}/submit:
-    parameters: [{$ref: '#/components/parameters/id'}]
-    post:
-      summary: 提交正文审批并作废同一草稿的旧待审运行
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [text]
-              properties:
-                text: {type: string, minLength: 1, maxLength: 1000}
-      responses:
-        '200': {description: 返回 runId，按运行控制契约查询和审批}
-        '409': {description: 草稿策略、审批或额度冲突}
-  /devices/{id}/allow-recording:
-    parameters: [{$ref: '#/components/parameters/id'}]
-    post:
-      summary: 批准手机接收录音请求，每次采集仍须在本机确认
-      responses:
-        '200': {description: 已授权}
-        '409': {description: 设备能力不匹配或授权冲突}
-  /meetings:
-    get:
-      summary: 当前账户最近一百次会议、分段原文、纪要及文档引用
-      responses:
-        '200':
-          description: 已过滤到期和已删除记录
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  required: [id, runId, phase, live, participants, segments, folders, retentionUntil]
-                  properties:
-                    id: {$ref: '#/components/schemas/Id'}
-                    runId: {$ref: '#/components/schemas/Id'}
-                    artifactId: {$ref: '#/components/schemas/Id'}
-                    phase: {type: string}
-                    live: {type: boolean}
-                    participants: {type: string}
-                    segments: {type: array, items: {type: object}}
-                    folders: {type: array, items: {type: string}}
-                    notes: {type: [string, 'null']}
-                    retentionUntil: {type: string, format: date-time}
-    post:
-      summary: 创建手机会议并等待用户确认
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [deviceId]
-              properties:
-                deviceId: {$ref: '#/components/schemas/Id'}
-                participants: {type: string, maxLength: 500}
-                days: {type: integer, minimum: 1, maximum: 30, default: 7}
-                live: {type: boolean, default: false}
-                consent: {type: boolean, default: false}
-      responses:
-        '200': {description: 返回 id，亦为 recordingId}
-        '409': {description: 手机未授权、缺少处理同意或服务未配置}
-  /meetings/{id}/{action}:
-    parameters:
-      - {$ref: '#/components/parameters/id'}
-      - name: action
-        in: path
-        required: true
-        schema: {enum: [submit, download, cancel, delete, retry, confirm]}
-    post:
-      summary: 管理当前用户的会议
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                notes: {type: string, maxLength: 8000, description: 送审时提交结构化纪要的 JSON 字符串}
-                target: {type: string, description: 送审时指定允许的目录}
-                documentId: {type: string, description: 人工核对后原文档的标识}
-      responses:
-        '200': {description: 送审返回 runId，下载返回临时 url，其他操作返回空对象}
-        '409': {description: 当前状态、授权或目录冲突}
-  /device-upload:
-    post:
-      security: [{session: []}]
-      summary: 手机按当前连接和命令代次申请补传、完成或中止
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [action, deviceId, recordingId, commandId, fenceToken]
-              properties:
-                deviceId: {$ref: '#/components/schemas/Id'}
-                recordingId: {$ref: '#/components/schemas/Id'}
-                commandId: {$ref: '#/components/schemas/Id'}
-                action: {enum: [prepare, complete, abort]}
-                fenceToken: {type: integer, minimum: 1}
-                start: {type: string, format: date-time}
-                end: {type: string, format: date-time}
-                size: {type: integer, minimum: 45, maximum: 268435456}
-                sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
-              if: {properties: {action: {enum: [prepare, complete]}}}
-              then: {required: [start, end, size, sha256]}
-      responses:
-        '200':
-          description: 分片从零编号，完成返回唯一资产标识
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  partSize: {type: integer}
-                  missing: {type: object, additionalProperties: {type: string, format: uri}}
-                  artifactId: {$ref: '#/components/schemas/Id'}
-        '409': {description: 连接过期、指令不匹配、已取消或校验失败}
 components:
   securitySchemes:
-    session: {type: apiKey, in: header, name: X-Device-Session}
     user: {type: http, scheme: bearer, bearerFormat: JWT}
   parameters:
     id: {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
   schemas:
+    Sites:
+      type: array
+      description: "站点源或以 re: 或 ^ 开头的完整匹配正则，空数组允许全部网站"
+      maxItems: 32
+      uniqueItems: true
+      items: {type: string, minLength: 1, maxLength: 256}
     Id: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
     Secret: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
   responses:

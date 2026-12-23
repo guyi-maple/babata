@@ -452,7 +452,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/Id'}
       responses:
-        '200': {description: 包含目标、正文、授权、决策、调用次数和回执}
+        '200': {description: 包含目标、正文、决策、调用次数和回执}
   /signals:
     post:
       summary: 登记一次用户输入信号
@@ -468,11 +468,6 @@ paths:
                 correlation: {type: string, minLength: 1, maxLength: 128}
       responses:
         '202': {description: 信号已保存}
-  /capabilities/mock-write/enable:
-    post:
-      summary: 启用需要逐次审批的模拟写入
-      responses:
-        '200': {description: 返回授权和能力描述}
   /approvals:
     get:
       summary: 查询当前账户的审批

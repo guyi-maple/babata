@@ -15,15 +15,15 @@ import org.springframework.ai.tool.ToolCallback;
 import java.util.List;
 import java.util.function.Function;
 
-/** 按已发布的配置装配模型和授权工具。 */
+/** 按已发布的配置装配模型和运行时工具。 */
 @RequiredArgsConstructor
 public final class ChatClientAgentFactory implements AgentFactory {
     private final Supplier<CheckpointStore> checkpoints;
     private final Function<Long, ChatModel> models;
-    private final Function<List<String>, List<ToolCallback>> tools;
+    private final Supplier<List<ToolCallback>> tools;
 
     /** 交互运行沿用无持久检查点的工厂。 */
-    public ChatClientAgentFactory(Function<Long, ChatModel> models, Function<List<String>, List<ToolCallback>> tools) {
+    public ChatClientAgentFactory(Function<Long, ChatModel> models, Supplier<List<ToolCallback>> tools) {
         this(() -> null, models, tools);
     }
 
@@ -38,8 +38,8 @@ public final class ChatClientAgentFactory implements AgentFactory {
     public ChatAgentHandle build(ResolvedAgentDefinition definition) {
         if (!supports(definition.kind())) throw new IllegalArgumentException("Unsupported agent kind");
         var client = ChatClient.builder(models.apply(definition.modelProfileId()));
-        // 未勾选额外权限的版本同样需要装配默认工具。
-        var callbacks = tools.apply(definition.capabilityRefs());
+        // 所有版本从当前账户动态获取工具，不读取历史工具选择。
+        var callbacks = tools.get();
         if (!callbacks.isEmpty()) client.defaultTools(callbacks.toArray());
         var builder = ChatClientAgent.builder(client.build()).promptInput();
         var store = checkpoints.get();

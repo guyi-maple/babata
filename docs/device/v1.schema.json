@@ -14,47 +14,29 @@
     "payload": {"type":"object"}
   },
   "$defs": {
+    "sites":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":256}},
+    "capabilities":{"type":"array","uniqueItems":true,"maxItems":16,"items":{"type":"string","pattern":"^[a-z][a-z0-9_.-]{0,63}@[1-9][0-9]{0,8}$"}},
     "uuid": {"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
-    "id": {"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
-    "command": {
-      "required":["commandId","fenceToken"],
-      "properties":{"commandId":{"$ref":"#/$defs/id"},"recordingId":{"$ref":"#/$defs/id"},"fenceToken":{"type":"integer","minimum":1}}
-    },
-    "records": {
-      "type":"array","maxItems":50,
-      "items":{"type":"object","required":["thread","body"],"additionalProperties":false,
-        "properties":{"id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,60}$"},
-          "thread":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,60}$"},
-          "body":{"type":"string","minLength":1,"maxLength":500}}}
-    }
+    "id": {"type":"string","pattern":"^[1-9][0-9]{0,18}$"}
   },
   "if":{"properties":{"type":{"const":"HELLO"}}},
   "then":{"properties":{"connectionId":{"const":""}}},
   "else":{"properties":{"connectionId":{"$ref":"#/$defs/uuid"}}},
   "oneOf":[
-    {"properties":{"type":{"const":"HELLO"},"payload":{"required":["access","capabilities","version","cursor"],
-      "properties":{"access":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"},"capabilities":{"type":"array","maxItems":16},
-        "version":{"type":"string"},"cursor":{"type":"string"}}}}},
+    {"properties":{"type":{"const":"HELLO"},"payload":{"required":["access","capabilities","version"],
+      "properties":{"access":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"},"capabilities":{"$ref":"#/$defs/capabilities"},
+        "allowedSites":{"$ref":"#/$defs/sites"},"sitesLocked":{"type":"boolean"},"version":{"type":"string"}}}}},
     {"properties":{"type":{"const":"WELCOME"},"payload":{"required":["heartbeat","offline"]}}},
     {"properties":{"type":{"enum":["PING","PONG"]},"payload":{"maxProperties":0}}},
-    {"properties":{"type":{"const":"CAPABILITIES_UPDATED"},"payload":{"required":["capabilities"],"properties":{"capabilities":{"type":"array","maxItems":16}}}}},
-    {"properties":{"type":{"const":"COMMAND"},"payload":{"$ref":"#/$defs/command",
-      "required":["runId","invocationId","capability","action","origin","deadline","idempotencyKey","input"],
-      "properties":{"runId":{"$ref":"#/$defs/id"},"invocationId":{"$ref":"#/$defs/id"},"capability":{"enum":["browser.recruitment.mock@1","meeting.record@1"]},
-        "action":{"enum":["scan","send","receipt","record"]},"origin":{"enum":["https://recruitment.invalid","android.local"]},
-        "deadline":{"type":"string","format":"date-time"},"idempotencyKey":{"$ref":"#/$defs/id"},"input":{"type":"object"}},
-      "if":{"properties":{"capability":{"const":"meeting.record@1"}}},
-      "then":{"properties":{"action":{"const":"record"},"origin":{"const":"android.local"},"input":{"required":["recordingId","retentionUntil","live"],"properties":{"recordingId":{"$ref":"#/$defs/id"},"live":{"type":"boolean"},"retentionUntil":{"type":"string","format":"date-time"}}}}},
-      "else":{"properties":{"action":{"enum":["scan","send","receipt"]},"origin":{"const":"https://recruitment.invalid"}}}}}},
-    {"properties":{"type":{"const":"COMMAND_ACK"},"payload":{"$ref":"#/$defs/command"}}},
-    {"properties":{"type":{"const":"COMMAND_PROGRESS"},"payload":{"$ref":"#/$defs/command","required":["status"],
-      "properties":{"status":{"enum":["RUNNING","TAKEOVER","USER_ACTION_REQUIRED","RECORDING","UPLOADING"]}}}}},
-    {"properties":{"type":{"const":"COMMAND_RESULT"},"payload":{"$ref":"#/$defs/command","required":["status"],
-      "properties":{"status":{"enum":["SUCCEEDED","FAILED","CANCELLED","UNKNOWN_EFFECT"]},
-        "records":{"$ref":"#/$defs/records"},"receipt":{"type":"string","pattern":"^(mock-[0-9]{1,19}|BLOCKED_ORIGIN)$"}}}}},
-    {"properties":{"type":{"const":"CANCEL"},"payload":{"required":["commandId"],"properties":{"commandId":{"$ref":"#/$defs/id"}}}}},
-    {"properties":{"type":{"const":"EVENT"},"payload":{"$ref":"#/$defs/command","required":["event","records"],
-      "properties":{"event":{"const":"HR"},"records":{"$ref":"#/$defs/records"}}}}},
+    {"properties":{"type":{"const":"CAPABILITIES_UPDATED"},"payload":{"required":["capabilities"],"properties":{"capabilities":{"$ref":"#/$defs/capabilities"}}}}},
+    {"properties":{"type":{"const":"SET_SITES"},"payload":{"required":["updateId","allowedSites"],"additionalProperties":false,
+      "properties":{"updateId":{"$ref":"#/$defs/uuid"},"allowedSites":{"$ref":"#/$defs/sites"}}}}},
+    {"properties":{"type":{"const":"SITES_RESULT"},"payload":{"required":["updateId","status"],"additionalProperties":false,
+      "properties":{"updateId":{"$ref":"#/$defs/uuid"},"allowedSites":{"$ref":"#/$defs/sites"},"status":{"enum":["APPLIED","REJECTED"]}}}}},
+    {"properties":{"type":{"const":"TOOL_CALL"},"payload":{"required":["callId","capability","input","deadline"],"additionalProperties":false,
+      "properties":{"callId":{"$ref":"#/$defs/uuid"},"capability":{"$ref":"#/$defs/capabilities/items"},"input":{"type":"object"},"deadline":{"type":"string","format":"date-time"}}}}},
+    {"properties":{"type":{"const":"TOOL_RESULT"},"payload":{"required":["callId","status","output"],"additionalProperties":false,
+      "properties":{"callId":{"$ref":"#/$defs/uuid"},"status":{"enum":["SUCCEEDED","FAILED"]},"output":{"type":"object"}}}}},
     {"properties":{"type":{"const":"EVENT_ACK"}}}
   ]
 }

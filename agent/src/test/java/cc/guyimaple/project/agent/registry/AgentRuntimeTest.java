@@ -47,7 +47,7 @@ class AgentRuntimeTest {
             }
         };
         var ref = new AgentVersionRef(owner, 2L, 3L);
-        return new ChatClientAgentFactory(id -> model, refs -> List.of())
+        return new ChatClientAgentFactory(id -> model, List::of)
                 .build(new ResolvedAgentDefinition(ref, AgentKind.CHAT_CLIENT, 4L, "test", List.of()));
     }
 

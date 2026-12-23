@@ -140,10 +140,6 @@ public class GraphServiceImpl implements GraphService {
         }
         if (type.equals("WAIT_EVENT") || type.equals("APPROVAL")) {
             boolean approval = type.equals("APPROVAL");
-            if (approval && capabilities.catalogFor(run.getOwnerId()).stream()
-                    .noneMatch(g -> g.descriptor().code().equals("mock.write"))) {
-                return fail(run, rows, node, "DENIED");
-            }
             if (!approval) {
                 input.put("waitType", node.get("ref"));
                 input.put("correlation", text);

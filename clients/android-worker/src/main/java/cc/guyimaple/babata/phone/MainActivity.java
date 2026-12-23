@@ -1,26 +1,22 @@
 package cc.guyimaple.babata.phone;
 
-import android.Manifest;
+import android.speech.RecognizerIntent;
 import android.app.*;
 import android.content.*;
-import android.content.pm.PackageManager;
 import android.os.*;
 import android.widget.*;
 
-/** 用户核对服务器、录音用途和参与者授权的本机入口。 */
+/** 由用户确认配对与每次语音输入的本机入口。 */
 public class MainActivity extends Activity {
     private Phone phone;
     private TextView status;
-    private CheckBox consent;
+    private String listening;
     private String selected;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable render = new Runnable() {
-        /** 界面仅展示当前请求，切换请求后重置同意选项。 */
+        /** 界面仅展示当前请求。 */
         public void run() {
-            if (!phone.command().equals(selected)) {
-                selected=phone.command();
-                consent.setChecked(false);
-            }
+            selected = phone.command();
             status.setText(phone.description());
             handler.postDelayed(this,600);
         }
@@ -33,7 +29,7 @@ public class MainActivity extends Activity {
         box.addView(button);
     }
 
-    /** 建立配对、权限确认、录音及删除入口。 */
+    /** 建立配对和语音输入确认界面。 */
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         phone=(Phone)getApplication();
@@ -44,7 +40,7 @@ public class MainActivity extends Activity {
         scroll.addView(box);
         setContentView(scroll);
         var heading=new TextView(this);
-        heading.setText("Babata  ·  会议录音");
+        heading.setText("Babata  ·  语音输入");
         heading.setTextSize(25);
         box.addView(heading);
         var server=new EditText(this);
@@ -58,7 +54,7 @@ public class MainActivity extends Activity {
         button(box,"核对并配对",()-> {
             String url=server.getText().toString().trim();
             String code=ticket.getText().toString().trim();
-            new AlertDialog.Builder(this).setMessage("允许 "+url+" 请求会议录音？每次仍需本机确认。")
+            new AlertDialog.Builder(this).setMessage("允许 "+url+" 请求语音输入？每次仍需本机确认。")
                     .setPositiveButton("配对",(d,i)->{ticket.setText("");phone.pair(url,code);})
                     .setNegativeButton("取消",null).show();
         });
@@ -66,51 +62,34 @@ public class MainActivity extends Activity {
         status.setTextSize(17);
         status.setPadding(0,32,0,32);
         box.addView(status);
-        consent=new CheckBox(this);
-        consent.setText("参与者均已同意录制、上传及上述处理范围");
-        box.addView(consent);
-        button(box,"确认并开始录音",()-> {
-            if (!ready()) return;
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED ||
-                    Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(Build.VERSION.SDK_INT>=33 ?
-                        new String[]{Manifest.permission.RECORD_AUDIO,Manifest.permission.POST_NOTIFICATIONS} :
-                        new String[]{Manifest.permission.RECORD_AUDIO},1);
-                consent.setChecked(false);
-                return;
-            }
-            if (!getSystemService(NotificationManager.class).areNotificationsEnabled()) {
-                Toast.makeText(this,"请先启用通知",Toast.LENGTH_LONG).show();
-                return;
-            }
+        button(box, "同意并说话", () -> {
+            if (!phone.pending(selected) || listening != null) return;
+            listening = selected;
             try {
-                startForegroundService(new Intent(this,Recorder.class).putExtra("command",selected));
-                consent.setChecked(false);
-            } catch (RuntimeException e) { phone.notice="无法启动，请在前台检查权限后重试"; }
+                var intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                startActivityForResult(intent, 1);
+            } catch (ActivityNotFoundException e) {
+                phone.respond(listening, null);
+                listening = null;
+            }
         });
-        button(box,"选择已有 WAV（16 kHz 单声道）",()-> {
-            if (ready()) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*"),2);
-        });
-        button(box,"本机停止并上传",()->phone.stop(false));
-        button(box,"拒绝或取消并删除未上传文件",()->phone.stop(true));
+        button(box, "拒绝", () -> phone.respond(selected, null));
     }
 
-    private boolean ready() {
-        if (consent.isChecked() && phone.pending(selected)) return true;
-        Toast.makeText(this,"请核对待处理请求并勾选参与者同意",Toast.LENGTH_LONG).show();
-        return false;
-    }
-
-    /** 只读取用户主动选择的单个文件。 */
-    @Override protected void onActivityResult(int request,int result,Intent data) {
-        super.onActivityResult(request,result,data);
-        if (request==2 && result==RESULT_OK && data!=null && ready()) phone.pick(selected,data.getData());
-        consent.setChecked(false);
+    /** 将系统识别文字交给原始调用，取消时返回失败。 */
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != 1) return;
+        var words = result == RESULT_OK && data != null
+                ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+        phone.respond(listening, words == null || words.isEmpty() ? null : words.get(0));
+        listening = null;
     }
 
     /** 前台恢复时刷新请求。 */
     @Override protected void onResume() { super.onResume(); handler.post(render); }
 
-    /** 离开界面后停止界面刷新，录音由服务持有。 */
+    /** 离开界面后停止界面刷新。 */
     @Override protected void onPause() { handler.removeCallbacks(render); super.onPause(); }
 }

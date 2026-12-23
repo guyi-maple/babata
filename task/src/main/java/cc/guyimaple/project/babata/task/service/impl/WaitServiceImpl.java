@@ -1,6 +1,5 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
-import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.common.OffsetPage;
 import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.task.*;
@@ -40,7 +39,6 @@ public class WaitServiceImpl implements WaitService, RunControl {
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
     private final CheckpointRepository checkpoints;
-    private final CapabilityDispatcher capabilities;
     private final PermissionGrantRepository grants;
     private final MockReceiptRepository receipts;
 
@@ -63,9 +61,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
             wait.setRisk("EXTERNAL_WRITE");
             if (channel(wait).isPresent()) {
                 wait.setGrantId(Long.valueOf((String) policy.get("grantId")));
-            } else wait.setGrantId(capabilities.catalogFor(run.getOwnerId()).stream()
-                    .filter(g -> g.descriptor().code().equals("mock.write") && g.descriptor().version() == 1)
-                    .findFirst().orElseThrow().grantId());
+            }
             if (!authorized(run, wait)) throw new TaskConflict();
             wait.setPayloadHash(hash(wait, step, policy));
         } else {
@@ -86,17 +82,14 @@ public class WaitServiceImpl implements WaitService, RunControl {
                     && wait.getGrantId().toString().equals(policy.get("grantId")) && adapter.get().permitted(wait);
         }
         return "mock.write@1".equals(wait.getKind()) && wait.getInvocationId().equals(run.getId())
-                && wait.getCorrelation().equals(policy.get("target"))
-                && run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs && refs.contains(wait.getKind())
-                && capabilities.catalogFor(run.getOwnerId()).stream().anyMatch(g -> g.grantId() != null && g.grantId().equals(wait.getGrantId())
-                    && g.descriptor().code().equals("mock.write") && g.descriptor().version() == 1);
+                && wait.getCorrelation().equals(policy.get("target"));
     }
 
     private String hash(TaskWaitEntity wait, TaskStepEntity step, Map<?, ?> policy) {
         try {
             // 固定字段顺序，以字节长度分隔，保留正文空白和 Unicode 原值。
             var digest = MessageDigest.getInstance("SHA-256");
-            for (var value : List.of(wait.getOwnerId(), wait.getRunId(), wait.getInvocationId(), wait.getGrantId(),
+            for (var value : List.of(wait.getOwnerId(), wait.getRunId(), wait.getInvocationId(), Objects.toString(wait.getGrantId(), ""),
                     wait.getKind(), wait.getCorrelation(), policy.get("mode"), step.getInput().get("text"),
                     wait.getExpiresAt().toEpochMilli())) {
                 var bytes = value.toString().getBytes(StandardCharsets.UTF_8);
@@ -210,7 +203,8 @@ public class WaitServiceImpl implements WaitService, RunControl {
             move(wait, run, step, FAILED, "DENIED");
             return;
         }
-        var grant = grants.findLockedByOwnerIdAndId(run.getOwnerId(), wait.getGrantId()).orElseThrow();
+        // 只有外部发布适配器绑定独立凭据，模拟发布由本次审批直接确认。
+        var grant = channel(wait).isEmpty() ? null : grants.findLockedByOwnerIdAndId(run.getOwnerId(), wait.getGrantId()).orElseThrow();
         var policy = (Map<?, ?>) run.getVersionSnapshot().get("policy");
         if (run.getState() != WAITING_USER || wait.getConsumedAt() != null || !authorized(run, wait)
                 || !"APPROVED".equals(wait.getDecision()) || !run.getOwnerId().equals(wait.getActorId())
@@ -219,12 +213,12 @@ public class WaitServiceImpl implements WaitService, RunControl {
             return;
         }
         var now = clock.instant();
-        if (!now.isBefore(wait.getExpiresAt()) || !now.isBefore(grant.getExpiresAt())) {
+        if (!now.isBefore(wait.getExpiresAt()) || grant != null && !now.isBefore(grant.getExpiresAt())) {
             move(wait, run, step, FAILED, "EXPIRED");
             return;
         }
         // 模拟端与平台共用本地事务，唯一业务键记录实际发生的调用。
-        grant.setUsedCalls(grant.getUsedCalls() + 1);
+        if (grant != null) grant.setUsedCalls(grant.getUsedCalls() + 1);
         wait.setConsumedAt(now);
         var adapter = channel(wait);
         if (adapter.isPresent()) {
@@ -309,7 +303,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
         result.put("actorId", Objects.toString(wait.getActorId(), null));
         result.put("decidedAt", wait.getDecidedAt());
         result.put("consumedAt", wait.getConsumedAt());
-        result.put("grantId", wait.getGrantId().toString());
+        if (wait.getGrantId() != null) result.put("grantId", wait.getGrantId().toString());
         return result;
     }
 

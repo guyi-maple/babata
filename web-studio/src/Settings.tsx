@@ -280,22 +280,12 @@ function BuiltinTool({ tool }: { tool: Tool }) {
 
 export function Tools() {
   const tools = useList<Tool>('capabilities')
-  const { busy, run } = useAction()
   if (tools.isError) return <Fail query={tools} />
   if (tools.isPending) return <Spin />
   return (
     <>
-      <Header title="工具与授权" sub="所有 Agent 均可直接使用内置工具，无需单独授权。" />
-      {tools.data.filter(t => !t.grantId).map(tool => <BuiltinTool key={tool.id} tool={tool} />)}
-      <article className="panel tool" style={{ marginTop: 16 }}>
-        <strong>模拟发布 · mock.write@1</strong>
-        <p>开通后可在 Agent 工作室勾选此能力。每次写入仍需在审批中心确认，不连接外部平台。</p>
-        {tools.data.some(t => t.descriptor.code === 'mock.write') ? <Tag color="green">已授权</Tag> :
-          <Button loading={!!busy} onClick={() => run('write', async () => {
-            await api('capabilities/mock-write/enable', { body: {} })
-            await refresh('capabilities')
-          }, '已开通模拟发布')}>开通模拟发布</Button>}
-      </article>
+      <Header title="内置工具" sub="所有 Agent 均可使用下列工具和本人在线设备上报的能力。" />
+      {tools.data.map(tool => <BuiltinTool key={tool.id} tool={tool} />)}
     </>
   )
 }

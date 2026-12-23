@@ -6,6 +6,9 @@ import jakarta.persistence.*;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import java.time.Instant;
+import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /** 账户设备与独立的认证凭据摘要。 */
 @Data
@@ -25,6 +28,15 @@ public class DeviceEntity extends SuperEntity {
     private String sessionId;
     private Instant lastSeen;
     private boolean revoked;
+    // null 表示客户端不支持网站配置，空列表表示允许全部网站。
+    @JdbcTypeCode(SqlTypes.JSON)
+    private List<String> allowedSites;
+    private boolean sitesLocked;
+    @JdbcTypeCode(SqlTypes.JSON)
+    private List<String> pendingSites;
+    private String siteUpdateId;
+    private Instant siteSentAt;
+    private boolean siteError;
     @Version
     private long version;
 }

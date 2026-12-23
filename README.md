@@ -59,14 +59,16 @@ pnpm dev
 - 登录使用 `babata-web` 授权码与 PKCE。令牌保存在内存中。刷新时按当前标签页的登录标记重新检查单点登录。
 - Vite 将 `/api` 代理给 `http://127.0.0.1:8080`。如需调整，在前端运行配置中设置 `BABATA_API_URL`。认证地址可通过 `web-studio/.env.local` 中的 `VITE_OIDC_ISSUER` 修改，需与后端 issuer 一致。生产部署需将 `/api` 反向代理到后端，并关闭 SSE 响应缓冲。
 - 在「模型管理」添加提供商，直接输入 API Key，保存后立即生效。提供商和模型均可点击「编辑」修改。在模型配置中填写模型 ID 后测试连接，调用真实模型可能计费。
-- 可在「工具与授权」直接试用当前时间和网络搜索。进入「Agent 工作室」创建助手，选择模型、填写系统指令、按需勾选工具并发布。在「调试」中测试版本，或开始对话。会话顶部的 Token 按钮展示输入、输出和完成轮次，切换版本只影响新会话。
+- 可在「内置工具」直接试用当前时间和网络搜索。进入「Agent 工作室」创建助手，选择模型、填写系统指令并发布。在「调试」中测试版本，或开始对话。会话顶部的 Token 按钮展示输入、输出和完成轮次，切换版本只影响新会话。
+- 对话和工作室调试回复支持 Markdown 表格、任务列表和数学公式。行内公式可写成 `$x^2$` 或 `\(x^2\)`，独立公式使用 `$$` 或 `\[ … \]` 包围。
+- 在代码围栏后标注语言（如 `java`、`python`、`ts`）启用对应语法高亮。点击「复制」可复制原始代码。标注 `mermaid` 可渲染流程图和时序图等，点击「查看源码」切换视图。图表渲染失败时自动显示源码。
 
-在 `web-studio` 下执行 `pnpm test` 运行事件流测试，`pnpm build` 执行类型检查并构建到 `dist/`。
+在 `web-studio` 下执行 `pnpm test` 运行前端单元测试，`pnpm build` 执行类型检查并构建到 `dist/`。
 
 ### 任务与审批工作台
 
 - 在「任务中心」选择已发布的 Agent，创建手动或定时任务。定时任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、已用与预留 Token、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
-- 需要模拟发布时，在「工具与授权」开通模拟发布并给 Agent 发布带 `mock.write@1` 的版本。新建任务时选择「审批后模拟发布」。在手机或桌面「审批中心」核对目标、正文、有效期及摘要，二次确认批准或拒绝。模拟发布不访问外部应用。
+- 需要模拟发布时，新建任务时选择「审批后模拟发布」。在手机或桌面「审批中心」核对目标、正文、有效期及摘要，二次确认批准或拒绝。模拟发布不访问外部应用。
 - 当前标签页按登录主体记住任务或运行标识和 SSE 序号，刷新、重登或断线后从服务器恢复。会话存储不保存令牌、输入正文或审批内容。通过编排接口创建的运行也可在任务中心查看。
 
 ### 隔离浏览器验收
@@ -95,7 +97,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 可通过 BABATA_OIDC_ISSUER、BABATA_OIDC_JWKS、BABATA_OIDC_AUDIENCE 修改配置。默认 issuer 为 http://127.0.0.1:18080/realms/babata。改变端口时需要同步调整 issuer。
 - GET /api/v1/me 返回当前账户的 ownerId。未登录返回 401。服务端按 issuer 与 sub 绑定 Long 类型的账户 ID，不接受请求指定账户。
 - 首次使用模型管理前，用 `openssl rand -base64 32` 生成一次主密钥，写入受限的外部 Spring 配置文件中的 `babata.models.encryption-key`。所有实例和重启后使用同一值，单独备份，勿提交到仓库或存入数据库。缺少主密钥时无法保存或解密 API Key。
-- 时间查询与网络搜索免授权。其他只读授权按账户、作用域、资源、来源和数据范围精确匹配。默认需要审批，当前只允许显式 READ_ONLY 且未过期、未撤销、有余额的授权。工具实际接入见 CAP-01。
+- 所有 Agent 自动获得内置工具和本人在线设备上报的全部能力。设备操作的结果会返回给模型。
 
 ## HTTP 接口约定
 
@@ -133,7 +135,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 ### 后台执行
 
-每个实例串行处理单步 Agent 任务。默认每轮结束后等待 1000 毫秒（`babata.tasks.poll-ms`），租期 60 秒（`babata.tasks.lease-seconds`），每隔租期的三分之一续租。多实例共享 PostgreSQL，按优先级降序、到期时间和步骤 ID 升序领取，跳过已锁定的行。启动不依赖浏览器连接或用户令牌。模型策略或提供方版本变化、授权被撤销时，执行会失败。
+每个实例串行处理单步 Agent 任务。默认每轮结束后等待 1000 毫秒（`babata.tasks.poll-ms`），租期 60 秒（`babata.tasks.lease-seconds`），每隔租期的三分之一续租。多实例共享 PostgreSQL，按优先级降序、到期时间和步骤 ID 升序领取，跳过已锁定的行。启动不依赖浏览器连接或用户令牌。模型策略或提供方版本变化时，执行会失败。
 
 领取事务提交后才调用 AgentRuntime。成功后可用 statusUrl 查询最终文本，步骤记录包含模型报告的 Token 用量。失败时仅记录脱敏原因。轮询期间可观察到 QUEUED、RUNNING 和终态，较快的任务可能直接返回终态。
 
@@ -155,7 +157,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 ### 里程碑三　Workflow 与 Supervisor
 
-使用 `/api/v1` 下的 [编排接口](docs/run-control.openapi.yaml)。下例中 `101` 为 Agent ID，`202` 为发布响应的 id（版本主键），请换成当前账户实际值。示例 Agent 使用默认工具，发布前另需开通 `POST /capabilities/mock-write/enable`。
+使用 `/api/v1` 下的 [编排接口](docs/run-control.openapi.yaml)。下例中 `101` 为 Agent ID，`202` 为发布响应的 id（版本主键），请换成当前账户实际值。示例 Agent 使用默认工具。
 
 1. POST `/workflows` 提交下方定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。团队使用同样的 `/teams` 路径。
 2. POST `/workflows/{id}/publish` 携带 If-Match，验证通过后追加不可变版本。GET `/workflows/{id}/versions/{revision}` 按发布序号查询。GET `/workflows` 与 GET `/teams` 支持游标分页。
@@ -196,10 +198,10 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 |定时| `{"cron":"0 0 9 * * MON-FRI","timezone":"Asia/Shanghai","misfire":"ONCE"}` |Spring 六字段 Cron，定时输入使用 objective。超过 5 秒视为漏触发，默认 SKIP，ONCE 只补一次。reentry 默认 SKIP，ALLOW 允许重叠排队，执行仍受任务并发限制。|
 |等待用户| `{"waitType":"USER_INPUT","correlation":"request-1"}` |POST `/signals`，正文 `{"correlation":"request-1"}`。每条信号只消费一次，允许提前提交。|
 |等待成功| `{"waitType":"TASK_COMPLETED","correlation":"301"}` |同账户运行 301 成功后恢复。|
-|模拟写入| `{"target":"demo-box","mode":"TIMEOUT"}` |先 POST `/capabilities/mock-write/enable`，再发布引用 `mock.write@1` 的 Agent。可选 SYNC（默认）、ASYNC、TIMEOUT、CANCEL。审批通过前调用次数为零。|
+|模拟写入| `{"target":"demo-box","mode":"TIMEOUT"}` |可选 SYNC（默认）、ASYNC、TIMEOUT、CANCEL。审批通过前调用次数为零。|
 
 1. GET `/tasks?state=ACTIVE&limit=20` 或 `/approvals?status=PENDING&limit=20`，使用响应头 X-Next-Cursor 翻页。GET `/tasks/{id}` 读取 ETag，作为 If-Match 传给 POST `/tasks/{id}/pause` 或 `/tasks/{id}/activate`。恢复时跳过暂停期间的周期。
-2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标、授权和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。批准后后台复核授权。TIMEOUT 先进入 WAITING_EVENT，再按调用号查询本地回执。审计中的 calls 记录实际模拟调用次数。
+2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。批准后后台复核目标、正文摘要和有效期。TIMEOUT 先进入 WAITING_EVENT，再按调用号查询本地回执。审计中的 calls 记录实际模拟调用次数。
 3. GET `/runs/{id}/events` 接收状态 SSE。终态或 25 秒后关闭，非终态重连时携带 Last-Event-ID。保留范围外返回 snapshot。POST `/runs/{id}/retry` 为无写入的失败任务创建唯一后继，按当前发布版本和新运行预算执行，保留原运行。自动重试仍沿用原预算。
 4. JDK 21 和可用的 Testcontainers 环境下运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneTwo*' -Dsurefire.failIfNoSpecifiedTests=false`。测试只使用临时 PostgreSQL 和本地模拟服务。
 
@@ -225,36 +227,21 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 204 表示请求已处理，不能据此推断外部操作已撤回。Liquibase 009 至 011 创建任务、执行记录、框架检查点和预算表。运行 `mvn -pl application -am verify`，集成测试会使用临时 PostgreSQL 验证空库、旧库升级、并发触发、跨实例重放、快照保护与账户隔离。
 
-## P3 电脑接入与求职模拟
+## 设备与 Agent 工具
 
-参阅[设备协议、状态表和演示步骤](docs/device/README.md)。仅使用本地模拟招聘站与合成简历。不要输入个人简历、密码或真实收件人信息。
+设备配对后通过 WebSocket 上报能力。平台为当前用户的所有 Agent 装配在线设备工具。业务步骤由 Agent 按用户指令组织。详见[设备协议和能力](docs/device/README.md)。
 
-在 Linux 上安装 Go 1.22.2 及以上版本、Node 24、工作台依赖和 Playwright Chromium。客户端需要活动且未锁定的登录会话、systemd-logind 及 Secret Service 系统凭据库。Linux 下缺少图形显示时自动使用无头 Chromium，也可加 `-headless` 强制启用。普通搜索和模拟发送保留配对与授权检查。人工接管需要从图形桌面终端启动，并且不能使用 `-headless`。按上述步骤启动工作台及后端后，从仓库根目录运行以下命令。
+桌面客户端需要 Go 1.22.2 以上、Node 24、工作台依赖和 Playwright Chromium。Linux 需要已解锁的活动会话、systemd-logind 和 Secret Service。首次启动无需指定站点，默认允许全部 HTTP 和 HTTPS 网站。
 
 ```bash
 (cd web-studio && pnpm exec playwright install chromium)
 cd clients/desktop-worker
-go build .
-./desktop-worker -server http://127.0.0.1:8080
+go run . -server http://127.0.0.1:8080 -headless
 ```
 
-在设备中心生成配对码，在终端依次输入设备名、配对码和 YES。已配对客户端重新启动时从系统凭据库刷新，使用 `-pair` 可重新配对。本机执行日志和模拟回执位于用户配置目录下的 `babata` 子目录。远程连接必须使用 HTTPS 和 WSS，反向代理需支持 Upgrade 并禁用敏感正文日志。
+在「设备中心」可以编辑网站列表，留空允许全部网站。启动时指定 `-site` 进入强安全模式，例如 `-site 're:https://(www|top)[.]baidu[.]com'`。此时平台只能查看。详见[网站规则与同步](docs/device/README.md#网站规则与同步)。
 
-设备中心授权后，从「任务中心 → 求职模拟」开始搜索。默认只生成草稿。选择逐次审批时可核对模拟申请或回复，实际动作只发生在本机浏览器。需要确认的页面在本机处理，不能确认时可取消运行。
-
-### 隔离验证
-
-使用 JDK 21、Docker、Go、Node、已安装的工作台依赖和 Playwright 浏览器。从仓库根目录执行以下命令。自动化测试的 `-local-test` 仅限回环地址，使用临时凭据与无头浏览器。可用 `STUDIO_CHROMIUM` 指定 Chromium 可执行文件。
-
-```bash
-(cd clients/desktop-worker && go vet ./... && go test -race ./... && go build .)
-export P3_WORKER="$PWD/clients/desktop-worker/desktop-worker"
-mvn verify
-mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTests=false
-(cd web-studio && npm test && node --test tests/device-browser.mjs && npm run build)
-```
-
-未设置 `P3_WORKER` 时会跳过依赖真实 Go 进程的测试。详细验收结果见 [P3 执行记录](tasks.md#p3-执行记录)。
+在设备中心生成配对码，在终端依次输入设备名、配对码和 YES。上线后可用导航、无障碍树、按钮点击和文本输入。运行 `BABATA_BROWSER_TEST=1 go test ./...` 可在本地测试页验证连续操作。手机端见 [Android 语音输入](clients/android-worker/README.md)。
 
 ## 模型和工具 API
 
@@ -264,8 +251,8 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 2. `POST /model-providers` 提交 `{"name":"openai","baseUrl":"https://api.openai.com/v1","apiKey":"<API Key>"}`。默认允许 OpenAI 和 DeepSeek，BABATA_MODEL_BASE_URLS 可覆盖为逗号分隔的完整地址。只允许 HTTPS，回环地址可用 HTTP。
 3. `POST /model-profiles` 提交 `{"providerId":"101","name":"assistant","modelName":"模型名称","timeoutSeconds":30}`。temperature 和 maxTokens 可省略。两个资源均可用 GET 列表查询。使用 `PUT /model-providers/{id}` 和 `PUT /model-profiles/{id}` 提交同结构的完整配置进行编辑。服务地址不变时，省略或留空 apiKey 会保留原密钥。
 4. `POST /model-profiles/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
-5. `GET /capabilities` 返回内置工具和有效授权。内置工具的 `grantId` 为空。所有 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史版本里的模拟天气引用在读取时忽略。
-6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`，无需传 grantId。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。
+5. `GET /capabilities` 返回内置工具。所有 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史版本里的模拟天气引用在读取时忽略。
+6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。
 
 |工具|模型函数名|请求示例|行为|
 |---|---|---|---|
@@ -276,7 +263,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 ## Agent 草稿、发布和调试
 
-以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型配置。只使用默认工具时将 capabilityRefs 设为空数组。
+以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型配置。capabilityRefs 可省略，历史配置不会限制工具可用范围。
 
 | 操作 | 请求 | 请求体或条件 |
 |---|---|---|
@@ -291,7 +278,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 保存、发布和切换需提交最近一次写操作或详情返回的 ETag，例如 `If-Match: "0"`。修订号随每次写操作递增，与发布序号 versionNo 分开。发生 409 后重新获取详情，核对修改再提交。首次发布后可从历史版本的 configuration 复制出新草稿。
 
-调试接口同步调用已配置模型，可能产生费用，使用当前仍有效的工具授权。不会建立持久会话。测试套件使用本地模拟模型，执行 `mvn -pl application -am -Dtest=SecurityIntegrationTest#agentPublishingIsAtomicImmutableAndOwnerScoped -Dsurefire.failIfNoSpecifiedTests=false test` 可独立验证发布和调试流程。
+调试接口同步调用已配置模型，可能产生费用，可调用本人在线设备的能力。不会建立持久会话。测试套件使用本地模拟模型，执行 `mvn -pl application -am -Dtest=SecurityIntegrationTest#agentPublishingIsAtomicImmutableAndOwnerScoped -Dsurefire.failIfNoSpecifiedTests=false test` 可独立验证发布和调试流程。
 
 ## AgentRuntime 与流式调试
 
@@ -338,25 +325,6 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 ```
 
 会话发送会调用所选模型，可能产生费用。用量为成功轮次的模型报告值，不代表实际账单。失败、取消时保留用户消息及状态，不把增量文本当作助手回复。服务重启后仍能查询和使用已完成历史。异常退出留下的运行中记录，在创建时间满 150 秒后的下次发送时标记为中断。
-
-## 手机与会议
-
-参见 [Android 客户端](clients/android-worker/README.md)、[协议与恢复](docs/device/README.md#p4-手机会议) 和 [任务清单](tasks.md#p4-手机与会议)。运行数据库迁移 018 后启动工作台。使用「设备中心」配对并授权手机，再进入「会议纪要」。默认使用固定模拟转写、纪要和飞书回执。即使使用模拟模式，上传的文件仍会写入实际配置的私有桶。
-
-|服务端配置|用途|
-|---|---|
-|`babata.audio.endpoint`、`babata.audio.bucket`|手机、浏览器、服务器均可访问的 S3 兼容 HTTPS 地址和预先创建的私有桶，桶名默认 babata|
-|`babata.audio.access`、`babata.audio.secret`|限定该桶的服务端访问凭据，经密钥管理或环境注入|
-|`babata.meeting.owner`|允许真实处理的单一平台账户 ID，默认不启用|
-|`babata.meeting.asr`、`babata.meeting.asr-key`|转写服务 HTTPS 作业入口及可选 Bearer 凭据|
-|`babata.meeting.chat`、`babata.meeting.model`、`babata.meeting.model-key`|完整 Chat Completions HTTPS 地址、模型标识和凭据，需支持 JSON 输出|
-|`babata.meeting.app-id`、`babata.meeting.app-secret`、`babata.meeting.folders`|飞书自建应用及逗号分隔的允许目录 token，凭据仅存服务端|
-
-ASR 接口按最多五分钟的窗口 POST `audio/wav`，使用资产 ID 与分段序号作为 Idempotency-Key。服务需支持同键去重，返回 `{"text":"原文","speaker":"可选"}` 或 `{"jobId":"作业标识"}`。异步作业轮询入口下的 `/{jobId}`，未完成时返回相同作业标识。超时后在会议页面重试，已有作业仅查询原状态。模型和转写服务需在真实运行前获得明确数据授权。
-
-飞书采用[自建应用身份](https://open.feishu.cn/document/server-docs/authentication-management/access-token/tenant_access_token_internal)，需在允许目录具备[创建文档](https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document/create)、[写入正文](https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document-block-children/create)及读取文档的权限。部署时核实租户授权、频率限制、目录共享范围。审核通过才会开始发布，回执不明时先人工核查目录及文档数量，勿重复创建。平台删除操作不删除已发布文档或审批审计记录。
-
-隔离演示使用前述 StudioE2eIT，额外启动临时 MinIO。浏览器测试模拟手机，经真实 WSS 领取任务，上传首片后重启服务，补传并在手机宽度下核对原文、送审和查看模拟回执。独立后端用例为 `SecurityIntegrationTest#meetingResumeReviewAndApprove` 和 `MeetingProviderTest`。
 
 ## P5 智能编排与创作
 

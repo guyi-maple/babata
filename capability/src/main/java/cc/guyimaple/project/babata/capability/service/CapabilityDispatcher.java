@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.capability.service;
 
-import cc.guyimaple.project.babata.capability.GrantedCapability;
+import cc.guyimaple.project.babata.capability.CatalogTool;
 import cc.guyimaple.project.babata.capability.InvocationResult;
 import tools.jackson.databind.JsonNode;
 
@@ -8,17 +8,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
 
-/** 约定可用能力查询、显式开通和授权执行操作。 */
+/** 约定可用能力查询、编排注册和调用操作。 */
 public interface CapabilityDispatcher {
 
-    /** 列出默认内置工具和仍有额度的授权能力。 */
-    List<GrantedCapability> catalog();
-
-    /** 后台按已锁定任务的账户校验能力，不依赖 HTTP 身份。 */
-    List<GrantedCapability> catalogFor(long owner);
-
-    /** 开通仅可经审批网关使用的模拟写权限。 */
-    GrantedCapability enableMockWrite();
+    /** 列出默认内置工具。 */
+    List<CatalogTool> catalog();
 
     /** 为当前账户的已验证编排开通仅该版本可用的本地只读能力。 */
     long registerPlan(long definition, int revision, String scope);
@@ -34,12 +28,6 @@ public interface CapabilityDispatcher {
     BiFunction<String, String, Map<String, Object>> transcriber(
             long owner, long grantId, long definition, int revision, long runId);
 
-    /** 校验账户和幂等键后调用内置工具，显式授权不能用于此入口。 */
-    InvocationResult invoke(Long capabilityId, Long grantId, String key, JsonNode input);
-
-    /** 为已审批的单次纪要写入预留业务键，禁止重发。 */
-    void reserveMinutes(long owner, long grant, long meeting, String target, String businessKey);
-
-    /** 将发布或人工核对结果关联到已预留的调用。 */
-    void settleMinutes(long owner, String businessKey, String status, String documentId);
+    /** 校验账户和幂等键后调用内置工具。 */
+    InvocationResult invoke(Long capabilityId, String key, JsonNode input);
 }

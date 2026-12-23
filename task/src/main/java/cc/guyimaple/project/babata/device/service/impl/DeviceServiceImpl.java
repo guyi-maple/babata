@@ -3,8 +3,6 @@ package cc.guyimaple.project.babata.device.service.impl;
 import cc.guyimaple.project.babata.device.domain.entity.*;
 import cc.guyimaple.project.babata.device.domain.repository.*;
 import cc.guyimaple.project.babata.device.service.DeviceService;
-import cc.guyimaple.project.babata.security.domain.entity.PermissionGrantEntity;
-import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +13,7 @@ import java.security.*;
 import java.time.*;
 import java.util.*;
 
-/** 配对、授权、轮换与设备会话隔离。凭据只在签发时返回明文。 */
+/** 配对、轮换与设备会话隔离。凭据只在签发时返回明文。 */
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -25,11 +23,10 @@ public class DeviceServiceImpl implements DeviceService {
     private final DeviceRepository devices;
     private final PairTicketRepository tickets;
     private final DeviceCapabilityRepository capabilities;
-    private final PermissionGrantRepository grants;
-    private final CommandGateway gateway;
+    private final DeviceTools tools;
     private final Clock clock;
     @Value("${babata.devices.heartbeat:15}") private int heartbeat;
-    @Value("${babata.devices.offline:45}") private int offline;
+    @Value("${babata.devices.offline:45}") private int offline = 45;
 
     private static String token() {
         byte[] bytes = new byte[32];
@@ -58,7 +55,7 @@ public class DeviceServiceImpl implements DeviceService {
         return Map.of("ticket", secret, "expiresAt", row.getExpiresAt());
     }
 
-    /** 加锁兑换票据，新设备默认未获任何授权。 */
+    /** 加锁兑换票据，设备连接后上报能力。 */
     public Map<String, Object> link(String ticket, String name) {
         if (name == null || name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException();
@@ -68,12 +65,7 @@ public class DeviceServiceImpl implements DeviceService {
         var device = new DeviceEntity();
         device.setOwnerId(row.getOwnerId());
         device.setName(name.strip());
-        var credentials = rotate(device);
-        var cap = new DeviceCapabilityEntity();
-        cap.setOwnerId(row.getOwnerId());
-        cap.setDeviceId(device.getId());
-        capabilities.save(cap);
-        return credentials;
+        return rotate(device);
     }
 
     /** 轮换会使旧会话立刻失效。 */
@@ -98,55 +90,116 @@ public class DeviceServiceImpl implements DeviceService {
                 && d.getExpiresAt().isAfter(clock.instant()) && !d.isRevoked();
     }
 
-    /** 批量加载能力与授权，避免按设备逐条查询。 */
+    /** 批量加载设备能力，避免按设备逐条查询。 */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list() {
         var owner = owners.currentId();
-        var caps = new HashMap<Long, DeviceCapabilityEntity>();
-        capabilities.findByOwnerId(owner).forEach(c -> caps.put(c.getDeviceId(), c));
-        var valid = new HashSet<Long>();
-        grants.findByOwnerId(owner).stream().filter(g -> (gateway.valid(g, g.getResourceId()) || gateway.valid(g, g.getResourceId(), CommandGateway.AUDIO)))
-                .forEach(g -> valid.add(g.getId()));
+        var caps = capabilities.findByOwnerId(owner).stream().filter(c -> c.isDeclared())
+                .sorted(Comparator.comparing(DeviceCapabilityEntity::getScope))
+                .collect(java.util.stream.Collectors.groupingBy(DeviceCapabilityEntity::getDeviceId));
         return devices.findByOwnerIdOrderById(owner).stream().map(d -> {
-            var cap = caps.get(d.getId());
-            return Map.<String, Object>of("id", d.getId().toString(), "name", d.getName(),
+            var entries = caps.getOrDefault(d.getId(), List.of()).stream()
+                    .map(c -> Map.of("scope", c.getScope())).toList();
+            Map<String, Object> view = new HashMap<>(Map.<String, Object>of("id", d.getId().toString(), "name", d.getName(),
                     "state", d.isRevoked() ? "REVOKED" : online(d) ? "ONLINE" : "OFFLINE",
-                    "tag", d.getTag(), "lastSeen", Objects.toString(d.getLastSeen(), ""), "declared", cap.isDeclared(),
-                    "allowed", valid.contains(cap.getGrantId()), "scope", cap.getScope());
+                    "tag", d.getTag(), "lastSeen", Objects.toString(d.getLastSeen(), ""), "capabilities", entries));
+            if (d.getAllowedSites() != null) {
+                view.put("allowedSites", d.getAllowedSites());
+                view.put("sitesLocked", d.isSitesLocked());
+                view.put("siteError", d.isSiteError());
+                if (d.getPendingSites() != null) view.put("pendingSites", d.getPendingSites());
+            }
+            return view;
         }).toList();
     }
 
-    /** 用户显式授予对应设备能力，撤销时同时清除凭据和会话。 */
-    public void change(long id, boolean revoke) {
-        change(id, revoke, CommandGateway.SCOPE);
+    /** 在设备锁内替换待同步快照，离线期间保留最后一次编辑。 */
+    @Override
+    public void updateSites(long id, List<String> sites) {
+        var d = devices.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
+        if (d.isRevoked() || d.isSitesLocked() || d.getAllowedSites() == null) throw new TaskConflict();
+        d.setPendingSites(siteList(sites));
+        d.setSiteUpdateId(UUID.randomUUID().toString());
+        d.setSiteSentAt(null);
+        d.setSiteError(false);
     }
 
-    /** 按页面确认的能力校验，防止设备切换声明后误授权。 */
-    public void change(long id, boolean revoke, String scope) {
-        var owner = owners.currentId();
-        var d = devices.findLockedByOwnerIdAndId(owner, id).orElseThrow();
-        var cap = capabilities.findByOwnerIdAndDeviceId(owner, id).orElseThrow();
-        if (d.isRevoked()) throw new TaskConflict();
-        var old = Optional.ofNullable(cap.getGrantId()).flatMap(g -> grants.findLockedByOwnerIdAndId(owner, g));
-        if (revoke) {
-            old.ifPresent(g -> g.setRevokedAt(clock.instant()));
-            d.setRevoked(true);
-            d.setRefreshHash(null);
-            d.setAccessHash(null);
-            d.setSessionId(null);
+    private List<String> siteList(Object raw) {
+        if (!(raw instanceof List<?> list) || list.size() > 32) throw new IllegalArgumentException();
+        var rules = new LinkedHashSet<String>();
+        for (var item : list) {
+            if (!(item instanceof String rule) || rule.isBlank() || rule.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 256
+                    || !rule.equals(rule.strip()) || rule.chars().anyMatch(Character::isISOControl)
+                    || !rules.add(rule)) throw new IllegalArgumentException();
+            // 正则只匹配站点源。普通地址保留字面含义，域名中的点不会变成通配符。
+            if (rule.startsWith("re:") || rule.startsWith("^")) {
+                var pattern = rule.startsWith("re:") ? rule.substring(3) : rule;
+                if (pattern.isBlank()) throw new IllegalArgumentException();
+                java.util.regex.Pattern.compile(pattern);
+            } else {
+                var uri = java.net.URI.create(rule);
+                if (!rule.matches("https?://[^/?#]+/?") || uri.getHost() == null
+                        || uri.getUserInfo() != null || uri.getPort() > 65535) throw new IllegalArgumentException();
+            }
+        }
+        return List.copyOf(rules);
+    }
+
+    private void finishSites(DeviceEntity d, boolean failed) {
+        d.setPendingSites(null);
+        d.setSiteUpdateId(null);
+        d.setSiteSentAt(null);
+        d.setSiteError(failed);
+    }
+
+    private void reportSites(DeviceEntity d, Map<String, Object> data) {
+        // 旧客户端和手机不参与配置同步，不得收到未知指令。
+        if (!data.containsKey("allowedSites") && !data.containsKey("sitesLocked")) {
+            d.setAllowedSites(null);
+            d.setSitesLocked(false);
             return;
         }
-        if (!cap.isDeclared() || !cap.getScope().equals(scope) || old.filter(g -> gateway.valid(g, id, scope)).isPresent()) throw new TaskConflict();
-        var g = new PermissionGrantEntity();
-        g.setOwnerId(owner);
-        g.setResourceId(id);
-        boolean audio = CommandGateway.AUDIO.equals(scope);
-        g.setOrigin(audio ? CommandGateway.LOCAL : CommandGateway.ORIGIN);
-        g.setScope(scope);
-        g.setDataScope(audio ? "private" : "synthetic");
-        g.setExpiresAt(clock.instant().plus(Duration.ofDays(30)));
-        g.setMaxCalls(1000);
-        cap.setGrantId(grants.save(g).getId());
+        if (!(data.get("sitesLocked") instanceof Boolean locked)) throw new IllegalArgumentException();
+        var sites = siteList(data.get("allowedSites"));
+        if (locked && sites.isEmpty()) throw new IllegalArgumentException();
+        d.setAllowedSites(sites);
+        d.setSitesLocked(locked);
+        d.setSiteSentAt(null);
+        // 强安全模式优先，或上次确认丢失但设备已经持久化。
+        if (locked || sites.equals(d.getPendingSites())) finishSites(d, false);
+    }
+
+    /** 撤销设备时同时清除凭据和当前会话。 */
+    public void revoke(long id) {
+        var owner = owners.currentId();
+        var d = devices.findLockedByOwnerIdAndId(owner, id).orElseThrow();
+        if (d.isRevoked()) return;
+        d.setRevoked(true);
+        d.setRefreshHash(null);
+        d.setAccessHash(null);
+        d.setSessionId(null);
+    }
+
+    private void report(DeviceEntity d, Object raw) {
+        if (!(raw instanceof List<?> list) || list.size() > 16) throw new IllegalArgumentException();
+        var added = new LinkedHashSet<String>();
+        for (var entry : list) {
+            if (!(entry instanceof String scope) || !scope.matches("[a-z][a-z0-9_.-]{0,63}@[1-9][0-9]{0,8}")
+                    || !added.add(scope)) throw new IllegalArgumentException();
+        }
+        // 全量快照替换，撤下的能力立即停用，重新声明时复用原记录。
+        var rows = capabilities.findByOwnerIdAndDeviceId(d.getOwnerId(), d.getId());
+        for (var row : rows) {
+            row.setDeclared(added.remove(row.getScope()));
+        }
+        for (var scope : added) {
+            var row = new DeviceCapabilityEntity();
+            row.setOwnerId(d.getOwnerId());
+            row.setDeviceId(d.getId());
+            row.setScope(scope);
+            row.setDeclared(true);
+            capabilities.save(row);
+        }
     }
 
     private void check(DeviceEntity d, String session) {
@@ -159,38 +212,55 @@ public class DeviceServiceImpl implements DeviceService {
         if ("HELLO".equals(type)) {
             if (d.isRevoked() || !clock.instant().isBefore(d.getExpiresAt())
                     || !digest((String) data.get("access")).equals(d.getAccessHash())) throw new TaskConflict();
+            reportSites(d, data);
             d.setSessionId(session);
             d.setAccessHash(null);
         } else check(d, session);
         d.setLastSeen(clock.instant());
         if (type.equals("HELLO") || type.equals("CAPABILITIES_UPDATED")) {
-            var cap = capabilities.findByOwnerIdAndDeviceId(d.getOwnerId(), id).orElseThrow();
+            report(d, data.get("capabilities"));
             String tag = Objects.toString(data.get("tag"),d.getTag());
             if (!tag.matches("[a-zA-Z0-9_-]{1,32}")) throw new IllegalArgumentException();
             d.setTag(tag);
-            String scope = List.of(CommandGateway.AUDIO).equals(data.get("capabilities")) ? CommandGateway.AUDIO : CommandGateway.SCOPE;
-            if (cap.getGrantId() != null && !scope.equals(cap.getScope())) throw new TaskConflict();
-            cap.setScope(scope);
-            cap.setDeclared(List.of(scope).equals(data.get("capabilities")));
             return Map.of("type", type.equals("HELLO") ? "WELCOME" : "EVENT_ACK",
                     "heartbeat", heartbeat, "offline", offline);
         }
+        if ("SITES_RESULT".equals(type)) {
+            // 晚到的回执不能覆盖用户随后提交的版本。
+            if (d.getSiteUpdateId() != null && d.getSiteUpdateId().equals(data.get("updateId"))) {
+                boolean applied = "APPLIED".equals(data.get("status"));
+                if (applied) {
+                    d.setAllowedSites(d.getPendingSites());
+                } else if (data.containsKey("allowedSites")) {
+                    // 连续编辑时前一版可能已生效，但其回执已过期。失败时以客户端实际列表为准。
+                    d.setAllowedSites(siteList(data.get("allowedSites")));
+                }
+                finishSites(d, !applied);
+            }
+            return Map.of();
+        }
         if ("PING".equals(type)) return Map.of("type", "PONG");
-        return gateway.receive(d, data, type);
+        if ("TOOL_RESULT".equals(type)) return tools.result(d, data);
+        if ("PONG".equals(type)) return Map.of();
+        throw new TaskConflict();
     }
 
-    /** 每次下发先重查设备是否仍然在线和被授权。 */
+    /** 每次下发先重查设备是否仍然在线。 */
     public Map<String, Object> poll(String session, long id) {
         var d = devices.findLockedById(id).orElseThrow();
         check(d, session);
-        return gateway.next(d);
+        // 先同步规则再放行新工具调用，未确认的配置在重连或超时后重投。
+        if (d.getAllowedSites() != null && !d.isSitesLocked() && d.getPendingSites() != null) {
+            if (d.getSiteSentAt() != null && d.getSiteSentAt().plusSeconds(15).isAfter(clock.instant()))
+                return Map.of();
+            d.setSiteSentAt(clock.instant());
+            return Map.of("type", "SET_SITES", "updateId", d.getSiteUpdateId(), "allowedSites", d.getPendingSites());
+        }
+        return tools.poll(d);
     }
 
     /** 旧连接关闭时不得清除已重连的会话。 */
     public void disconnect(String session, long id) {
         devices.findLockedById(id).filter(d -> session.equals(d.getSessionId())).ifPresent(d -> d.setSessionId(null));
     }
-
-    /** 将离线设备的超期命令交回任务状态机。 */
-    public void expire() { gateway.expire(); }
 }

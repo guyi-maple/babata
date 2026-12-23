@@ -1,9 +1,0 @@
-{
-  "protocolVersion":1, "deviceId":"101", "connectionId":"747d8ed0-00e7-473d-ae9c-50ad228206df",
-  "type":"COMMAND", "msgId":"627cefe2-ad02-4864-8fdf-a12005288d9b", "sentAt":"2026-12-23T02:00:00Z",
-  "payload":{
-    "commandId":"102", "invocationId":"103", "runId":"103", "fenceToken":1,
-    "action":"scan", "origin":"https://recruitment.invalid", "capability":"browser.recruitment.mock@1",
-    "idempotencyKey":"102", "deadline":"2026-12-23T02:10:00Z","input":{"scenario":"normal"}
-  }
-}

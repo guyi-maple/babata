@@ -1,8 +1,7 @@
 package cc.guyimaple.project.babata.capability.service.impl;
 
 import cc.guyimaple.project.babata.capability.BuiltinTool;
-import cc.guyimaple.project.babata.capability.CapabilityDescriptor;
-import cc.guyimaple.project.babata.capability.GrantedCapability;
+import cc.guyimaple.project.babata.capability.CatalogTool;
 import cc.guyimaple.project.babata.capability.IdempotencyConflict;
 import cc.guyimaple.project.babata.capability.InvocationResult;
 import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
@@ -15,7 +14,6 @@ import cc.guyimaple.project.babata.capability.domain.repository.CapabilityInvoca
 import cc.guyimaple.project.babata.capability.domain.repository.CapabilityRepository;
 import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
-import cc.guyimaple.project.babata.security.service.PolicyEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,8 +31,6 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final CapabilityDescriptor WRITE = new CapabilityDescriptor("mock.write", 1,
-            "审批后模拟写入", JSON.readTree("{\"type\":\"object\"}"), JSON.readTree("{\"type\":\"object\"}"));
     private static final List<String> CODES = List.copyOf(BuiltinTool.catalog().keySet());
     private final TransactionTemplate transactions;
     private final AccountRepository accounts;
@@ -42,19 +38,12 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     private final PermissionGrantRepository grants;
     private final CapabilityInvocationRepository invocations;
     private final OwnerContext owners;
-    private final PolicyEngine policy;
 
     /** 当前账户首次发现工具时只登记能力标识，无需创建授权。 */
     @Override
     @Transactional
-    public List<GrantedCapability> catalog() {
-        return catalogFor(owners.currentId());
-    }
-
-    /** 批量装配只读工具，再附加有效的审批写入权限。 */
-    @Override
-    @Transactional
-    public List<GrantedCapability> catalogFor(long owner) {
+    public List<CatalogTool> catalog() {
+        var owner = owners.currentId();
         var rows = capabilities.findByOwnerIdAndVersionNoAndCodeIn(owner, 1, CODES);
         if (rows.size() != CODES.size()) {
             // 并发首次访问时锁定账户并复查，避免重复插入。
@@ -71,67 +60,13 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
             }
             rows.addAll(capabilities.saveAll(missing));
         }
-        var result = new ArrayList<GrantedCapability>();
+        var result = new ArrayList<CatalogTool>();
         rows.stream().sorted(Comparator.comparing(CapabilityEntity::getCode)).forEach(row ->
-                result.add(new GrantedCapability(row.getId(), null, BuiltinTool.catalog().get(row.getCode()).descriptor())));
-        result.addAll(available(owner, WRITE));
+                result.add(new CatalogTool(row.getId(), BuiltinTool.catalog().get(row.getCode()).descriptor())));
         return result;
     }
 
-    private List<GrantedCapability> available(Long owner, CapabilityDescriptor descriptor) {
-        return capabilities.findByOwnerIdAndCodeAndVersionNo(owner, descriptor.code(), descriptor.version())
-                .map(capability -> available(owner, capability.getId(), descriptor)).orElseGet(List::of);
-    }
-
-    private List<GrantedCapability> available(Long owner, Long id, CapabilityDescriptor descriptor) {
-        // 一次加载该资源的授权后筛选剩余额度。
-        return grants.findByOwnerIdAndResourceId(owner, id).stream()
-                .filter(grant -> validWrite(grant, id) && grant.getUsedCalls() < grant.getMaxCalls())
-                .map(grant -> new GrantedCapability(id, grant.getId(), descriptor)).toList();
-    }
-
-    private boolean validWrite(PermissionGrantEntity grant, Long id) {
-        return grant.getResourceId().equals(id) && "mock.write".equals(grant.getScope())
-                && "local".equals(grant.getOrigin()) && "private".equals(grant.getDataScope())
-                && "REQUIRED".equals(grant.getApprovalMode()) && grant.getRevokedAt() == null
-                && grant.getExpiresAt().isAfter(Instant.now());
-    }
-
-    /** 锁定账户并复用仍有额度的模拟写权限。 */
-    @Transactional
-    @Override
-    public GrantedCapability enableMockWrite() {
-        return enable(WRITE);
-    }
-
-    private GrantedCapability enable(CapabilityDescriptor descriptor) {
-        var owner = owners.currentId();
-        // 能力尚不存在时没有可锁的能力行，锁住账户以避免重复开通。
-        accounts.findLockedById(owner).orElseThrow();
-        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner, descriptor.code(), descriptor.version())
-                .orElseGet(() -> {
-                    var created = new CapabilityEntity();
-                    created.setOwnerId(owner);
-                    created.setCode(descriptor.code());
-                    created.setVersionNo(descriptor.version());
-                    return capabilities.save(created);
-                });
-        var id = capability.getId();
-        var existing = available(owner, id, descriptor);
-        if (!existing.isEmpty()) return existing.getFirst();
-        var grant = new PermissionGrantEntity();
-        grant.setOwnerId(owner);
-        grant.setResourceId(id);
-        grant.setScope("mock.write");
-        grant.setOrigin("local");
-        grant.setDataScope("private");
-        grant.setApprovalMode("REQUIRED");
-        grant.setExpiresAt(Instant.now().plusSeconds(3600));
-        grant.setMaxCalls(20);
-        return new GrantedCapability(id, grants.save(grant).getId(), descriptor);
-    }
-
-    /** 各版本的本地能力独立授权，禁止通过内置工具接口调用。 */
+    /** 按编排定义及版本登记本地服务调用。 */
     @Override
     @Transactional
     public long registerPlan(long definition, int revision, String scope) {
@@ -153,7 +88,7 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         return grants.save(grant).getId();
     }
 
-    /** 复用只读权限引擎，调用记录只引用团队版本和已持久化的运行。 */
+    /** 批量校验团队版本，调用记录只引用团队版本和已持久化的运行。 */
     @Override
     @Transactional
     public void acceptPlans(long runId, List<PlanCall> calls) {
@@ -237,11 +172,10 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
 
     /** 仅允许当前账户的内置只读能力，拒绝使用写入或其他授权绕过审批。 */
     @Override
-    public InvocationResult invoke(Long capabilityId, Long grantId, String key, JsonNode input) {
+    public InvocationResult invoke(Long capabilityId, String key, JsonNode input) {
         if (key == null || key.isBlank() || key.length() > 128 || input == null)
             throw new IllegalArgumentException("Invalid invocation");
         var owner = owners.currentId();
-        if (grantId != null) throw new AccessDeniedException("Unexpected grant");
         var capability = capabilities.findByIdAndOwnerId(capabilityId, owner)
                 .filter(row -> row.getVersionNo() == 1 && BuiltinTool.catalog().containsKey(row.getCode()))
                 .orElseThrow(() -> new AccessDeniedException("Unknown tool"));
@@ -269,36 +203,5 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         if (!id.equals(saved.getCapabilityId()) || saved.getGrantId() != null
                 || !input.equals(JSON.readTree(saved.getInput()))) throw new IdempotencyConflict();
         return new InvocationResult(saved.getId(), JSON.readTree(saved.getOutput()));
-    }
-
-    /** 在领取事务内核对已消费的授权，写入调用凭据后才允许发送。 */
-    @Override
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public void reserveMinutes(long owner, long grant, long meeting, String target, String businessKey) {
-        var g = grants.findLockedByOwnerIdAndId(owner,grant).orElseThrow();
-        if (!"feishu.minutes@1".equals(g.getScope()) || !g.getResourceId().equals(meeting)
-                || !"minutes".equals(g.getDataScope()) || !target.equals(g.getOrigin())
-                || !"REQUIRED".equals(g.getApprovalMode()) || g.getUsedCalls()!=1 || g.getMaxCalls()!=1
-                || g.getRevokedAt()!=null || !g.getExpiresAt().isAfter(Instant.now()))
-            throw new AccessDeniedException("Publication unavailable");
-        accounts.findLockedById(owner).orElseThrow();
-        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner,"feishu.minutes",1).orElseGet(() -> {
-            var row = new CapabilityEntity();
-            row.setOwnerId(owner);
-            row.setCode("feishu.minutes");
-            row.setVersionNo(1);
-            return capabilities.save(row);
-        });
-        // 业务键中仅含摘要，数据库唯一约束会拦截重复派发。
-        recordPlan(owner,grant,capability.getId(),businessKey,Map.of("meetingId",Long.toString(meeting),"target",target),
-                Map.of("status","PUBLISHING"));
-    }
-
-    /** 仅回填原调用，无论结果如何都不创建第二个调用。 */
-    @Override
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public void settleMinutes(long owner, String businessKey, String status, String documentId) {
-        var row = invocations.findByOwnerIdAndIdempotencyKey(owner,businessKey).orElseThrow();
-        row.setOutput(JSON.writeValueAsString(Map.of("status",status,"documentId",java.util.Objects.toString(documentId,""))));
     }
 }

@@ -59,3 +59,9 @@ databaseChangeLog:
   - include:
       file: changes/020-flowgram.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/021-device-tools.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/022-device-sites.sql
+      relativeToChangelogFile: true

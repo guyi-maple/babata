@@ -22,9 +22,9 @@ type Node = { confirmation?: string; id: string; type: string; parents: string[]
 type Approval = {
   id: string; runId: string; status: string; operation: string; target: string; expiresAt: string
   version: number; payloadHash: string; text: string; calls: number; result?: string; history: string[]
-  grantId: string; invocationId: string; risk: string
+  grantId?: string; invocationId: string; risk: string
 }
-const kind = (t: Task) => t.executor === 'meeting.record@1' ? '会议纪要' : t.executor === 'browser.recruitment.mock@1' ? '求职模拟' : t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' :
+const kind = (t: Task) => t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' :
   t.policy.cron ? '定时任务' : '手动任务'
 const detail = (id: string) => 'task-' + id
 const runRoute = (id: string) => 'run-' + id
@@ -57,7 +57,6 @@ function TaskList({ go }: { go: Go }) {
   return <>
     <Header title="任务中心" sub="手动运行或按计划执行，离开工作台后任务仍会继续。">
       <div className="row">
-        <Button onClick={() => go('jobs')}>求职模拟</Button>
         <Button type="primary" icon={<Plus size={16}/>} onClick={() => setCreating(true)}>新建任务</Button>
       </div>
     </Header>
@@ -117,7 +116,7 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
         </Form.Item>
         <Form.Item name="mode" label="执行前操作"><Select options={[
           { value:'normal', label:'直接执行' }, { value:'write', label:'审批后模拟发布' }]}/></Form.Item>
-        {writing && <Form.Item name="target" label="发布目标" extra="所选 Agent 需已发布 mock.write@1 权限。每次运行均需审批。"
+        {writing && <Form.Item name="target" label="发布目标" extra="每次运行均需审批。"
           rules={[{ required: true, whitespace: true }]}><Input maxLength={256}/></Form.Item>}
       </Form>}
   </Modal>
@@ -147,7 +146,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     <Back go={go}/>
     <Header title={t.objective} sub={kind(t) + ' · ' + t.executor}>
       <div className="row"><State value={t.state}/>
-        {t.executor === 'meeting.record@1' ? <Button onClick={() => go('meetings')}>管理会议</Button> : t.executor === 'browser.recruitment.mock@1' ? <Button onClick={() => go('jobs')}>管理模拟任务</Button> : <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
+        <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>
       </div>
     </Header>
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
@@ -253,7 +252,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
         <div key={label}><small>{label}</small><strong>{value == null ? '不限额' : Number(value).toLocaleString()}</strong></div>)}
     </div>
     {receipt && <section className="panel taskNote">
-      <div className="row"><ShieldCheck size={18}/><strong className="grow">{receipt.operation === 'feishu.minutes@1' && receipt.target !== 'mock-folder' && receipt.target !== 'mock-other' ? '飞书发布' : '模拟发布'} · {receipt.target}</strong><State value={receipt.status}/></div>
+      <div className="row"><ShieldCheck size={18}/><strong className="grow">{receipt.operation} · {receipt.target}</strong><State value={receipt.status}/></div>
       <p>实际调用 {receipt.calls} 次 · 调用号 {receipt.invocationId}</p>
       {receipt.history.includes('WAIT_RECONCILE') && <p>超时对账 · {receipt.status === 'CONFIRMED' ? '回执已确认' : labels[receipt.status]}</p>}
       {receipt.status === 'PENDING' && <Button type="primary" onClick={() => go('approvals', runRoute(id))}>核对并审批</Button>}
@@ -318,26 +317,24 @@ function Review({ id, go }: { id:string; go:Go }) {
   const a = q.data
   if (q.isError) return <Fail query={q}/>
   if (!a) return <Spin/>
-  const live = a.operation === 'feishu.minutes@1' && !a.target.startsWith('mock-')
   const expired = Date.parse(a.expiresAt) <= Date.now()
   const decide = (approved:boolean) => run('decision', async () => {
     try {
       await api('approvals/' + a.id + '/decision', {
         body: { approved, payloadHash: a.payloadHash }, revision: a.version,
       })
-      if (a.operation === 'feishu.minutes@1') go('meetings')
-      else go('tasks', runRoute(id))
+      go('tasks', runRoute(id))
     } finally {
       await Promise.all([refresh('approvals'), cache.invalidateQueries({ queryKey:['run',id] }), q.refetch()])
     }
   }, approved ? '已批准' : '已拒绝')
   return <article className="panel review">
-    <div className="row"><ShieldCheck/><strong className="grow">{live ? '飞书发布 · 真实写入' : '模拟发布'}</strong><Tag color="orange">外部写入</Tag></div>
+    <div className="row"><ShieldCheck/><strong className="grow">{a.operation}</strong><Tag color="orange">外部写入</Tag></div>
     <dl>
       <dt>操作</dt><dd>{a.operation}</dd>
       <dt>发布目标</dt><dd>{a.target}</dd>
       <dt>有效期至</dt><dd>{time(a.expiresAt)}</dd>
-      <dt>授权编号</dt><dd>{a.grantId}</dd>
+      {a.grantId && <><dt>授权编号</dt><dd>{a.grantId}</dd></>}
     </dl>
     <strong>拟发送内容</strong>
     <pre>{a.text}</pre>
@@ -345,7 +342,7 @@ function Review({ id, go }: { id:string; go:Go }) {
     <div className="reviewActions">
       {expired || a.status !== 'PENDING' ? <State value={expired ? 'EXPIRED' : a.status}/> :
         <>{[false,true].map(approve =>
-          <Popconfirm key={String(approve)} title={approve ? (live ? '确认向此目录发布真实飞书文档？' : '批准向此目标模拟发布？') : '拒绝并结束这次运行？'}
+          <Popconfirm key={String(approve)} title={approve ? '批准这次操作？' : '拒绝并结束这次运行？'}
             okText={approve ? '确认批准' : '确认拒绝'} cancelText="返回" onConfirm={() => decide(approve)}>
             <Button danger={!approve} type={approve ? 'primary' : 'default'} disabled={!!busy}>
               {approve ? '批准发布' : '拒绝发布'}
