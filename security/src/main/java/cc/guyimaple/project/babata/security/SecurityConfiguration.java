@@ -29,7 +29,10 @@ public class SecurityConfiguration {
     SecurityFilterChain apiSecurity(HttpSecurity http, AuthenticationEntryPoint unauthorized,
                                     AccessDeniedHandler forbidden) throws Exception {
         return http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(a -> a.requestMatchers("/api/v1/**").authenticated().anyRequest().denyAll())
+                .authorizeHttpRequests(a -> a
+                        // 设备以短期票据或独立凭据认证，不能复用账户令牌。
+                        .requestMatchers("/api/v1/device-link", "/api/v1/device-refresh", "/api/v1/device-ws").permitAll()
+                        .requestMatchers("/api/v1/**").authenticated().anyRequest().denyAll())
                 // 无状态接口仅通过授权头认证，限制免校验路径。
                 .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/**"))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))

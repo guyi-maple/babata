@@ -27,5 +27,6 @@ public class ModelProfileEntity extends SuperEntity {
 
     private boolean enabled = true;
 
+    @Version
     private long version;
 }

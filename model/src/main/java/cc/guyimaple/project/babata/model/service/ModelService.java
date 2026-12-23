@@ -11,8 +11,14 @@ import java.util.List;
 /** 约定账户模型配置管理和聊天模型解析操作。 */
 public interface ModelService {
 
-    /** 验证地址和密钥引用后登记提供方。 */
+    /** 验证地址和密钥后登记提供方。 */
     Provider create(ProviderInput input);
+
+    /** 在当前账户内修改提供方，地址不变时允许保留密钥。 */
+    Provider update(Long id, ProviderInput input);
+
+    /** 在当前账户内更新模型参数并校验提供方。 */
+    ModelProfile update(Long id, ProfileInput input);
 
     /** 分页查询当前账户的公开提供方信息。 */
     List<Provider> providers(int limit, int offset);

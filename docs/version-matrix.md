@@ -13,7 +13,11 @@
 | MinIO | RELEASE.2025-04-22T22-12-26Z | S3 签名读写 |
 | Keycloak | 26.4.7 | 华为云 SWR 镜像，babata 域 OIDC discovery 已通过 |
 | Node / pnpm | 24.22.1 / 10.20.0 | Web Studio 构建、单测和 Chromium 冒烟测试通过 |
-| React / TypeScript / Vite | 19.3.1 / 5.9.3 / 7.3.8 | Ant Design 6、TanStack Query 5、keycloak-js 26 |\n| Android SDK / Go | API 36 / 1.25.0 | 设备阶段预选，未构建 |
+| React / TypeScript / Vite | 19.3.1 / 5.9.3 / 7.3.8 | Ant Design 6、TanStack Query 5、keycloak-js 26 |
+| Linux / Go | amd64 / 1.22.2 | P3 Go 客户端构建、竞态测试、真实进程与浏览器联调 |
+| gorilla/websocket / go-keyring | 1.5.3 / 0.2.6 | 设备 WS 与凭据轮换。无头测试使用临时凭据，未验证桌面系统凭据库 |
+| Playwright / Chromium Headless Shell | 1.66.1 / build 1260 | 工作台回归和独立浏览器模拟站 |
+| Android SDK | API 36 | P4 预选，未构建 |
 
 ## ADR 001 运行时与兼容性
 
@@ -27,7 +31,7 @@ Web 服务作为无状态 OAuth2 资源服务器，校验签名、issuer、audie
 
 ## ADR 003 模型与本地能力
 
-新模型仅存账户隔离的 SecretRef。每次调用重新解析配置并检查白名单，避免同名模型跨账户共享。测试使用本地 HTTP 模拟 OpenAI 兼容端点。工具采用 networknt json-schema-validator 3.0.1 和 JSON Schema Draft 2020-12。事务内执行仅用于本地、无副作用的模拟工具。外部调用不能依靠数据库回滚撤销，后续按设计 §8、§9 引入独立执行与恢复策略。
+模型提供商的 API Key 使用 AES-256-GCM 加密入库，绑定账户与服务地址。每次调用重新解析配置并检查白名单，避免同名模型跨账户共享。测试使用本地 HTTP 模拟 OpenAI 兼容端点。工具采用 networknt json-schema-validator 3.0.1 和 JSON Schema Draft 2020-12。事务内执行仅用于本地、无副作用的模拟工具。外部调用不能依靠数据库回滚撤销，后续按设计 §8、§9 引入独立执行与恢复策略。
 
 ## ADR 004 Agent 发布与解析
 

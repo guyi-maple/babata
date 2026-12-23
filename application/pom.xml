@@ -13,6 +13,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>cc.guyimaple.project.babata</groupId>
+            <artifactId>device</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <scope>provided</scope>

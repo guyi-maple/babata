@@ -7,7 +7,6 @@ import cc.guyimaple.project.agent.DefaultChatModelFactory;
 import cc.guyimaple.project.babata.capability.BuiltinTool;
 import cc.guyimaple.project.babata.common.domain.repository.ModelProfileRepository;
 import cc.guyimaple.project.babata.common.domain.repository.ModelProviderRepository;
-import cc.guyimaple.project.babata.domain.SecretResolver;
 import cc.guyimaple.project.babata.model.service.ModelService;
 import cc.guyimaple.project.babata.model.service.impl.ModelServiceImpl;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
@@ -27,9 +26,9 @@ import java.util.Set;
 class ModelConfiguration {
     @Bean
     ModelService modelService(ModelProviderRepository providers, ModelProfileRepository profiles,
-                              OwnerContext owners, SecretResolver secrets,
+                              OwnerContext owners, @Value("${babata.models.encryption-key:}") String encryptionKey,
                               @Value("${babata.models.allowed-base-urls}") Set<String> allowed) {
-        return new ModelServiceImpl(providers, profiles, owners::currentId, secrets, allowed);
+        return new ModelServiceImpl(providers, profiles, owners::currentId, encryptionKey, allowed);
     }
 
     @Bean

@@ -44,3 +44,9 @@ databaseChangeLog:
   - include:
       file: changes/015-optional-token-budget.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/016-provider-api-key.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/017-devices.sql
+      relativeToChangelogFile: true

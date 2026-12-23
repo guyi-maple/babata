@@ -19,11 +19,13 @@ export type Agent = {
 }
 export type Config = { instructions: string; modelProfileId: string; capabilityRefs: string[] }
 export type Version = { id: string; versionNo: number; configuration: Config; publishedAt: string }
-export type Provider = { id: string; name: string; baseUrl: string; enabled: boolean }
+export type Provider = { id: string; name: string; baseUrl: string; apiKeyConfigured: boolean; enabled: boolean }
 export type Model = {
   id: string
   name: string
   modelName: string
+  temperature: number | null
+  maxTokens: number | null
   providerId: string
   enabled: boolean
   timeoutSeconds: number
@@ -63,7 +65,7 @@ export class ApiError extends Error {
     this.status = status
   }
 }
-type Options = { body?: unknown; key?: string; revision?: number; signal?: AbortSignal; stream?: boolean; after?: string }
+type Options = { method?: 'PUT' | 'POST'; body?: unknown; key?: string; revision?: number; signal?: AbortSignal; stream?: boolean; after?: string }
 export async function request(path: string, opts: Options = {}) {
   try {
     await auth.updateToken(35)
@@ -82,7 +84,7 @@ export async function request(path: string, opts: Options = {}) {
   const res = await fetch('/api/v1/' + path, {
     headers,
     signal: opts.signal,
-    method: opts.body === undefined ? 'GET' : path.endsWith('/draft') ? 'PUT' : 'POST',
+    method: opts.method ?? (opts.body === undefined ? 'GET' : path.endsWith('/draft') ? 'PUT' : 'POST'),
     body: JSON.stringify(opts.body),
   })
   if (res.status === 401) auth.clearToken()

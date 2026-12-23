@@ -9,6 +9,7 @@ import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.task.domain.entity.*;
 import cc.guyimaple.project.babata.task.domain.repository.*;
 import cc.guyimaple.project.babata.task.service.WaitService;
+import cc.guyimaple.project.babata.task.service.ExternalApproval;
 import lombok.RequiredArgsConstructor;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +28,11 @@ import static cc.guyimaple.project.babata.domain.task.ExecutionState.*;
 @Transactional
 public class WaitServiceImpl implements WaitService, RunControl {
     private final Clock clock;
+    private final List<ExternalApproval> external;
+
+    private Optional<ExternalApproval> channel(TaskWaitEntity wait) {
+        return external.stream().filter(a -> a.supports(wait.getKind())).findFirst();
+    }
     private final OwnerContext owners;
     private final OutboxRepository outbox;
     private final InboxRepository inbox;
@@ -51,11 +57,13 @@ public class WaitServiceImpl implements WaitService, RunControl {
         if (run.getState() == WAITING_USER) {
             // 计划按运行号预留唯一发布调用，重试模型不产生新调用。
             wait.setInvocationId(run.getId());
-            wait.setKind("mock.write@1");
+            wait.setKind((String) run.getVersionSnapshot().getOrDefault("approvalKind", "mock.write@1"));
             wait.setCorrelation((String) policy.get("target"));
             wait.setPhase("PENDING");
             wait.setRisk("EXTERNAL_WRITE");
-            wait.setGrantId(capabilities.catalogFor(run.getOwnerId()).stream()
+            if (channel(wait).isPresent()) {
+                wait.setGrantId(Long.valueOf((String) policy.get("grantId")));
+            } else wait.setGrantId(capabilities.catalogFor(run.getOwnerId()).stream()
                     .filter(g -> g.descriptor().code().equals("mock.write") && g.descriptor().version() == 1)
                     .findFirst().orElseThrow().grantId());
             if (!authorized(run, wait)) throw new TaskConflict();
@@ -72,6 +80,11 @@ public class WaitServiceImpl implements WaitService, RunControl {
 
     private boolean authorized(TaskRunEntity run, TaskWaitEntity wait) {
         var policy = (Map<?, ?>) run.getVersionSnapshot().get("policy");
+        var adapter = channel(wait);
+        if (adapter.isPresent()) {
+            return wait.getInvocationId().equals(run.getId()) && wait.getCorrelation().equals(policy.get("target"))
+                    && wait.getGrantId().toString().equals(policy.get("grantId")) && adapter.get().permitted(wait);
+        }
         return "mock.write@1".equals(wait.getKind()) && wait.getInvocationId().equals(run.getId())
                 && wait.getCorrelation().equals(policy.get("target"))
                 && run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs && refs.contains(wait.getKind())
@@ -213,6 +226,13 @@ public class WaitServiceImpl implements WaitService, RunControl {
         // 模拟端与平台共用本地事务，唯一业务键记录实际发生的调用。
         grant.setUsedCalls(grant.getUsedCalls() + 1);
         wait.setConsumedAt(now);
+        var adapter = channel(wait);
+        if (adapter.isPresent()) {
+            // 设备写入异步返回，不能用模拟回执代替执行结果。
+            adapter.get().enqueue(wait);
+            move(wait, run, step, WAITING_EVENT, "DEVICE");
+            return;
+        }
         var mode = (String) policy.get("mode");
         var receipt = new MockReceiptEntity();
         receipt.setInvocationId(wait.getInvocationId());
@@ -236,6 +256,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
 
     private void move(TaskWaitEntity wait, TaskRunEntity run, TaskStepEntity step, ExecutionState state, String phase) {
         wait.setPhase(phase);
+        if (state == FAILED && wait.getInvocationId() != null) channel(wait).ifPresent(a -> a.release(wait));
         if (run.getGraphReady() != null && state == QUEUED) run.setGraphReady(true);
         run.setState(state);
         step.setStatus(state);
@@ -303,6 +324,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
         var receipt = receipts.findByInvocationId(wait.getInvocationId());
         result.put("calls", receipt.isPresent() ? 1 : 0);
         result.put("result", receipt.map(MockReceiptEntity::getResult).orElse(null));
+        channel(wait).ifPresent(a -> result.putAll(a.receipt(wait)));
         result.put("history", outbox.findByOwnerIdAndCorrelationAndKindStartingWithOrderById(owner,
                 Long.toString(run), "WAIT_").stream().map(OutboxEntity::getKind).toList());
         return result;

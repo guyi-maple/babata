@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class TaskRunServiceImpl implements TaskRunService {
     private final cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository waits;
+    private final java.util.List<cc.guyimaple.project.babata.task.service.ExternalApproval> channels;
     private final CheckpointRepository checkpoints;
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
@@ -21,7 +22,7 @@ public class TaskRunServiceImpl implements TaskRunService {
     public void cancel(long ownerId, long runId) {
         // 与领取和结果提交保持相同的加锁顺序，读取最新运行状态后再决定取消方式。
         var wait = waits.findLockedByOwnerIdAndRunIdAndPhaseIn(ownerId, runId,
-                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE"));
+                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE"));
         // 图推进可能插入新节点，锁定运行后再枚举所有分支。
         var run = runs.findLockedByOwnerIdAndId(ownerId, runId).orElseThrow();
         var locked = steps.findLockedByOwnerIdAndRunIdOrderById(ownerId, runId);
@@ -30,7 +31,12 @@ public class TaskRunServiceImpl implements TaskRunService {
         if (next == run.getState()) return;
         if (run.getState() == cc.guyimaple.project.babata.domain.task.ExecutionState.WAITING_USER
                 || run.getState() == cc.guyimaple.project.babata.domain.task.ExecutionState.WAITING_EVENT) {
-            wait.ifPresent(w -> w.setPhase("CANCELLED"));
+            wait.ifPresent(w -> {
+                w.setPhase("CANCELLED");
+                if (w.getInvocationId() != null && w.getConsumedAt() == null) {
+                    channels.stream().filter(a -> a.supports(w.getKind())).forEach(a -> a.release(w));
+                }
+            });
         }
         run.setState(next);
         if (run.getGraphReady() != null) run.setGraphReady(true);

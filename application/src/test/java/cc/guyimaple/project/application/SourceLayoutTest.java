@@ -29,7 +29,7 @@ class SourceLayoutTest extends TreePathScanner<Void, Path> {
         List<Path> sources = new ArrayList<>();
         for (String dir : List.of("application/src", "common/src", "agent/src", "collector/src", "domain/src",
                 "security/src", "model/src", "capability/src", "conversation/src", "api/src",
-                "task/src", "event/src", "orchestration/src")) {
+                "task/src", "device/src", "event/src", "orchestration/src")) {
             try (var paths = Files.walk(root.resolve(dir))) {
                 paths.filter(path -> path.toString().endsWith(".java")).forEach(sources::add);
             }

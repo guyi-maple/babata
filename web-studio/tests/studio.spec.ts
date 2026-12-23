@@ -23,6 +23,7 @@ test('登录、配置、发布、调试和流式对话', async ({ page }, testIn
   await click('添加提供商')
   await fill('提供商名称', '本地' + suffix)
   await fill('服务地址', 'http://127.0.0.1:18999/v1')
+  await fill('API Key', 'test-only-secret')
   await click('保存并添加模型')
   await fill('配置名称', '演示' + suffix)
   await fill('模型 ID', 'demo')
@@ -30,7 +31,7 @@ test('登录、配置、发布、调试和流式对话', async ({ page }, testIn
   await page
     .locator('.item')
     .filter({ hasText: '演示' + suffix })
-    .getByRole('button')
+    .getByRole('button', { name: '测试连接' })
     .click()
   await click(/确\s*定/)
   await expect(page.getByText('连接测试通过')).toBeVisible()

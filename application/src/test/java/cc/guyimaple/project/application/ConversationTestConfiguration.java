@@ -1,16 +1,11 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.domain.SecretResolver;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 
-/** 为会话集成测试提供隔离的模型凭据。 */
+import java.util.Base64;
+
+/** 让同一测试进程的多个应用实例共享临时加密主密钥。 */
 @TestConfiguration(proxyBeanMethods = false)
 public class ConversationTestConfiguration {
-    @Bean
-    @Primary
-    SecretResolver testModelSecret() {
-        return ref -> "test-only-secret";
-    }
+    static final String KEY = Base64.getEncoder().encodeToString(new java.security.SecureRandom().generateSeed(32));
 }

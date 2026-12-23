@@ -93,6 +93,7 @@ class StudioE2eIT {
                         "--spring.datasource.url=" + db.getJdbcUrl(), "--spring.datasource.username=" + db.getUsername(),
                         "--spring.datasource.password=" + db.getPassword(), "--babata.oidc.issuer=" + issuer,
                         "--babata.oidc.jwks=" + issuer + "/protocol/openid-connect/certs",
+                        "--babata.models.encryption-key=" + ConversationTestConfiguration.KEY,
                         "--babata.models.allowed-base-urls=http://127.0.0.1:18999/v1");
     }
 }

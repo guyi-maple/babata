@@ -2,23 +2,25 @@ import { useState } from 'react'
 import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { ArrowRight, Boxes, Clock, Search, FlaskConical, KeyRound, Network, Plus } from 'lucide-react'
 import { api, refresh, useList, type Model, type Provider, type Tool } from './api'
-import { CopyText, Fail, Header, useAction } from './ui'
+import { Fail, Header, useAction } from './ui'
 import type { Go } from './Workspace'
 
-export function Models({ owner, go }: { owner: string; go: Go }) {
+export function Models({ go }: { go: Go }) {
   const providers = useList<Provider>('model-providers')
   const models = useList<Model>('model-profiles')
   const { busy, run } = useAction()
   const [modal, show] = useState('')
   const [provider, setProvider] = useState('')
-  const [alias, setAlias] = useState('CHAT')
+  const [editingProvider, setEditingProvider] = useState<Provider>()
+  const [editingModel, setEditingModel] = useState<Model>()
   const [passed, setPassed] = useState<string[]>([])
-  const key = 'BABATA_SECRET_' + owner + '_' + alias
   if (providers.isError) return <Fail query={providers} />
   if (models.isError) return <Fail query={models} />
   if (!providers.data || !models.data) return <Spin />
   const all = providers.data
+  const readyProviders = new Set(all.filter((p) => p.enabled && p.apiKeyConfigured).map((p) => p.id))
   const createModel = (id: string) => {
+    setEditingModel(undefined)
     setProvider(id)
     show('model')
   }
@@ -29,7 +31,7 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
           type="primary"
           icon={<Plus size={17} />}
           onClick={() => {
-            setAlias('CHAT')
+            setEditingProvider(undefined)
             show('provider')
           }}
         >
@@ -43,7 +45,7 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
         <div className="panel empty">
           <Network />
           <h3>连接第一个模型服务</h3>
-          <p>先添加提供商，再创建模型配置。密钥只需在后端设置。</p>
+          <p>先添加提供商，再创建模型配置。API Key 将加密保存。</p>
         </div>
       ) : (
         <div className="cards">
@@ -56,9 +58,11 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
                 <div className="grow">
                   <strong>{p.name}</strong>
                   <p>{p.baseUrl}</p>
+                  {!p.apiKeyConfigured && <Tag color="orange">请补录 API Key</Tag>}
                 </div>
+                <Button onClick={() => { setEditingProvider(p); show('provider') }}>编辑</Button>
               </div>
-              <Button block icon={<Plus size={15} />} disabled={!p.enabled} onClick={() => createModel(p.id)}>
+              <Button block icon={<Plus size={15} />} disabled={!readyProviders.has(p.id)} onClick={() => createModel(p.id)}>
                 添加模型
               </Button>
             </article>
@@ -81,7 +85,9 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
               </p>
             </div>
             {passed.includes(m.id) && <Tag color="green">连接正常</Tag>}
+            <Button onClick={() => { setEditingModel(m); show('model') }}>编辑</Button>
             <Popconfirm
+              disabled={!readyProviders.has(m.providerId)}
               title="向该模型发送测试请求？"
               description="将实际调用配置的模型，可能产生费用。"
               onConfirm={() =>
@@ -96,7 +102,11 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
                 )
               }
             >
-              <Button icon={<FlaskConical size={15} />} loading={busy === m.id}>
+              <Button
+                icon={<FlaskConical size={15} />}
+                disabled={!readyProviders.has(m.providerId)}
+                loading={busy === m.id}
+              >
                 测试连接
               </Button>
             </Popconfirm>
@@ -110,7 +120,7 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
         </Button>
       )}
       <Modal
-        title="添加提供商"
+        title={editingProvider ? '编辑提供商' : '添加提供商'}
         open={modal === 'provider'}
         onCancel={() => show('')}
         footer={null}
@@ -119,16 +129,21 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
         <Form
           name="provider"
           layout="vertical"
-          initialValues={{ baseUrl: 'https://api.openai.com/v1', secretRef: 'CHAT' }}
+          initialValues={editingProvider ?? { baseUrl: 'https://api.openai.com/v1' }}
           onFinish={(body) =>
             run(
               'provider',
               async () => {
-                const p = await api<Provider>('model-providers', { body })
+                const p = editingProvider
+                  ? await api<Provider>('model-providers/' + editingProvider.id, { method: 'PUT', body })
+                  : await api<Provider>('model-providers', { body })
                 await refresh('model-providers')
-                createModel(p.id)
+                if (editingProvider) {
+                  setPassed([])
+                  show('')
+                } else createModel(p.id)
               },
-              '提供商已创建',
+              editingProvider ? '提供商已保存' : '提供商已创建',
             )
           }
         >
@@ -144,34 +159,25 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
             <Input />
           </Form.Item>
           <Form.Item
-            name="secretRef"
-            label="密钥别名"
-            rules={[
-              {
-                required: true,
-                pattern: /^[A-Z][A-Z0-9_]{0,62}$/,
-                message: '使用大写字母、数字和下划线，以字母开头',
-              },
-            ]}
+            name="apiKey"
+            label="API Key"
+            dependencies={['baseUrl']}
+            extra={editingProvider?.apiKeyConfigured ? '留空保留原密钥。更改服务地址时请重新输入。' : '密钥加密保存，保存后无法查看。'}
+            rules={[({ getFieldValue }) => ({
+              required: !editingProvider?.apiKeyConfigured || getFieldValue('baseUrl') !== editingProvider.baseUrl,
+              whitespace: true,
+              message: '请输入 API Key',
+            })]}
           >
-            <Input
-              prefix={<KeyRound size={15} />}
-              onChange={(e) => setAlias(e.target.value)}
-              maxLength={63}
-            />
+            <Input.Password prefix={<KeyRound size={15} />} autoComplete="new-password" maxLength={4096} />
           </Form.Item>
-          <p className="hint">请勿在这里粘贴 API Key。将它设置为以下后端环境变量的值，再重启后端。</p>
-          <div className="env">
-            <code>{key}</code>
-            <CopyText text={key} />
-          </div>
           <Button block type="primary" htmlType="submit" loading={busy === 'provider'}>
-            保存并添加模型
+            {editingProvider ? '保存提供商' : '保存并添加模型'}
           </Button>
         </Form>
       </Modal>
       <Modal
-        title="添加模型"
+        title={editingModel ? '编辑模型' : '添加模型'}
         open={modal === 'model'}
         footer={null}
         destroyOnHidden
@@ -180,12 +186,15 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
         <Form
           name="model"
           layout="vertical"
-          initialValues={{ providerId: provider, timeoutSeconds: 30 }}
+          initialValues={editingModel ?? { providerId: provider, timeoutSeconds: 30 }}
           onFinish={(body) =>
             run(
               'model',
               async () => {
-                await api('model-profiles', { body })
+                if (editingModel) {
+                  await api('model-profiles/' + editingModel.id, { method: 'PUT', body })
+                  setPassed((prev) => prev.filter((id) => id !== editingModel.id))
+                } else await api('model-profiles', { body })
                 await refresh('model-profiles')
                 show('')
               },
@@ -194,7 +203,7 @@ export function Models({ owner, go }: { owner: string; go: Go }) {
           }
         >
           <Form.Item name="providerId" label="所属提供商" rules={[{ required: true }]}>
-            <Select options={all.map((p) => ({ value: p.id, label: p.name }))} />
+            <Select options={all.map((p) => ({ value: p.id, label: p.name, disabled: !readyProviders.has(p.id) }))} />
           </Form.Item>
           <Form.Item name="name" label="配置名称" rules={[{ required: true, whitespace: true }]}>
             <Input placeholder="例如 日常对话" maxLength={80} />

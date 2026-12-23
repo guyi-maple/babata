@@ -24,7 +24,7 @@ type Approval = {
   version: number; payloadHash: string; text: string; calls: number; result?: string; history: string[]
   grantId: string; invocationId: string; risk: string
 }
-const kind = (t: Task) => t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' :
+const kind = (t: Task) => t.executor === 'browser.recruitment.mock@1' ? '求职模拟' : t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' :
   t.policy.cron ? '定时任务' : '手动任务'
 const detail = (id: string) => 'task-' + id
 const runRoute = (id: string) => 'run-' + id
@@ -56,7 +56,10 @@ function TaskList({ go }: { go: Go }) {
   const rows = tasks.data?.filter(t => !filter || t.state === filter).reverse()
   return <>
     <Header title="任务中心" sub="手动运行或按计划执行，离开工作台后任务仍会继续。">
-      <Button type="primary" icon={<Plus size={16}/>} onClick={() => setCreating(true)}>新建任务</Button>
+      <div className="row">
+        <Button onClick={() => go('jobs')}>求职模拟</Button>
+        <Button type="primary" icon={<Plus size={16}/>} onClick={() => setCreating(true)}>新建任务</Button>
+      </div>
     </Header>
     <div className="taskFilters">{[['','全部'],['ACTIVE','已启用'],['PAUSED','已暂停']].map(([key, label]) =>
       <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
@@ -144,7 +147,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     <Back go={go}/>
     <Header title={t.objective} sub={kind(t) + ' · ' + t.executor}>
       <div className="row"><State value={t.state}/>
-        <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>
+        {t.executor === 'browser.recruitment.mock@1' ? <Button onClick={() => go('jobs')}>管理模拟任务</Button> : <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
       </div>
     </Header>
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
@@ -210,7 +213,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
       const status = await api<Run>(path, { signal })
       const [steps, tree] = await Promise.all([
         api<Step[]>(path + '/steps', { signal }),
-        status.kind === 'agent' ? undefined : api<Node[]>(path + '/tree', { signal }),
+        ['agent', 'device'].includes(status.kind) ? undefined : api<Node[]>(path + '/tree', { signal }),
       ])
       const audit = status.write && (!tree || tree.some(n => n.type === 'APPROVAL' && n.state !== 'BLOCKED'))
       const receipt = audit ? await api<Approval>(path + '/audit', { signal }).catch(error => {
@@ -223,7 +226,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
   const offline = useUpdates(id, terminal(q.data?.status.state))
   if (!q.data) return <><Back go={go}/>{q.isError ? <Fail query={q}/> : <Spin/>}</>
   const { status: r, steps, tree, receipt } = q.data
-  const nodes = tree ?? steps.map(s => ({ id:s.logicalStepId, state:s.state, type:'AGENT', parents:[], executor:r.agentVersionId }))
+  const nodes = tree ?? steps.map(s => ({ id:s.logicalStepId, state:s.state, type:r.kind === 'device' ? 'DEVICE' : 'AGENT', parents:[], executor:r.agentVersionId }))
   const cancel = () => run('cancel', async () => {
     await api(path + '/cancel', { body: {}, key: crypto.randomUUID() })
     await q.refetch()
@@ -256,7 +259,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
       {receipt.status === 'PENDING' && <Button type="primary" onClick={() => go('approvals', runRoute(id))}>核对并审批</Button>}
     </section>}
     <h3>执行计划 <small>{r.kind === 'agent' ? 'Agent 版本 ' + r.agentVersionId :
-      (r.kind === 'teams' ? '团队' : '工作流') + ' V' + r.planVersion}</small></h3>
+      r.kind === 'device' ? '设备任务' : (r.kind === 'teams' ? '团队' : '工作流') + ' V' + r.planVersion}</small></h3>
     <div className="panel list">{nodes.map((n, index) => {
       const step = steps.find(s => s.logicalStepId === n.id)
       const reason = step?.reason

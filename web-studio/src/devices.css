@@ -1,0 +1,29 @@
+.device {
+  overflow-wrap: anywhere;
+}
+.device .row,
+.device.row {
+  flex-wrap: wrap;
+}
+.device p {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.device .grow {
+  min-width: 120px;
+}
+.pairCode {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pairCode .ant-qrcode {
+  margin: 20px auto;
+}
+.jobGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.jobGrid .ant-input-number {
+  width: 100%;
+}

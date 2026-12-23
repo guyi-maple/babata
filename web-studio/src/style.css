@@ -251,7 +251,6 @@ nav svg,
 .bar,
 .chatbar,
 .row,
-.env,
 .stats > div {
   display: flex;
   align-items: center;
@@ -389,18 +388,12 @@ h3 small {
 .hint {
   font-size: 13px;
 }
-.env,
 .answer,
 pre {
   padding: 12px;
   background: #f6f6fb;
   overflow-wrap: anywhere;
   border-radius: 10px;
-}
-.env {
-  margin: 10px 0 22px;
-  font-size: 12px;
-  justify-content: space-between;
 }
 pre {
   white-space: pre-wrap;

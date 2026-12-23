@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Babata Device v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion","deviceId","connectionId","type","msgId","sentAt","payload"],
+  "properties": {
+    "protocolVersion": {"const":1},
+    "deviceId": {"$ref":"#/$defs/id"},
+    "msgId": {"$ref":"#/$defs/uuid"},
+    "connectionId": {"type":"string","maxLength":36},
+    "sentAt": {"type":"string","format":"date-time"},
+    "type": {"type":"string"},
+    "payload": {"type":"object"}
+  },
+  "$defs": {
+    "uuid": {"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "id": {"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
+    "command": {
+      "required":["commandId","fenceToken"],
+      "properties":{"commandId":{"$ref":"#/$defs/id"},"fenceToken":{"type":"integer","minimum":1}}
+    },
+    "records": {
+      "type":"array","maxItems":50,
+      "items":{"type":"object","required":["thread","body"],"additionalProperties":false,
+        "properties":{"id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,60}$"},
+          "thread":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,60}$"},
+          "body":{"type":"string","minLength":1,"maxLength":500}}}
+    }
+  },
+  "if":{"properties":{"type":{"const":"HELLO"}}},
+  "then":{"properties":{"connectionId":{"const":""}}},
+  "else":{"properties":{"connectionId":{"$ref":"#/$defs/uuid"}}},
+  "oneOf":[
+    {"properties":{"type":{"const":"HELLO"},"payload":{"required":["access","capabilities","version","cursor"],
+      "properties":{"access":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"},"capabilities":{"type":"array","maxItems":16},
+        "version":{"type":"string"},"cursor":{"type":"string"}}}}},
+    {"properties":{"type":{"const":"WELCOME"},"payload":{"required":["heartbeat","offline"]}}},
+    {"properties":{"type":{"enum":["PING","PONG"]},"payload":{"maxProperties":0}}},
+    {"properties":{"type":{"const":"CAPABILITIES_UPDATED"},"payload":{"required":["capabilities"],"properties":{"capabilities":{"type":"array","maxItems":16}}}}},
+    {"properties":{"type":{"const":"COMMAND"},"payload":{"$ref":"#/$defs/command",
+      "required":["runId","invocationId","capability","action","origin","deadline","idempotencyKey","input"],
+      "properties":{"runId":{"$ref":"#/$defs/id"},"invocationId":{"$ref":"#/$defs/id"},"capability":{"const":"browser.recruitment.mock@1"},
+        "action":{"enum":["scan","send","receipt"]},"origin":{"const":"https://recruitment.invalid"},
+        "deadline":{"type":"string","format":"date-time"},"idempotencyKey":{"$ref":"#/$defs/id"},"input":{"type":"object"}}}}},
+    {"properties":{"type":{"const":"COMMAND_ACK"},"payload":{"$ref":"#/$defs/command"}}},
+    {"properties":{"type":{"const":"COMMAND_PROGRESS"},"payload":{"$ref":"#/$defs/command","required":["status"],
+      "properties":{"status":{"enum":["RUNNING","TAKEOVER"]}}}}},
+    {"properties":{"type":{"const":"COMMAND_RESULT"},"payload":{"$ref":"#/$defs/command","required":["status"],
+      "properties":{"status":{"enum":["SUCCEEDED","FAILED","CANCELLED","UNKNOWN_EFFECT"]},
+        "records":{"$ref":"#/$defs/records"},"receipt":{"type":"string","pattern":"^(mock-[0-9]{1,19}|BLOCKED_ORIGIN)$"}}}}},
+    {"properties":{"type":{"const":"CANCEL"},"payload":{"required":["commandId"],"properties":{"commandId":{"$ref":"#/$defs/id"}}}}},
+    {"properties":{"type":{"const":"EVENT"},"payload":{"$ref":"#/$defs/command","required":["event","records"],
+      "properties":{"event":{"const":"HR"},"records":{"$ref":"#/$defs/records"}}}}},
+    {"properties":{"type":{"const":"EVENT_ACK"}}}
+  ]
+}

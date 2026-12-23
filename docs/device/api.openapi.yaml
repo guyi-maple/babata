@@ -1,0 +1,181 @@
+openapi: 3.1.0
+info:
+  title: Babata 设备与本地招聘模拟
+  version: 1.0.0
+servers:
+  - url: /api/v1
+security:
+  - user: []
+paths:
+  /devices/pair-tickets:
+    post:
+      summary: 生成五分钟单次票据
+      responses:
+        '200':
+          description: 仅向当前用户展示一次
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expiresAt]
+                properties:
+                  ticket: {$ref: '#/components/schemas/Secret'}
+                  expiresAt: {type: string, format: date-time}
+  /devices:
+    get:
+      summary: 当前账户的设备与显式授权
+      responses:
+        '200':
+          description: 设备列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, state, lastSeen, scope, declared, allowed]
+                  properties:
+                    id: {$ref: '#/components/schemas/Id'}
+                    name: {type: string}
+                    tag: {type: string}
+                    state: {enum: [ONLINE, OFFLINE, REVOKED]}
+                    lastSeen: {type: string}
+                    scope: {const: browser.recruitment.mock@1}
+                    declared: {type: boolean}
+                    allowed: {type: boolean}
+  /devices/{id}/allow:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: 仅授权本地模拟站点，写入须单次审批
+      responses:
+        '200': {description: 授权已登记}
+        '404': {description: 设备不存在或非本人所有}
+        '409': {description: 未声明能力、已有授权或已撤销}
+  /devices/{id}/revoke:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: 作废凭据、会话和授权
+      responses:
+        '200': {description: 已撤销}
+        '404': {description: 设备不存在或非本人所有}
+        '409': {description: 设备已撤销}
+  /device-link:
+    post:
+      summary: 本机确认后兑换配对票据
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, ticket]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 80}
+                ticket: {$ref: '#/components/schemas/Secret'}
+      responses:
+        '200': {$ref: '#/components/responses/credentials'}
+        '404': {description: 票据不存在}
+        '409': {description: 票据过期或已使用}
+  /device-refresh:
+    post:
+      summary: 一次性刷新并作废旧会话和刷新凭据
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh]
+              properties:
+                refresh: {$ref: '#/components/schemas/Secret'}
+      responses:
+        '200': {$ref: '#/components/responses/credentials'}
+        '404': {description: 刷新凭据无效}
+  /recruitment:
+    get:
+      summary: 当前账户计划和最近一百条业务记录、命令
+      responses:
+        '200':
+          description: 模拟运行看板
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans: {type: array, items: {type: object}}
+                  items: {type: array, items: {type: object}}
+                  commands: {type: array, items: {type: object}}
+    post:
+      summary: 在指定电脑创建计划并搜索
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [deviceId, resume, keyword, region, work, exclude, salary, limit, minutes, days, strategy, scenario]
+              properties:
+                deviceId: {$ref: '#/components/schemas/Id'}
+                resume: {enum: [Java-v1, Go-v1]}
+                keyword: {type: string}
+                region: {type: string}
+                work: {type: string}
+                exclude: {type: string}
+                salary: {type: string, description: 最低月薪千元数 0–999}
+                limit: {type: string, description: 日上限 1–100}
+                minutes: {type: string, description: 搜索间隔 0–1440，0 表示手动}
+                days: {type: string, description: 持续天数 1–30}
+                strategy: {enum: [draft, confirm]}
+                scenario: {enum: [normal, takeover, limit, lost, injection, failed]}
+      responses:
+        '200': {description: 返回 taskId}
+        '409': {description: 缺少授权或额度}
+  /recruitment/{task}/{action}:
+    post:
+      summary: 管理模拟任务
+      parameters:
+        - {name: task, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {name: action, in: path, required: true, schema: {enum: [search, pause, resume, stop]}}
+      responses:
+        '200': {description: 操作已提交}
+        '409': {description: 当前状态不允许操作}
+  /recruitment/items/{id}/submit:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: 提交正文审批并作废同一草稿的旧待审运行
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string, minLength: 1, maxLength: 1000}
+      responses:
+        '200': {description: 返回 runId，按运行控制契约查询和审批}
+        '409': {description: 草稿策略、审批或额度冲突}
+components:
+  securitySchemes:
+    user: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    id: {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+  schemas:
+    Id: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+    Secret: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+  responses:
+    credentials:
+      description: 单次访问凭据及轮换刷新凭据，禁止记录响应
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [deviceId, access, refresh, expiresAt]
+            properties:
+              deviceId: {$ref: '#/components/schemas/Id'}
+              access: {$ref: '#/components/schemas/Secret'}
+              refresh: {$ref: '#/components/schemas/Secret'}
+              expiresAt: {type: string, format: date-time}

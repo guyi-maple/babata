@@ -30,6 +30,12 @@ public class ModelController {
         return models.create(input);
     }
 
+    /** 按主键更新当前账户的提供方并返回公开信息。 */
+    @PutMapping("/model-providers/{id}")
+    public Provider updateProvider(@PathVariable("id") Long id, @RequestBody ProviderInput input) {
+        return models.update(id, input);
+    }
+
     /** 解析分页参数并返回提供方列表。 */
     @GetMapping("/model-providers")
     public ResponseEntity<List<Provider>> providers(@RequestParam Map<String, String> pagination) {
@@ -41,6 +47,12 @@ public class ModelController {
     @ResponseStatus(HttpStatus.CREATED)
     public ModelProfile createProfile(@RequestBody ProfileInput input) {
         return models.create(input);
+    }
+
+    /** 按主键更新当前账户的模型配置并返回公开信息。 */
+    @PutMapping("/model-profiles/{id}")
+    public ModelProfile updateProfile(@PathVariable("id") Long id, @RequestBody ProfileInput input) {
+        return models.update(id, input);
     }
 
     /** 按游标查询当前账户的模型配置。 */

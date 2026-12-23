@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,7 +39,7 @@ async function login(page: Page, name = 'studio') {
 async function seed(page: Page) {
   const api = await login(page)
   const name = '验收' + Date.now()
-  const provider = await api('model-providers', { name, baseUrl:'http://127.0.0.1:18999/v1', secretRef:'CHAT' })
+  const provider = await api('model-providers', { name, baseUrl:'http://127.0.0.1:18999/v1', apiKey:'test-only-secret' })
   const profile = await api('model-profiles',{ providerId:provider.id, name, modelName:'demo', maxTokens:512 })
   await api('capabilities/mock-write/enable', {})
   const agent = await api('agents', { name })
@@ -251,4 +252,42 @@ test('受控重试保留历史，超时发布对账后只调用一次', async ({
   await expect(page.getByText('超时对账 · 回执已确认')).toBeVisible()
   await expect(page.locator('.pageHead')).toContainText('已完成')
   expect((await api('runs/'+write.runId+'/audit')).calls).toBe(1)
+})
+
+test('电脑配对、搜索去重、审批模拟回复与撤销', async ({page}) => {
+  test.skip(!process.env.P3_WORKER, '需要本地 Go 客户端')
+  const api = await login(page, 'visitor')
+  const click = (name:string) => button(page,name).click()
+  await click('设备中心')
+  await click('配对电脑')
+  const ticket = await page.locator('.pairCode code').innerText()
+  const worker = spawn(process.env.P3_WORKER!, ['-local-test','-server','http://127.0.0.1:18089',
+    '-browser','device-browser.mjs'], { env:{...process.env,XDG_CONFIG_HOME:control} })
+  try {
+    worker.stdin.end('测试电脑\n' + ticket + '\nYES\n')
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('在线',{exact:true})).toBeVisible()
+    await click('授权模拟站点')
+    await click('确认授权')
+    await click('进入求职模拟')
+    await click('新建搜索')
+    await page.getByLabel('沟通策略').click()
+    await page.locator('.ant-select-item-option').filter({hasText:'逐次审批模拟发送'}).click()
+    await click('开始模拟搜索')
+    await expect(page.locator('section .device')).toHaveCount(5)
+    await page.reload()
+    const msg = page.locator('article.device').filter({hasText:'请介绍开发方向'})
+    await msg.getByText('编辑并送审').click()
+    await click('提交审批')
+    await expect(page.locator('.review pre')).toContainText('Java')
+    await click('批准发布')
+    await click('确认批准')
+    await expect(page.locator('.pageHead')).toContainText('已完成')
+    await expect(page.locator('.taskNote')).toContainText('实际调用 1 次')
+    await click('设备中心')
+    await click('撤销设备')
+    await click('确认撤销')
+    await expect(page.getByText('已撤销',{exact:true})).toBeVisible()
+    expect((await api('recruitment')).commands).toHaveLength(2)
+  } finally { worker.kill() }
 })

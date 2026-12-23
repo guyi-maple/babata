@@ -8,8 +8,6 @@ import cc.guyimaple.project.babata.common.domain.repository.AgentVersionReposito
 import cc.guyimaple.project.babata.common.domain.repository.CapabilityInvocationRepository;
 import cc.guyimaple.project.babata.common.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.domain.AgentVersionRef;
-import cc.guyimaple.project.babata.domain.SecretRef;
-import cc.guyimaple.project.babata.domain.SecretResolver;
 import cc.guyimaple.project.babata.security.service.PolicyEngine;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.domain.task.StepAttempt;
@@ -44,7 +42,6 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -61,7 +58,6 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.when;
 
 /** 使用临时 PostgreSQL 和模拟身份端点验证账户隔离及业务接口。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -76,6 +72,7 @@ class SecurityIntegrationTest {
     private static RSAKey signingKey;
     @LocalServerPort int port;
     @Autowired AccountRepository accounts;
+    @Autowired cc.guyimaple.project.babata.common.domain.repository.ModelProviderRepository providers;
     @Autowired TaskRepository tasks;
     @Autowired cc.guyimaple.project.babata.task.service.WaitService waits;
     @Autowired cc.guyimaple.project.babata.task.service.TaskMaintenance timers;
@@ -103,7 +100,7 @@ class SecurityIntegrationTest {
     @Autowired JwtDecoder decoder;
     @Autowired PolicyEngine policy;
     @Autowired AgentRegistry registry;
-    @MockitoBean SecretResolver secrets;
+    private static final java.util.concurrent.atomic.AtomicInteger modelRequests = new java.util.concurrent.atomic.AtomicInteger();
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry props) throws Exception {
@@ -118,6 +115,7 @@ class SecurityIntegrationTest {
             try (var out = exchange.getResponseBody()) { out.write(jwks); }
         });
         keys.createContext("/v1/chat/completions", exchange -> {
+            modelRequests.incrementAndGet();
             String auth = exchange.getRequestHeaders().getFirst("Authorization");
             boolean ok = "Bearer test-only-secret".equals(auth);
             String json = ok ? """
@@ -214,6 +212,7 @@ class SecurityIntegrationTest {
             exchange.sendResponseHeaders(ok ? 200 : 401, bytes.length);
             try (var out = exchange.getResponseBody()) { out.write(bytes); }
         });
+        props.add("babata.models.encryption-key", () -> ConversationTestConfiguration.KEY);
         props.add("babata.models.allowed-base-urls", SecurityIntegrationTest::baseUrl);
         keys.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         keys.start();
@@ -255,7 +254,7 @@ class SecurityIntegrationTest {
         var bob = jwt("manual-other", ISSUER, AUD, expiry, signingKey);
         var json = JsonMapper.builder().build();
         var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
                 """.formatted(baseUrl()), 201));
         var model = json.readTree(api(alice, "model-profiles", """
                 {"providerId":"%s","name":"chat","modelName":"demo","maxTokens":512}
@@ -341,7 +340,7 @@ class SecurityIntegrationTest {
         var alice = jwt("worker-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
         var json = JsonMapper.builder().build();
         var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
                 """.formatted(baseUrl()), 201));
         var model = json.readTree(api(alice, "model-profiles", """
                 {"providerId":"%s","name":"worker","modelName":"demo"}
@@ -441,8 +440,9 @@ class SecurityIntegrationTest {
         assertNull(steps.findByOwnerIdAndRunIdOrderById(owner, top).getFirst().getOutput());
 
         // 排队后模型策略被修改时不得静默切换；撤销权限也不能继续调用。
+        int before = modelRequests.get();
         var profile = profiles.findByOwnerIdAndId(owner, Long.valueOf(model.get("id").asString())).orElseThrow();
-        profile.setVersion(profile.getVersion() + 1);
+        profile.setTimeoutSeconds(profile.getTimeoutSeconds() + 1);
         profiles.saveAndFlush(profile);
         assertTrue(worker.poll());
         assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(owner, low).orElseThrow().getState());
@@ -450,7 +450,7 @@ class SecurityIntegrationTest {
         changeGrant(grants.findByOwnerId(owner).getFirst().getId(), grant -> grant.setRevokedAt(Instant.now()));
         assertTrue(worker.poll());
         assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(owner, Long.valueOf(revoked)).orElseThrow().getState());
-        org.mockito.Mockito.verifyNoInteractions(secrets);
+        assertEquals(before, modelRequests.get());
         assertEquals(1, invocations.findByOwnerId(owner).size());
     }
 
@@ -479,7 +479,7 @@ class SecurityIntegrationTest {
     private String publishTaskAgent(String token, String name) throws Exception {
         var json = JsonMapper.builder().build();
         var provider = json.readTree(api(token, "model-providers", """
-                {"name":"%s","baseUrl":"%s","secretRef":"CHAT"}
+                {"name":"%s","baseUrl":"%s","apiKey":"test-only-secret"}
                 """.formatted(name, baseUrl()), 201));
         var model = json.readTree(api(token, "model-profiles", """
                 {"providerId":"%s","name":"%s","modelName":"demo","maxTokens":512}
@@ -520,7 +520,6 @@ class SecurityIntegrationTest {
     void milestoneTwoWrites() throws Exception {
         var alice = jwt("writes", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var bob = jwt("writes-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
-        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
         var agent = publishTaskAgent(alice, "writes");
         var json = JsonMapper.builder().build();
         for (String mode : java.util.List.of("TIMEOUT", "ASYNC", "SYNC", "CANCEL", "REJECT", "EXPIRE", "REVOKE")) {
@@ -733,7 +732,6 @@ class SecurityIntegrationTest {
         var bob = jwt("meeting-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var agent = specialist(alice, "meeting");
         api(alice, "capabilities/mock-write/enable", "{}", 200);
-        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
         var json = JsonMapper.builder().build();
         var definition = """
                 {"name":"meeting","schemaVersion":1,"entry":"wait","nodes":[
@@ -1080,7 +1078,6 @@ class SecurityIntegrationTest {
         assertFalse(journal.reserve(third, 1, 1));
         assertTrue(leases.finish(third, new StepOutcome(ExecutionState.FAILED, null, null, "NETWORK")));
         assertEquals(ExecutionState.FAILED, runs.findByOwnerIdAndId(attempt.ownerId(), id).orElseThrow().getState());
-        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
         long blocked = enqueue(alice, path, "blocked", "stream-case");
         assertTrue(worker.poll());
         var failure = steps.findByOwnerIdAndRunIdOrderById(attempt.ownerId(), blocked).getFirst();
@@ -1103,7 +1100,6 @@ class SecurityIntegrationTest {
         var token = jwt("partial-owner", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
         var path = manualPath(token, publishTaskAgent(token, "partial"), 50000);
         var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "partial-owner").orElseThrow().getId();
-        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
         long id = enqueue(token, path, "partial", "stream-case-partial");
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var result = pool.submit(worker::poll);
@@ -1305,6 +1301,228 @@ class SecurityIntegrationTest {
         assertFalse(reserve(alice, grant, resource));
     }
 
+    @Test
+    void validateDeviceProtocolExamples() throws Exception {
+        var json = JsonMapper.builder().build();
+        var dir = java.nio.file.Path.of("../docs/device");
+        var schema = com.networknt.schema.SchemaRegistry.withDefaultDialect(com.networknt.schema.SpecificationVersion.DRAFT_2020_12)
+                .getSchema(json.readTree(dir.resolve("v1.schema.json").toFile()));
+        var frame = (tools.jackson.databind.node.ObjectNode) json.readTree(dir.resolve("command.json").toFile());
+        assertTrue(schema.validate(frame).isEmpty());
+        frame.put("protocolVersion",2);
+        assertFalse(schema.validate(frame).isEmpty());
+        frame.put("protocolVersion",1);
+        frame.remove("deviceId");
+        assertFalse(schema.validate(frame).isEmpty());
+    }
+
+    @Autowired cc.guyimaple.project.babata.device.service.DeviceService devices;
+
+    private String plan(String device, String scenario) {
+        return """
+                {"deviceId":"%s","resume":"Java-v1","region":"上海","keyword":"Java","salary":"20",
+                 "work":"混合","exclude":"外包","limit":"20","minutes":"0","days":"1",
+                 "strategy":"confirm","scenario":"%s"}
+                """.formatted(device,scenario);
+    }
+
+    @Test
+    void deviceRecoveryRejectsStaleSessionsAndDuplicateResults() throws Exception {
+        var json = JsonMapper.builder().build();
+        var owner = jwt("computer", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey);
+        var other = jwt("visitor-device", ISSUER, AUD, Instant.now().plusSeconds(120), signingKey);
+        var ticket = json.readTree(api(owner,"devices/pair-tickets","{}",200)).get("ticket").asString();
+        String body = json.writeValueAsString(java.util.Map.of("ticket",ticket,"name","sim"));
+        var creds = json.readTree(api(owner,"device-link",body,200));
+        api(owner,"device-link",body,409);
+        long id = creds.get("deviceId").asLong();
+        String path = "devices/"+id;
+        api(other,path+"/revoke","{}",404);
+        assertEquals("[]",api(other,"devices",null,200));
+        var caps = java.util.List.of("browser.recruitment.mock@1");
+        devices.receive("a",id,"HELLO",java.util.Map.of("access",creds.get("access").asString(),"capabilities",caps));
+        api(owner,"recruitment",plan(""+id,"normal"),409);
+        api(owner,path+"/allow","{}",200);
+        devices.disconnect("a",id);
+        api(owner,"recruitment",plan(""+id,"normal"),200);
+        assertTrue(api(owner,"recruitment",null,200).contains("QUEUED"));
+        var second = devices.refresh(creds.get("refresh").asString());
+        assertThrows(java.util.NoSuchElementException.class,()->devices.refresh(creds.get("refresh").asString()));
+        devices.receive("b",id,"HELLO",java.util.Map.of("access",second.get("access"),"capabilities",caps));
+        var cmd = devices.poll("b",id);
+        devices.receive("b",id,"COMMAND_ACK",cmd);
+        assertTrue(api(owner,"recruitment",null,200).contains("ACKED"));
+        // 重建应用上下文，在另一实例用相同数据库恢复 ACK 后断开的会话。
+        java.util.Map<String,Object> third;
+        try (var app = workerApp(false)) {
+            var recovered = app.getBean(cc.guyimaple.project.babata.device.service.DeviceService.class);
+            third = recovered.refresh(second.get("refresh").toString());
+            recovered.receive("c",id,"HELLO",java.util.Map.of("access",third.get("access"),"capabilities",caps));
+        }
+        assertThrows(RuntimeException.class,()->devices.poll("b",id));
+        var replay = new java.util.HashMap<>(devices.poll("c",id));
+        assertEquals(cmd.get("commandId"),replay.get("commandId"));
+        assertThrows(RuntimeException.class,()->devices.receive("c",id,"COMMAND_RESULT",cmd));
+        devices.receive("c",id,"COMMAND_ACK",replay);
+        replay.put("status","SUCCEEDED");
+        replay.put("records",java.util.List.of());
+        devices.receive("c",id,"COMMAND_RESULT",replay);
+        devices.receive("c",id,"COMMAND_RESULT",replay);
+        assertEquals("SUCCEEDED",json.readTree(api(owner,"recruitment",null,200)).at("/commands/0/state").asString());
+        api(owner,"recruitment",plan(""+id,"normal"),200);
+        var queued = deviceCommands.findFirstByDeviceIdAndStateInOrderById(id,java.util.List.of("QUEUED")).orElseThrow();
+        queued.setDeadline(Instant.EPOCH);
+        deviceCommands.saveAndFlush(queued);
+        devices.expire();
+        assertEquals("EXPIRED",json.readTree(api(owner,"recruitment",null,200)).at("/commands/0/receipt").asString());
+        api(owner,path+"/revoke","{}",200);
+        assertThrows(RuntimeException.class,()->devices.poll("c",id));
+        assertThrows(RuntimeException.class,()->devices.refresh(third.get("refresh").toString()));
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="P3_WORKER",matches=".+")
+    void desktopBrowserRoundTrip(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var json=JsonMapper.builder().build();
+        var owner=jwt("go-desktop",ISSUER,AUD,Instant.now().plusSeconds(180),signingKey);
+        var ticket=json.readTree(api(owner,"devices/pair-tickets","{}",200)).get("ticket").asString();
+        var builder=new ProcessBuilder(System.getenv("P3_WORKER"),"-local-test","-server","http://127.0.0.1:"+port,
+                "-browser","../web-studio/device-browser.mjs").redirectError(ProcessBuilder.Redirect.INHERIT);
+        builder.environment().put("XDG_CONFIG_HOME",dir.toString());
+        var process=builder.start();
+        try {
+            try (var pipe=process.getOutputStream()) {
+                pipe.write(("test\n"+ticket+"\nYES\n").getBytes(StandardCharsets.UTF_8));
+            }
+            var list = awaitDevice(owner,"devices","ONLINE");
+            String id=list.at("/0/id").asString();
+            api(owner,"devices/"+id+"/allow","{}",200);
+            api(owner,"recruitment",plan(id,"lost"),200);
+            var table=awaitDevice(owner,"recruitment","SUCCEEDED");
+            assertEquals(5,table.get("items").size());
+            String item="";
+            for(var row:table.get("items")) if ("m1".equals(row.get("externalId").asString())) item=row.get("id").asString();
+            String submit="recruitment/items/"+item+"/submit";
+            api(owner,submit,"{\"text\":\"first\"}",200);
+            var first=json.readTree(api(owner,"approvals",null,200)).get(0);
+            api(owner,submit,"{\"text\":\"updated\"}",200);
+            var approval=json.readTree(api(owner,"approvals",null,200)).get(0);
+            assertNotEquals(first.get("id"),approval.get("id"));
+            for(var row:java.util.List.of(first,approval)){
+                var decision=revisionRequest(owner,"approvals/"+row.get("id").asString()+"/decision",
+                        "{\"approved\":true,\"payloadHash\":\""+row.get("payloadHash").asString()+"\"}",row.get("version").asLong());
+                assertEquals(row==first?409:204,decision.statusCode(),decision.body());
+            }
+            // 共享测试库可能存在超过一批的历史事件，按真实轮询顺序推进到本次写命令入队。
+            for (int batch=0;batch<32;batch++) {
+                waits.deliver();
+                for(int i=0;i<32 && waits.resume();i++) { /* 每轮推进上限与生产调度一致。 */ }
+                if (json.readTree(api(owner,"recruitment",null,200)).get("commands").size()==2) break;
+            }
+            var finished=awaitDevice(owner,"recruitment","mock-"+item);
+            assertEquals("SUCCEEDED",finished.at("/commands/0/state").asString());
+            try(var files=java.nio.file.Files.walk(dir)){
+                assertEquals(1,files.filter(f->f.getFileName().toString().startsWith("receipt-")).count());
+            }
+            api(owner,"devices/"+id+"/revoke","{}",200);
+        } finally { process.destroyForcibly(); }
+    }
+
+    private tools.jackson.databind.JsonNode awaitDevice(String owner,String path,String value) throws Exception {
+        String last="";
+        for(int i=0;i<100;i++){
+            last=api(owner,path,null,200);
+            if(last.contains(value)) return JsonMapper.builder().build().readTree(last);
+            Thread.sleep(200);
+        }
+        throw new AssertionError(value+" missing: "+last);
+    }
+
+    @Autowired cc.guyimaple.project.babata.device.domain.repository.RecruitmentPlanRepository recruitmentPlans;
+    @Autowired cc.guyimaple.project.babata.device.domain.repository.DeviceCommandRepository deviceCommands;
+    @Autowired cc.guyimaple.project.babata.device.service.RecruitmentService recruitment;
+
+    @Test
+    void scheduledSearchHonoursPauseDailyLimitAndRevocation() throws Exception {
+        var json = JsonMapper.builder().build();
+        var owner = jwt("limits", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var ticket = json.readTree(api(owner,"devices/pair-tickets","{}",200)).get("ticket").asString();
+        var cred = devices.link(ticket,"limited");
+        long id = Long.parseLong(cred.get("deviceId").toString());
+        devices.receive("local",id,"HELLO",java.util.Map.of("access",cred.get("access"),
+                "capabilities",java.util.List.of("browser.recruitment.mock@1")));
+        api(owner,"devices/"+id+"/allow","{}",200);
+        var cfg = plan(""+id,"normal").replace("\"limit\":\"20\"","\"limit\":\"1\"")
+                .replace("\"minutes\":\"0\"","\"minutes\":\"15\"").replace("confirm","draft");
+        var task = json.readTree(api(owner,"recruitment",cfg,200)).get("taskId").asString();
+        var command = new java.util.HashMap<>(devices.poll("local",id));
+        devices.receive("local",id,"COMMAND_ACK",command);
+        command.put("status","SUCCEEDED");
+        command.put("records",java.util.List.of(
+                java.util.Map.of("id","j1","body","上海 Java 混合 35K","thread","hr1"),
+                java.util.Map.of("id","j2","body","上海 Java 混合 30K","thread","hr2")));
+        devices.receive("local",id,"COMMAND_RESULT",command);
+        var dash = json.readTree(api(owner,"recruitment",null,200));
+        assertEquals(1,dash.get("items").size());
+        String item = dash.at("/items/0/id").asString();
+        api(owner,"recruitment/items/"+item+"/submit","{\"text\":\"draft only\"}",409);
+        String base = "recruitment/"+task+"/";
+        api(owner,base+"search","{}",409);
+        api(owner,base+"pause","{}",200);
+        var account = accounts.findByIssuerAndOidcSubject(ISSUER,"limits").orElseThrow().getId();
+        var row = recruitmentPlans.findByOwnerIdOrderByIdDesc(account).getFirst();
+        row.setNextAt(Instant.EPOCH);
+        row.setQuotaDate("2000-01-01");
+        recruitmentPlans.saveAndFlush(row);
+        recruitment.tick();
+        assertTrue(devices.poll("local",id).isEmpty());
+        api(owner,base+"resume","{}",200);
+        row = recruitmentPlans.findById(row.getId()).orElseThrow();
+        row.setNextAt(Instant.EPOCH);
+        recruitmentPlans.saveAndFlush(row);
+        recruitment.tick();
+        var second = devices.poll("local",id);
+        assertEquals("scan",second.get("action"));
+        devices.receive("local",id,"COMMAND_ACK",second);
+        var progress = new java.util.HashMap<>(second);
+        progress.put("status","TAKEOVER");
+        devices.receive("local",id,"COMMAND_PROGRESS",progress);
+        api(owner,"devices/"+id+"/revoke","{}",200);
+        devices.expire();
+        assertEquals("CANCELLED",json.readTree(api(owner,"recruitment",null,200)).at("/commands/0/state").asString());
+        api(owner,base+"search","{}",409);
+    }
+
+    @Autowired cc.guyimaple.project.babata.device.domain.repository.PairTicketRepository pairTickets;
+
+    @Test
+    void pairTicketIsSingleUseAndExpires() throws Exception {
+        var json = JsonMapper.builder().build();
+        var user = jwt("pair-race",ISSUER,AUD,Instant.now().plusSeconds(120),signingKey);
+        String secret = json.readTree(api(user,"devices/pair-tickets","{}",200)).get("ticket").asString();
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.Callable<Boolean> attempt = () -> {
+            gate.await();
+            try {
+                devices.link(secret,"test");
+                return true;
+            } catch (cc.guyimaple.project.babata.domain.task.TaskConflict used) {
+                return false;
+            }
+        };
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = pool.submit(attempt);
+            var b = pool.submit(attempt);
+            gate.countDown();
+            assertNotEquals(a.get(),b.get());
+        }
+        String expired = json.readTree(api(user,"devices/pair-tickets","{}",200)).get("ticket").asString();
+        var hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(expired.getBytes(StandardCharsets.US_ASCII)));
+        transactions.executeWithoutResult(status -> pairTickets.findLockedByDigest(hash).orElseThrow().setExpiresAt(Instant.EPOCH));
+        assertThrows(cc.guyimaple.project.babata.domain.task.TaskConflict.class,()->devices.link(expired,"test"));
+    }
+
     private static String baseUrl() {
         return "http://127.0.0.1:" + keys.getAddress().getPort() + "/v1";
     }
@@ -1318,14 +1536,15 @@ class SecurityIntegrationTest {
                 .header("Authorization", "Bearer " + token);
         if (key != null) request.header("Idempotency-Key", key);
         if (body != null) request.header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body));
+                .method(path.matches("model-(providers|profiles)/[0-9]+") ? "PUT" : "POST",
+                        HttpRequest.BodyPublishers.ofString(body));
         try (var client = HttpClient.newHttpClient()) {
             var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(expected, response.statusCode(), response.body());
             if (expected >= 400) assertError(response, expected);
             assertFalse(response.body().contains("test-only-secret"));
             assertFalse(response.body().contains("private upstream error"));
-            assertFalse(response.body().contains("secretRef"));
+            assertFalse(response.body().contains("\"apiKey\""));
             return response.body();
         }
     }
@@ -1337,10 +1556,16 @@ class SecurityIntegrationTest {
         var other = jwt("different", ISSUER, AUD, expires, signingKey);
         var json = JsonMapper.builder().build();
         String provider = """
-                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
                 """.formatted(baseUrl());
         api(owner, "model-providers", provider.replace(baseUrl(), "https://not-allowed.example"), 400);
+        api(owner, "model-providers", provider.replace("test-only-secret", ""), 400);
         var created = api(owner, "model-providers", provider, 201);
+        var providerId = Long.valueOf(json.readTree(created).get("id").asString());
+        var ciphertext = providers.findById(providerId).orElseThrow().getApiKeyCiphertext();
+        assertNotNull(ciphertext);
+        assertFalse(ciphertext.contains("test-only-secret"));
+        assertFalse(created.contains(ciphertext));
         api(owner, "model-providers", provider, 409);
         assertEquals("[]", api(other, "model-providers", null, 200));
         String profile = """
@@ -1352,11 +1577,18 @@ class SecurityIntegrationTest {
         String id = json.readTree(saved).get("id").asString();
         assertTrue(api(owner, "model-profiles", null, 200).contains(id));
         assertEquals("[]", api(other, "model-profiles", null, 200));
-        String test = "model-profiles/" + id + "/test";
+        String providerPath = "model-providers/" + json.readTree(created).get("id").asString();
+        String profilePath = "model-profiles/" + id;
+        api(other, providerPath, provider, 404);
+        api(other, profilePath, profile, 404);
+        api(owner, providerPath, provider.replace("test-only-secret", "").replace("demo", "updated"), 200);
+        assertEquals(ciphertext, providers.findById(providerId).orElseThrow().getApiKeyCiphertext());
+        assertTrue(api(owner, profilePath, profile.replace("demo", "changed"), 200).contains("changed"));
+        String test = profilePath + "/test";
         api(other, test, "{}", 404);
-        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret", "incorrect");
         assertEquals("{\"ok\":true}", api(owner, test, "{}", 200, "retry-model"));
         assertEquals("{\"ok\":true}", api(owner, test, "{}", 200, "retry-model"));
+        api(owner, providerPath, provider.replace("test-only-secret", "incorrect"), 200);
         assertTrue(api(owner, test, "{}", 502).contains("BAD_GATEWAY"));
     }
 
@@ -1419,7 +1651,7 @@ class SecurityIntegrationTest {
         var bob = jwt("agent-other", ISSUER, AUD, expiry, signingKey);
         var json = JsonMapper.builder().build();
         var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
                 """.formatted(baseUrl()), 201));
         var model = json.readTree(api(alice, "model-profiles", """
                 {"providerId":"%s","name":"chat","modelName":"demo"}
@@ -1470,7 +1702,6 @@ class SecurityIntegrationTest {
         assertThrows(DataIntegrityViolationException.class, () -> snapshots.saveAndFlush(snapshot));
         var ownerId = Long.valueOf(json.readTree(me(alice).body()).get("ownerId").asString());
         var ref = new AgentVersionRef(ownerId, Long.valueOf(id), Long.valueOf(v1));
-        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
         try {
             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(alice), java.util.List.of()));
             var handle = assertInstanceOf(ChatAgentHandle.class, registry.resolve(ref));
@@ -1525,7 +1756,7 @@ class SecurityIntegrationTest {
         var bob = jwt("stream-foreign", ISSUER, AUD, expires, signingKey);
         var json = JsonMapper.builder().build();
         var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
                 """.formatted(baseUrl()), 201));
         var model = json.readTree(api(alice, "model-profiles", """
                 {"providerId":"%s","name":"chat","modelName":"demo"}
@@ -1536,7 +1767,6 @@ class SecurityIntegrationTest {
                 """.formatted(model.get("id").asString());
         assertEquals(200, change(alice, id + "/draft", 0, draft).statusCode());
         assertEquals(201, change(alice, id + "/publish", 1, null).statusCode());
-        when(secrets.resolve(new SecretRef("CHAT"))).thenReturn("test-only-secret");
         try (var client = HttpClient.newHttpClient()) {
             var streamTest = HttpRequest.newBuilder(streamRequest(alice, id, "stream-case"), (k, v) -> true)
                     .header("Idempotency-Key", "stream-retry").build();
@@ -1599,6 +1829,7 @@ class SecurityIntegrationTest {
                         "--spring.datasource.username=" + DB.getUsername(), "--spring.datasource.password=" + DB.getPassword(),
                         "--babata.oidc.issuer=" + ISSUER, "--babata.oidc.audience=" + AUD,
                         "--babata.oidc.jwks=http://127.0.0.1:" + keys.getAddress().getPort() + "/keys",
+                        "--babata.models.encryption-key=" + ConversationTestConfiguration.KEY,
                         "--babata.models.allowed-base-urls=" + baseUrl());
     }
 
@@ -1610,7 +1841,7 @@ class SecurityIntegrationTest {
         var bob = jwt("conversation-foreign", ISSUER, AUD, expiry, signingKey);
         var json = JsonMapper.builder().build();
         var provider = json.readTree(api(alice, "model-providers", """
-                {"name":"demo","baseUrl":"%s","secretRef":"CHAT"}
+                {"name":"demo","baseUrl":"%s","apiKey":"test-only-secret"}
                 """.formatted(baseUrl()), 201));
         var model = json.readTree(api(alice, "model-profiles", """
                 {"providerId":"%s","name":"chat","modelName":"demo"}

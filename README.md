@@ -36,7 +36,7 @@ pnpm dev
 
 - 登录使用 `babata-web` 授权码与 PKCE。令牌保存在内存中。刷新时按当前标签页的登录标记重新检查单点登录。
 - Vite 将 `/api` 代理给 `http://127.0.0.1:8080`。如需调整，在前端运行配置中设置 `BABATA_API_URL`。认证地址可通过 `web-studio/.env.local` 中的 `VITE_OIDC_ISSUER` 修改，需与后端 issuer 一致。生产部署需将 `/api` 反向代理到后端，并关闭 SSE 响应缓冲。
-- 在「模型管理」添加提供商，复制页面生成的变量名，在后端 IDEA 运行配置的环境变量中为它设置 API Key，重启后端。前端只填写别名，切勿把密钥放入 VITE_ 变量。在模型配置中填写模型 ID 后测试连接，调用真实模型可能计费。
+- 在「模型管理」添加提供商，直接输入 API Key，保存后立即生效。提供商和模型均可点击「编辑」修改。在模型配置中填写模型 ID 后测试连接，调用真实模型可能计费。
 - 可在「工具与授权」直接试用当前时间和网络搜索。进入「Agent 工作室」创建助手，选择模型、填写系统指令、按需勾选工具并发布。在「调试」中测试版本，或开始对话。会话顶部的 Token 按钮展示输入、输出和完成轮次，切换版本只影响新会话。
 
 在 `web-studio` 下执行 `pnpm test` 运行事件流测试，`pnpm build` 执行类型检查并构建到 `dist/`。
@@ -62,7 +62,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 `pnpm exec playwright install chromium` 安装浏览器。`pnpm e2e` 会单独构建到 `dist-e2e/`，启动 15173 预览和 18999 模拟模型，并写入测试账户数据。运行前需准备独立的测试环境。
 
 1. 在 18180 的测试 Keycloak 导入开发 realm，将回调和 Web Origin 端口改为 15173，创建 `studio` 用户，将其密码通过环境变量 `STUDIO_TEST_PASSWORD` 提供给 Playwright。
-2. 在 18089 启动使用测试数据库的后端，设置 `BABATA_OIDC_ISSUER=http://127.0.0.1:18180/realms/babata` 和 `BABATA_MODEL_BASE_URLS=http://127.0.0.1:18999/v1`。按测试账户的 ownerId 设置别名 CHAT 对应的后端密钥变量，模拟服务使用固定测试值 `test-only`。
+2. 在 18089 启动使用测试数据库的后端，设置 `BABATA_OIDC_ISSUER=http://127.0.0.1:18180/realms/babata` 和 `BABATA_MODEL_BASE_URLS=http://127.0.0.1:18999/v1`。按下文配置独立测试主密钥，测试脚本提交模拟 API Key。
 3. 执行 `pnpm e2e`，可在 `test-results/` 查看登录、工作台、会话及手机布局截图。手工环境跳过依赖故障注入的任务场景，完整验收使用上面的 `StudioE2eIT`。
 
 ## 认证和授权
@@ -72,7 +72,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 前端客户端 babata-web 使用授权码与 PKCE S256，开发回调位于 http://127.0.0.1:5173/。API 只接受 Bearer 访问令牌，默认 audience 为 babata-api。
 - 可通过 BABATA_OIDC_ISSUER、BABATA_OIDC_JWKS、BABATA_OIDC_AUDIENCE 修改配置。默认 issuer 为 http://127.0.0.1:18080/realms/babata。改变端口时需要同步调整 issuer。
 - GET /api/v1/me 返回当前账户的 ownerId。未登录返回 401。服务端按 issuer 与 sub 绑定 Long 类型的账户 ID，不接受请求指定账户。
-- 环境密钥名称由 BABATA_SECRET_、十进制账户 ID、下划线和大写别名拼成。解析器仅查当前账户的命名空间。
+- 首次使用模型管理前，用 `openssl rand -base64 32` 生成一次主密钥，写入受限的外部 Spring 配置文件中的 `babata.models.encryption-key`。所有实例和重启后使用同一值，单独备份，勿提交到仓库或存入数据库。缺少主密钥时无法保存或解密 API Key。
 - 时间查询与网络搜索免授权。其他只读授权按账户、作用域、资源、来源和数据范围精确匹配。默认需要审批，当前只允许显式 READ_ONLY 且未过期、未撤销、有余额的授权。工具实际接入见 CAP-01。
 
 ## HTTP 接口约定
@@ -203,13 +203,44 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 
 204 表示请求已处理，不能据此推断外部操作已撤回。Liquibase 009 至 011 创建任务、执行记录、框架检查点和预算表。运行 `mvn -pl application -am verify`，集成测试会使用临时 PostgreSQL 验证空库、旧库升级、并发触发、跨实例重放、快照保护与账户隔离。
 
+## P3 电脑接入与求职模拟
+
+参阅[设备协议、状态表和演示步骤](docs/device/README.md)。仅使用本地模拟招聘站与合成简历。不要输入个人简历、密码或真实收件人信息。
+
+在 Linux 上安装 Go 1.22.2 及以上版本、Node 24、工作台依赖和 Playwright Chromium。客户端需要活动且未锁定的登录会话、systemd-logind 及 Secret Service 系统凭据库。Linux 下缺少图形显示时自动使用无头 Chromium，也可加 `-headless` 强制启用。普通搜索和模拟发送保留配对与授权检查。人工接管需要从图形桌面终端启动，并且不能使用 `-headless`。按上述步骤启动工作台及后端后，从仓库根目录运行以下命令。
+
+```bash
+(cd web-studio && pnpm exec playwright install chromium)
+cd clients/desktop-worker
+go build .
+./desktop-worker -server http://127.0.0.1:8080
+```
+
+在设备中心生成配对码，在终端依次输入设备名、配对码和 YES。已配对客户端重新启动时从系统凭据库刷新，使用 `-pair` 可重新配对。本机执行日志和模拟回执位于用户配置目录下的 `babata` 子目录。远程连接必须使用 HTTPS 和 WSS，反向代理需支持 Upgrade 并禁用敏感正文日志。
+
+设备中心授权后，从「任务中心 → 求职模拟」开始搜索。默认只生成草稿。选择逐次审批时可核对模拟申请或回复，实际动作只发生在本机浏览器。需要确认的页面在本机处理，不能确认时可取消运行。
+
+### 隔离验证
+
+使用 JDK 21、Docker、Go、Node、已安装的工作台依赖和 Playwright 浏览器。从仓库根目录执行以下命令。自动化测试的 `-local-test` 仅限回环地址，使用临时凭据与无头浏览器。可用 `STUDIO_CHROMIUM` 指定 Chromium 可执行文件。
+
+```bash
+(cd clients/desktop-worker && go vet ./... && go test -race ./... && go build .)
+export P3_WORKER="$PWD/clients/desktop-worker/desktop-worker"
+mvn verify
+mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTests=false
+(cd web-studio && npm test && node --test tests/device-browser.mjs && npm run build)
+```
+
+未设置 `P3_WORKER` 时会跳过依赖真实 Go 进程的测试。详细验收结果见 [P3 执行记录](tasks.md#p3-执行记录)。
+
 ## 模型和工具 API
 
 以下接口均以 `/api/v1` 开头，使用当前账户的 Bearer 访问令牌。首次启动由 Liquibase 在空库中建表。实体主键由 Yitter 生成，数据库使用 BIGINT，接口用十进制字符串传递 ID，以免浏览器丢失精度。调试和会话的 runId 保留 UUID，持久任务的 runId 使用十进制字符串。
 
-1. 使用 `GET /me` 查看 ownerId。按上述规则设置 CHAT 别名对应的环境变量，重启应用让新变量生效。
-2. `POST /model-providers` 提交 `{"name":"openai","baseUrl":"https://api.openai.com/v1","secretRef":"CHAT"}`。默认允许 OpenAI 和 DeepSeek，BABATA_MODEL_BASE_URLS 可覆盖为逗号分隔的完整地址。只允许 HTTPS，回环地址可用 HTTP。
-3. `POST /model-profiles` 提交 `{"providerId":"101","name":"assistant","modelName":"模型名称","timeoutSeconds":30}`。temperature 和 maxTokens 可省略。两个资源均可用 GET 列表查询，page 从 1 开始，size 默认 20，最大 100。
+1. 按上文配置后端主密钥。提供商 API Key 使用 AES-256-GCM 加密入库，与账户和服务地址绑定，响应仅通过 `apiKeyConfigured` 标识是否已填写。历史别名不能转换成密钥，升级后需编辑原提供商补录。
+2. `POST /model-providers` 提交 `{"name":"openai","baseUrl":"https://api.openai.com/v1","apiKey":"<API Key>"}`。默认允许 OpenAI 和 DeepSeek，BABATA_MODEL_BASE_URLS 可覆盖为逗号分隔的完整地址。只允许 HTTPS，回环地址可用 HTTP。
+3. `POST /model-profiles` 提交 `{"providerId":"101","name":"assistant","modelName":"模型名称","timeoutSeconds":30}`。temperature 和 maxTokens 可省略。两个资源均可用 GET 列表查询。使用 `PUT /model-providers/{id}` 和 `PUT /model-profiles/{id}` 提交同结构的完整配置进行编辑。服务地址不变时，省略或留空 apiKey 会保留原密钥。
 4. `POST /model-profiles/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
 5. `GET /capabilities` 返回内置工具和有效授权。内置工具的 `grantId` 为空。所有 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史版本里的模拟天气引用在读取时忽略。
 6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`，无需传 grantId。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。

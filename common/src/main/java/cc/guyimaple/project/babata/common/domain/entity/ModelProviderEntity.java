@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
-/** 映射 model_provider 表，保存模型提供方及密钥别名。 */
+/** 映射 model_provider 表，保存模型提供方及加密凭据。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity
@@ -17,9 +17,12 @@ public class ModelProviderEntity extends SuperEntity {
 
     private String baseUrl;
 
-    private String secretRef;
+    @lombok.ToString.Exclude
+    @Column(columnDefinition = "text")
+    private String apiKeyCiphertext;
 
     private boolean enabled = true;
 
+    @Version
     private long version;
 }

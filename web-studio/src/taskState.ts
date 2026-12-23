@@ -2,6 +2,8 @@ import { EventSourceParserStream } from 'eventsource-parser/stream'
 
 export const terminal = (state?: string) => ['FAILED', 'SUCCEEDED', 'CANCELLED'].includes(state || '')
 export const labels: Record<string, string> = {
+  REVIEW: '待人工复核', DEVICE: '等待设备', SENT: '已投递', ACKED: '设备已接收', TAKEOVER: '请在电脑上接管', UNKNOWN_EFFECT: '等待核对回执',
+  UNCONFIRMED: '结果未确认', DRAFT: '草稿', SKIPPED: '已跳过', ONLINE: '在线', OFFLINE: '离线', REVOKED: '已撤销',
   ACTIVE: '已启用', PAUSED: '已暂停', QUEUED: '排队中', RUNNING: '运行中', FAILED: '失败',
   SUCCEEDED: '已完成', WAITING_USER: '等待审批', WAITING_EVENT: '等待事件', RETRY_WAIT: '等待重试',
   CANCEL_REQUESTED: '取消中', CANCELLED: '已取消', BLOCKED: '等待前序步骤', NOT_SELECTED: '未选分支',

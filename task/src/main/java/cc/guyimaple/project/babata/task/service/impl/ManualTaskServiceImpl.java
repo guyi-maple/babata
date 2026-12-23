@@ -357,6 +357,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                 run.getTokenBudget(), run.getReservedTokens(), run.getUsedTokens(), run.getDeadline(),
                 run.getPlanVersion(), (String) snapshot.getOrDefault("kind", "agent"),
                 (String) snapshot.get("agentVersionId"), write,
-                run.getState() == ExecutionState.FAILED && !write && run.getGraphReady() == null);
+                run.getState() == ExecutionState.FAILED && !write && !"device".equals(snapshot.get("kind")) && run.getGraphReady() == null);
     }
 }
