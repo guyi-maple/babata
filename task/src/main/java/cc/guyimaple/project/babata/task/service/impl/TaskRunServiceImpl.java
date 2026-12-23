@@ -22,7 +22,7 @@ public class TaskRunServiceImpl implements TaskRunService {
     public void cancel(long ownerId, long runId) {
         // 与领取和结果提交保持相同的加锁顺序，读取最新运行状态后再决定取消方式。
         var wait = waits.findLockedByOwnerIdAndRunIdAndPhaseIn(ownerId, runId,
-                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE"));
+                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE", "FLOWGRAM"));
         // 图推进可能插入新节点，锁定运行后再枚举所有分支。
         var run = runs.findLockedByOwnerIdAndId(ownerId, runId).orElseThrow();
         var locked = steps.findLockedByOwnerIdAndRunIdOrderById(ownerId, runId);

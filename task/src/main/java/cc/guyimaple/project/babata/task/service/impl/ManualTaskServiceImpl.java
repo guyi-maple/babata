@@ -259,7 +259,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var owner = owners.currentId();
         var old = runs.findByOwnerIdAndId(owner, runId).orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, old.getTaskId()).orElseThrow();
-        if (old.getGraphReady() != null || old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
+        if ("flowgram".equals(old.getVersionSnapshot().get("kind")) || old.getGraphReady() != null || old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
             throw new TaskConflict();
         var original = steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(
                 owner, runId, old.getPlanVersion(), "main").orElseThrow();

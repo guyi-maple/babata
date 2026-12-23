@@ -21,7 +21,8 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
             WITH active AS MATERIALIZED (
                 SELECT s.owner_id, r.task_id, COALESCE(s.input #>> '{model,profileId}', r.version_snapshot #>> '{model,profileId}') AS model
                 FROM task_step s JOIN task_run r ON r.id = s.run_id
-                WHERE s.status IN ('RUNNING','CANCEL_REQUESTED') AND s.lease_until > statement_timestamp()
+                WHERE (s.status IN ('RUNNING','CANCEL_REQUESTED') OR s.lease_owner = 'flowgram')
+                  AND s.lease_until > statement_timestamp()
             ), picked AS (
                 SELECT s.id FROM task_step s
                 JOIN task_run r ON r.id = s.run_id AND r.owner_id = s.owner_id
@@ -120,4 +121,11 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
             ORDER BY s.due_at,s.id LIMIT 1 FOR UPDATE OF r,s SKIP LOCKED
             """, nativeQuery = true)
     Optional<TaskStepEntity> nextRender(@Param("refs") java.util.Set<String> refs);
+
+    /** 在调度门锁内读取未过期的执行租约，用于核对全局及账户并发。 */
+    List<TaskStepEntity> findByLeaseUntilAfter(java.time.Instant now);
+
+    /** 按到期时间定位已批准的外部任务及待送达的取消命令，领取时再按运行加锁复核。 */
+    Optional<TaskStepEntity> findFirstByExecutorRefAndReasonInAndDueAtLessThanEqualOrderByDueAtAscIdAsc(
+            String executor, List<String> reasons, java.time.Instant now);
 }

@@ -338,6 +338,8 @@ ASR 接口按最多五分钟的窗口 POST `audio/wav`，使用资产 ID 与分�
 
 ## P5 智能编排与创作
 
+FlowGram 原生画布的保存、审批和持久运行见[后端接入说明](docs/flowgram.md)。
+
 ### 运行演示
 
 在 Linux 安装 Python 3.11、带 libx264 的 FFmpeg 和 ffprobe。为后端和 Worker 准备同一私有目录，目录须持久化，禁止通过 Web 静态资源直接暴露。在仓库根目录执行以下命令。

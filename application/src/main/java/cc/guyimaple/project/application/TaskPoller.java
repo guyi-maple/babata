@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 @RequiredArgsConstructor
 final class TaskPoller {
     private final cc.guyimaple.project.babata.domain.task.service.RenderService renders;
+    private final cc.guyimaple.project.babata.domain.task.service.FlowGramService flowGram;
     private final StepWorker worker;
     private final cc.guyimaple.project.babata.orchestration.service.GraphService graphs;
 
@@ -25,6 +26,11 @@ final class TaskPoller {
             boolean resumed = waits.resume();
             if (!graphs.advance() && !resumed) break;
         }
+    }
+
+    @Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")
+    void pollFlowGram() {
+        flowGram.poll();
     }
 
     @Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")

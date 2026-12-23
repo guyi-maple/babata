@@ -36,6 +36,7 @@ import static cc.guyimaple.project.babata.orchestration.PlanCompiler.*;
 @Transactional
 public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     private final OwnerContext owners;
+    private final FlowGramSubmission flowGram;
     private final PlanDefinitionRepository definitions;
     private final PlanVersionRepository versions;
     private final TaskRepository tasks;
@@ -103,7 +104,14 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     @Override
     public Map<String, Object> publish(String kind, long id, long version) {
         var def = locked(kind, id, version);
-        var nodes = resolve(def.getOwnerId(), id, kind, def.getBody(), null);
+        // 原生画布版本只冻结文档，禁止借发布创建工具授权或进入持久 DAG 调度器。
+        List<Map<String, Object>> nodes;
+        if ("workflows".equals(kind) && Integer.valueOf(2).equals(def.getBody().get("schemaVersion"))) {
+            FlowGramDocument.validate(def.getBody());
+            nodes = List.of();
+        } else {
+            nodes = resolve(def.getOwnerId(), id, kind, def.getBody(), null);
+        }
         var row = new PlanVersionEntity();
         row.setOwnerId(def.getOwnerId());
         row.setDefinitionId(id);
@@ -152,23 +160,30 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     /** 锁定定义与任务，先重放幂等键，再校验长期任务、输入和执行额度。 */
     @Override
     public long invoke(String kind, long id, String key, Map<String, Object> input) {
-        if (key.isBlank() || key.length() > 128 || input.size() > 64 || input.values().stream()
-                .anyMatch(v -> !(v instanceof String s) || s.isBlank() || s.length() > 32000 || s.indexOf(0) >= 0))
-            throw new IllegalArgumentException();
+        if (key.isBlank() || key.length() > 128) throw new IllegalArgumentException();
         var owner = owners.currentId();
         var def = definitions.findLockedByOwnerIdAndKindAndId(owner, kind, id).orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, def.getTaskId()).orElseThrow();
-        var hash = digest(input);
         var previous = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, task.getId(), "PLAN:" + key);
-        if (previous.isPresent()) {
-            if (!hash.equals(previous.get().getRequestHash())) throw new TaskConflict();
+        // 先按幂等键定位首次提交的修订号，重新发布不能改变同一请求的执行图。
+        if (previous.isPresent() && !"flowgram".equals(previous.get().getVersionSnapshot().get("kind"))) {
+            if (!digest(input).equals(previous.get().getRequestHash())) throw new TaskConflict();
             return previous.get().getId();
         }
-        if (def.getPublished() == 0 || task.getState() != TaskState.ACTIVE ||
+        var revision = previous.map(r -> Math.toIntExact(r.getPlanVersion())).orElse(def.getPublished());
+        if (revision == 0) throw new TaskConflict();
+        var version = versions.findByOwnerIdAndDefinitionIdAndRevision(owner, id, revision).orElseThrow();
+        if ("workflows".equals(kind) && Integer.valueOf(2).equals(version.getBody().get("schemaVersion"))) {
+            return flowGram.submit(task, version, key, input, previous).getId();
+        }
+        if (input.size() > 64 || input.values().stream()
+                .anyMatch(v -> !(v instanceof String s) || s.isBlank() || s.length() > 32000 || s.indexOf(0) >= 0))
+            throw new IllegalArgumentException();
+        var hash = digest(input);
+        if (task.getState() != TaskState.ACTIVE ||
                 runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner, task.getId(), Set.of(
                         ExecutionState.SUCCEEDED, ExecutionState.CANCELLED, ExecutionState.FAILED)).isPresent())
             throw new TaskConflict();
-        var version = versions.findByOwnerIdAndDefinitionIdAndRevision(owner, id, def.getPublished()).orElseThrow();
         boolean team = "teams".equals(kind);
         if (team && !input.keySet().equals(Set.of("text"))) throw new IllegalArgumentException();
         var plan = resolve(owner, id, kind, version.getBody(), team ? (String) input.get("text") : null);

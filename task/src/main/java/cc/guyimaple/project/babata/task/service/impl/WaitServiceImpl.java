@@ -230,7 +230,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
         if (adapter.isPresent()) {
             // 设备写入异步返回，不能用模拟回执代替执行结果。
             adapter.get().enqueue(wait);
-            move(wait, run, step, WAITING_EVENT, "DEVICE");
+            move(wait, run, step, WAITING_EVENT, adapter.get().pendingPhase());
             return;
         }
         var mode = (String) policy.get("mode");

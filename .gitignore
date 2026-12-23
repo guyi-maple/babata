@@ -48,3 +48,4 @@ web-studio/playwright-report/
 web-studio/.env*.local
 web-studio/dist-e2e/
 clients/desktop-worker/desktop-worker
+deploy/flowgram/node_modules/

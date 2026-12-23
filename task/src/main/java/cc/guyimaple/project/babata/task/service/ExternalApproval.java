@@ -4,6 +4,11 @@ import cc.guyimaple.project.babata.task.domain.entity.TaskWaitEntity;
 
 /** 外部执行通道复用同一审批中心，消费批准时仅登记命令。 */
 public interface ExternalApproval {
+    /** 返回命令入队后的等待阶段，已有设备通道沿用原阶段名称。 */
+    default String pendingPhase() {
+        return "DEVICE";
+    }
+
     /** 判断是否处理此能力版本。 */
     boolean supports(String kind);
 

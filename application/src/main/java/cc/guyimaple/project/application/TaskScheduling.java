@@ -26,7 +26,7 @@ class TaskScheduling {
     org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler taskScheduler() {
         // 模型工作线程可能长时间等待网络，定时触发和订阅必须仍可推进。
         var scheduler = new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(2);
+        scheduler.setPoolSize(3);
         return scheduler;
     }
 
@@ -51,8 +51,9 @@ class TaskScheduling {
 
     @Bean
     @ConditionalOnProperty(name = "babata.tasks.enabled", matchIfMissing = true)
-    TaskPoller taskPoller(cc.guyimaple.project.babata.domain.task.service.RenderService renders, StepWorker worker, TaskMaintenance timers, WaitService waits, Clock clock,
+    TaskPoller taskPoller(cc.guyimaple.project.babata.domain.task.service.FlowGramService flowGram,
+                          cc.guyimaple.project.babata.domain.task.service.RenderService renders, StepWorker worker, TaskMaintenance timers, WaitService waits, Clock clock,
                           cc.guyimaple.project.babata.orchestration.service.GraphService graphs) {
-        return new TaskPoller(renders, worker, graphs, timers, waits, clock);
+        return new TaskPoller(renders, flowGram, worker, graphs, timers, waits, clock);
     }
 }
