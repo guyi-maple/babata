@@ -2,7 +2,7 @@
 
 - 版本：v1.2（主 Agent 自主编排与持久任务）
 - 日期：2026-12-24
-- 基线：当前工作区，含设备连接器迁移 026。实现和验收分别记录在[开发计划](../tasks.md)和[版本矩阵](version-matrix.md)。
+- 基线：当前工作区，含设备连接器迁移 026 和任务提案迁移 027。实现和验收分别记录在[开发计划](../tasks.md)和[版本矩阵](version-matrix.md)。
 
 本文描述目标架构。§1.1 列出实现边界，§18 列出后续交付顺序。协议、伪代码、数据表和接口为设计契约，实际入口与运行方式见对应模块及 [README](../README.md)。
 
@@ -17,6 +17,7 @@
 |当前入口|已具备的基础|待补齐|
 |---|---|---|
 |conversation 会话与消息流|创建会话时指定 Agent 或 Agent 连接器，保存轮次和用量|默认 Babata，从对话追踪提案、任务及成果|
+|B1 任务规划|已支持单步提案草稿、修订、回执持久化及按账户检索候选|通过 SDK 在提交事务中创建任务，接入默认对话与结果卡片|
 |ManualTaskServiceImpl|单步 Agent 或连接器任务，手动、Cron、暂停、启用及运行快照|从提案创建任务并统一管理触发和版本|
 |PlanServiceImpl、PlanCompiler、FlowGram|创建流程时关联 Task，可发布版本、启动图、查看运行树；已有运行内动态计划|把目标编译为可重复触发的流程，复用同一个 Task|
 |设备与 Agent 连接器|设备启停、本地 ACP 工具绑定和文本交互，详见 §10.6|选择执行目标，验证工作区、写权限和修改结果|
@@ -737,7 +738,7 @@ Artifact：id、owner_id、run_id、type、mime_type、filename、object_key、s
 
 ## 13. 数据库逻辑设计
 
-B1–B2 新增的逻辑记录由 task 管理，具体表名与迁移号在实施时确定。
+B1–B2 的记录由 task 管理。B1-01 已通过迁移 027 将当前草稿和提交回执保存在 task_proposal；任务修订与跨轮进度仍属 B2。
 
 |记录|关键约束|
 |---|---|
@@ -816,7 +817,9 @@ B1–B2 新增的逻辑记录由 task 管理，具体表名与迁移号在实施
 |GET/POST /workflows|工作流定义|
 |POST /workflows/{id}/validate|校验 DSL|
 |POST /workflows/{id}/publish|发布版本|
-|GET /capabilities|查询已许可能力|
+|GET /capabilities|查询内置工具|
+|GET /capabilities/search|按账户检索候选，包含不可用原因与权限要求，详见 [ADR 010](version-matrix.md#adr-010-任务提案与只读能力目录)|
+|GET /task-proposals/{id}|读取所属账户的提案和可选提交回执|
 |GET/POST /connectors/models|获取可用模型提供器列表或一次创建模型实例|
 |PUT /connectors/models/{id}|更新模型配置并生成新版本|
 |POST /connectors/models/{id}/test|测试指定实例，可能产生模型费用|

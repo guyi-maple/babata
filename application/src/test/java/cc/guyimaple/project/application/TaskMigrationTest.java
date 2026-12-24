@@ -2,6 +2,7 @@ package cc.guyimaple.project.application;
 
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
+import cc.guyimaple.project.babata.task.domain.entity.TaskProposalEntity;
 import cc.guyimaple.project.agent.domain.entity.AgentDraftEntity;
 import cc.guyimaple.project.agent.domain.entity.AgentConnectorEntity;
 import cc.guyimaple.project.babata.conversation.domain.entity.ConversationEntity;
@@ -62,7 +63,7 @@ class TaskMigrationTest {
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }
             try (var factory = new PersistenceConfiguration("legacy-task")
-                    .managedClass(TaskRunEntity.class)
+                    .managedClass(TaskRunEntity.class).managedClass(TaskProposalEntity.class)
                     .managedClass(ModelConnectorEntity.class).managedClass(ModelRevisionEntity.class)
                     .managedClass(AgentVersionEntity.class)
                     .managedClass(AgentConnectorEntity.class).managedClass(ConversationEntity.class).managedClass(AgentDraftEntity.class)
@@ -73,6 +74,9 @@ class TaskMigrationTest {
                             "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy")
                     .createEntityManagerFactory()) {
                 var run = factory.callInTransaction(em -> em.find(TaskRunEntity.class, 301L));
+                // 027 只新增提案表，旧任务和运行不能被误认作来自对话的提交。
+                assertEquals(201L, run.getTaskId());
+                assertNull(factory.callInTransaction(em -> em.find(TaskProposalEntity.class, 201L)));
                 assertEquals(101L, run.getOwnerId());
                 assertEquals(ExecutionState.SUCCEEDED, run.getState());
                 assertEquals("mock@1", run.getVersionSnapshot().get("executor"));

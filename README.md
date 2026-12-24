@@ -127,6 +127,25 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 会话和手动任务使用 `agentConnectorId`，工作流和团队使用 `agent-connector:401@1`。旧版 `agentId` 与 `agent:101@202` 仍可使用。旧版手动任务在每次触发时选择当前发布版本。
 - 本地 ACP 需要服务进程接入设备网关。建议使用一体化应用，独立会话服务无法直接调用其他进程中的设备连接。本地工具没有可核验的模型 Token 用量，不能配置 Token 预算。
 
+## B1 提案与能力检索
+
+以下为任务服务及组合应用提供的已登录只读接口，路径包含 `/api/v1`。本阶段只保存提案和回执、检索候选。自然语言自动建任务及 SDK 接入见 [B1-03、B1-04](tasks.md#b1)。
+
+|请求|行为|
+|---|---|
+|`GET /api/v1/capabilities/search?q=codex&limit=10`|在本人候选的名称、用途、类型、引用、设备名和工具标识中匹配关键词，忽略大小写。q 可省略，最多 128 字符；limit 默认 10，允许 1–50。优先返回可用项，再按名称精确匹配与稳定引用排序|
+|`GET /api/v1/task-proposals/{id}`|查询本人的当前提案修订、来源、正文、摘要与可选回执。无权访问或不存在返回 404|
+
+目录返回内置只读工具、模型、已发布 Agent、设备工具和已绑定的本地 ACP。自动创建的 Agent 连接器仅展示当前发布版本，手动绑定可保留指定历史版本。设备工具通过 deviceId 区分同名操作，ACP 仅声明文本输入输出。候选的 requiredPermissions 是调用要求，实际执行仍需服务端复核。AVAILABLE 表示配置及本地状态允许尝试，不探测上游服务；DISABLED、OFFLINE、TOOL_MISSING、MISSING_CREDENTIAL 分别表示停用、离线、绑定工具已撤下或缺少模型凭据。
+
+任务内部使用 `TaskProposalService`。draft 接收可信来源和 ProposalContent，修订从 1 开始，revise 指定预期修订。待澄清字段填入 missing。完整草稿须有验收标准、执行引用和触发方式（IMMEDIATE、MANUAL、CRON 或 EVENT）。保存提案不会注册触发器。recordSubmission 须在任务创建事务中调用，成功后提案冻结。没有面向客户端的来源或回执写接口。
+
+运行专项回归（JDK 21 和 Docker）：
+
+```bash
+mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
 ## 持久任务与运行控制
 
 默认启用后台调度。启动应用后会自动领取数据库中已到期的单步 Agent 任务，并可能产生模型调用费用。仅需创建或查看任务时，可设置 `BABATA_TASKS_ENABLED=false` 关闭当前实例的轮询。

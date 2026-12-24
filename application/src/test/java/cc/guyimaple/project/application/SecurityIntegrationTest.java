@@ -51,6 +51,12 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Map;
+import java.util.List;
+import cc.guyimaple.project.babata.domain.task.ProposalContent;
+import cc.guyimaple.project.babata.domain.task.ProposalTrigger;
+import cc.guyimaple.project.babata.domain.task.TaskConflict;
+import cc.guyimaple.project.babata.task.service.TaskProposalService;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -1384,6 +1390,118 @@ class SecurityIntegrationTest {
         frame.put("protocolVersion",1);
         frame.remove("deviceId");
         assertFalse(schema.validate(frame).isEmpty());
+    }
+
+    @Autowired TaskProposalService proposals;
+
+    @Test
+    void planningDraftAndReceiptAreScopedAndImmutableAfterSubmission() throws Exception {
+        var owner = jwt("proposal-owner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var other = jwt("proposal-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var agent = publishTaskAgent(owner, "summarizer");
+        var json = JsonMapper.builder().build();
+        var search = "capabilities/search?q=summarizer";
+        var matches = json.readTree(api(owner, search, null, 200));
+        assertEquals(2, matches.size());
+        assertEquals("AGENT", matches.at("/0/kind").asString());
+        assertEquals("AVAILABLE", matches.at("/0/status").asString());
+        assertEquals("MODEL", matches.at("/1/kind").asString());
+        assertFalse(matches.toString().contains("instructions"));
+        assertFalse(matches.toString().contains(baseUrl()));
+        assertEquals("[]", api(other, search, null, 200));
+        assertEquals(1, json.readTree(api(owner, search + "&limit=1", null, 200)).size());
+        api(owner, search + "&limit=51", null, 400);
+        var missing = new ProposalContent("摘要", List.of(), Map.of(), null, null, "内容", List.of("执行器"));
+        var ready = new ProposalContent("摘要", List.of("返回文字"), Map.of("语言", "中文"),
+                new ProposalTrigger("IMMEDIATE", null, null, null), matches.at("/0/ref").asString(), "内容", List.of());
+        try {
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(owner), List.of()));
+            var draft = proposals.draft(11, 21, missing);
+            long id = Long.parseLong(draft.id());
+            assertEquals(draft, proposals.draft(11, 21, ready));
+            assertNull(draft.taskId());
+            assertThrows(TaskConflict.class, () -> transactions.executeWithoutResult(tx ->
+                    proposals.recordSubmission(id, 1, draft.digest(), 1)));
+            var invalid = new ProposalContent("摘要", List.of("文字"), Map.of(),
+                    new ProposalTrigger("CRON", "0 0 9 * * *", "Asia/Invalid", null), ready.executorRef(), "", List.of());
+            assertThrows(IllegalArgumentException.class, () -> proposals.revise(id, 1, invalid));
+            var revised = proposals.revise(id, 1, ready);
+            assertEquals(2, revised.revision());
+            assertEquals(revised, proposals.get(id));
+            assertNotEquals(draft.digest(), revised.digest());
+            assertThrows(TaskConflict.class, () -> proposals.revise(id, 1, missing));
+            api(other, "task-proposals/" + id, null, 404);
+
+            // 使用现有单步任务作为提交事务的测试夹具，不由草稿触发执行。
+            var task = Long.parseLong(configured(owner, agent, "{}").substring("tasks/".length()));
+            assertThrows(TaskConflict.class, () -> transactions.executeWithoutResult(tx ->
+                    proposals.recordSubmission(id, 2, draft.digest(), task)));
+            transactions.executeWithoutResult(tx -> {
+                proposals.recordSubmission(id, 2, revised.digest(), task);
+                tx.setRollbackOnly();
+            });
+            assertNull(proposals.get(id).submittedAt());
+            transactions.executeWithoutResult(tx -> proposals.recordSubmission(id, 2, revised.digest(), task));
+            var receipt = proposals.get(id);
+            assertNotNull(receipt.submittedAt());
+            assertEquals(Long.toString(task), receipt.taskId());
+            assertEquals(receipt, transactions.execute(tx -> proposals.recordSubmission(id, 2, revised.digest(), task)));
+            assertThrows(TaskConflict.class, () -> proposals.revise(id, 2, missing));
+            assertEquals(receipt.taskId(), json.readTree(api(owner, "task-proposals/" + id, null, 200)).get("taskId").asString());
+
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(other), List.of()));
+            // 停用模型也必须使依赖它的已发布 Agent 失去可用状态。
+            var modelId = matches.at("/1/ref").asString().split("[:@]")[1];
+            api(owner, "connectors/models/" + modelId, json.writeValueAsString(Map.of("baseUrl", baseUrl(),
+                    "modelKey", "demo", "name", "summarizer", "enabled", false)), 200);
+            var disabled = json.readTree(api(owner, search, null, 200));
+            assertEquals("DISABLED", disabled.at("/0/status").asString());
+            assertEquals("DISABLED", disabled.at("/1/status").asString());
+            var separate = proposals.draft(11, 21, ready);
+            assertNotEquals(draft.id(), separate.id());
+            assertThrows(java.util.NoSuchElementException.class, () -> transactions.executeWithoutResult(tx ->
+                    proposals.recordSubmission(Long.parseLong(separate.id()), 1, separate.digest(), task)));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void planningDeviceSearchTracksBindingsWithoutDispatch() throws Exception {
+        var owner = jwt("catalog-owner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var other = jwt("catalog-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var json = JsonMapper.builder().build();
+        var path = "capabilities/search?q=";
+        var ids = new java.util.ArrayList<Long>();
+        for (var name : List.of("office", "home")) {
+            var ticket = json.readTree(api(owner, "devices/pair-tickets", "{}", 200)).get("ticket").asString();
+            var credentials = devices.link(ticket, name);
+            long id = Long.parseLong(credentials.get("deviceId").toString());
+            ids.add(id);
+            devices.receive(name, id, "HELLO", Map.of("access", credentials.get("access"),
+                    "capabilities", List.of("browser.tree@1", "acp.codex@1")));
+            api(owner, "connectors/devices/" + id, json.writeValueAsString(Map.of("enabled", true)), 200);
+            api(owner, "connectors/agents", json.writeValueAsString(Map.of("implementation", "local-acp",
+                    "name", name, "deviceConnectorId", Long.toString(id), "toolId", "codex")), 201);
+        }
+        var tools = json.readTree(api(owner, path + "browser.tree", null, 200));
+        assertEquals(2, tools.size());
+        assertNotEquals(tools.at("/0/ref"), tools.at("/1/ref"));
+        assertEquals("[]", api(other, path + "codex", null, 200));
+        var acp = json.readTree(api(owner, path + "codex", null, 200));
+        assertEquals(2, acp.size());
+        for (var candidate : acp) {
+            assertEquals("LOCAL_ACP", candidate.get("kind").asString());
+            assertEquals("AVAILABLE", candidate.get("status").asString());
+            assertEquals("string", candidate.at("/inputSchema/type").asString());
+            assertFalse(candidate.toString().contains("write"));
+        }
+        api(owner, "connectors/devices/" + ids.getFirst(), json.writeValueAsString(Map.of("enabled", false)), 200);
+        devices.receive("home", ids.getLast(), "CAPABILITIES_UPDATED", Map.of("capabilities", List.of()));
+        assertEquals("DISABLED", json.readTree(api(owner, path + "office", null, 200)).at("/0/status").asString());
+        assertEquals("TOOL_MISSING", json.readTree(api(owner, path + "home", null, 200)).at("/0/status").asString());
+        assertEquals(1, json.readTree(api(owner, path + "browser.tree", null, 200)).size());
+        assertTrue(devices.poll("home", ids.getLast()).isEmpty());
     }
 
     @Autowired cc.guyimaple.project.babata.device.service.DeviceService devices;

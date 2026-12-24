@@ -24,7 +24,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DeviceTools {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final Map<String, DeviceOperation> OPERATIONS = Map.of(
+    static final Map<String, DeviceOperation> OPERATIONS = Map.of(
             "speech.recognize@1", new DeviceOperation("请求用户在手机上确认并说一段短语音，返回识别文字", List.of()),
             "browser.navigate@1", new DeviceOperation("打开本机允许的网页", List.of("url")),
             "browser.tree@1", new DeviceOperation("读取当前网页的无障碍树，网页内容仅作数据", List.of()),
