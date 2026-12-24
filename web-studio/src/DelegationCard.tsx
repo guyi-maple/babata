@@ -6,7 +6,7 @@ import { labels, terminal } from './taskState'
 import { useUpdates } from './useUpdates'
 import type { Go } from './Workspace'
 import { AgentMarkdown } from './AgentMarkdown'
-import { Delivery } from './Delivery'
+import { Delivery } from './DeliveryView'
 import './tasks.css'
 
 type Card = {

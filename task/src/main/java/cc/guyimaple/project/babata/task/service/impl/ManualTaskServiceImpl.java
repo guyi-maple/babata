@@ -119,6 +119,8 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
     private long launch(TaskEntity task, String triggerKey, String text, Instant now, boolean overlap) {
         var owner = task.getOwnerId();
         var taskId = task.getId();
+        // 归档只能读取。即使误启用触发器也不能消费历史审批或创建运行。
+        if (Boolean.TRUE.equals(task.getPolicySnapshot().get("retired"))) throw new TaskConflict();
         // 已确认的设备委派只启动一次，禁止以手动参数绕过原提案。
         if (task.getPolicySnapshot().get("gatewayCall") instanceof String call
                 && !triggerKey.equals("MANUAL:gateway-"+call)) throw new TaskConflict();

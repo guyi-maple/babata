@@ -40,6 +40,10 @@ func loadACP(path string) (map[string]acpTool, error) {
 		if filepath.Base(t.Command) == "codex-acp" {
 			t.Codex = true
 		}
+		// 缺少选装适配器时拒绝整个配置，避免降级到普通 ACP 直接接触工作区。
+		if t.Codex && !engineeringEnabled {
+			return nil, invalid
+		}
 		if t.Approval != "" && (!t.Codex || !filepath.IsAbs(t.Approval)) {
 			return nil, invalid
 		}
@@ -248,7 +252,7 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 			}
 			switch expected {
 			case 1:
-				if (t.Codex && m.Result.AgentInfo.Name != "@agentclientprotocol/codex-acp") || m.Result.ProtocolVersion != 1 || request(2, "session/new", data{"cwd": t.Cwd, "mcpServers": []data{}}) != nil {
+				if !t.acceptAgent(m.Result.AgentInfo.Name) || m.Result.ProtocolVersion != 1 || request(2, "session/new", data{"cwd": t.Cwd, "mcpServers": []data{}}) != nil {
 					return "failed"
 				}
 			case 2:
@@ -256,8 +260,8 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 				if session == "" {
 					return "failed"
 				}
-				if t.Codex {
-					if request(3, "session/set_mode", data{"sessionId": session, "modeId": "read-only"}) != nil {
+				if mode := t.sessionMode(); mode != "" {
+					if request(3, "session/set_mode", data{"sessionId": session, "modeId": mode}) != nil {
 						return "failed"
 					}
 					break

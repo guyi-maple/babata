@@ -21,3 +21,11 @@ databaseChangeLog:
         - sqlFile:
             path: changes/002-configuration.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 003-archive-source
+      author: babata
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: changes/003-archive-source.sql
+            relativeToChangelogFile: true

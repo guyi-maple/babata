@@ -33,6 +33,8 @@ go run . -server http://127.0.0.1:8080 -acp-only -acp /absolute/path/to/tools.js
 
 ## Codex 单文件工程委派
 
+这是选装扩展。在 `clients/desktop-worker` 使用 `go build -tags engineering .` 或将启动命令改为 `go run -tags engineering .`。默认构建拒绝加载此类配置，升级前请核对构建参数。
+
 以工具名区分工作区，在每台设备的本机配置里分别绑定。工具名为 `codex` 只是例子。可执行文件名为 `codex-acp` 时自动选择受限适配器，用包装程序时需显式设置 `codex: true`。
 
 ```json
@@ -56,7 +58,7 @@ go run . -server http://127.0.0.1:8080 -acp-only -acp /absolute/path/to/tools.js
 - 只处理工作区根目录下的一个已有常规文件，文件名限 ASCII 字母、数字、下划线、点及连字符，禁止路径和符号链接。原文和候选各不超过 8000 字节。request 必须与卡片输入逐字相同。仅使用允许传给模型的数据。
 - Worker 以空临时目录创建 Codex ACP 会话，切换到 read-only 并拒绝权限请求。模型只提供候选内容。Worker 通过标准输入交给本机固定的可信验收命令。命令必须能安全检查不可信文本，禁止直接执行未校验的模型输出。验收程序与 ACP 进程仍以本机用户身份运行，建议使用专用低权限账户。此模式不隔离全部主机读取权限。
 - 命令退出码为零才可替换。Worker 写入排他性 `.receipt` 文件，复核原文、许可、期限与取消状态后原子替换，返回测试结果和统一差异。删除许可文件可阻止尚未通过最后复核的写入。不会执行 Git 提交、推送或部署。
-- 断线或取消后不要另建相同委派。保留原许可和回执，在原设备执行 `go run . -acp /absolute/path/to/tools.json -reconcile codex`。命令按原摘要、步骤键和当前文件核对，只读输出本地回执。内容不一致时人工核查，不自动补写或自动将服务端等待状态改成成功。回执包含源码差异，应与许可同等保护。
+- 断线或取消后不要另建相同委派。保留原许可和回执，在原设备执行 `go run -tags engineering . -acp /absolute/path/to/tools.json -reconcile codex`。命令按原摘要、步骤键和当前文件核对，只读输出本地回执。内容不一致时人工核查，不自动补写或自动将服务端等待状态改成成功。回执包含源码差异，应与许可同等保护。
 
 ## 网站规则与同步
 

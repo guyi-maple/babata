@@ -1,3 +1,5 @@
+//go:build engineering
+
 package main
 
 import (
@@ -178,4 +180,17 @@ func (t acpTool) reconcile() (string, error) {
 		return "", invalid
 	}
 	return receipt.Key + " 已核对原回执\n" + receipt.Report, nil
+}
+
+const engineeringEnabled = true
+
+func (t acpTool) acceptAgent(name string) bool {
+	return !t.Codex || name == "@agentclientprotocol/codex-acp"
+}
+
+func (t acpTool) sessionMode() string {
+	if t.Codex {
+		return "read-only"
+	}
+	return ""
 }

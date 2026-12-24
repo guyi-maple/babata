@@ -3641,6 +3641,40 @@ class SecurityIntegrationTest {
         }
     }
 
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.ArchiveEntryRepository archiveEntries;
+
+    /** 在真实接口验证历史证据按账户可见，旧审批无法激活或发起新运行。 */
+    @Test
+    void g7ReadOnlyArchive() throws Exception {
+        var expiry = Instant.now().plusSeconds(120);
+        var owner = jwt("archive-owner", ISSUER, AUD, expiry, signingKey);
+        var other = jwt("archive-other", ISSUER, AUD, expiry, signingKey);
+        assertEquals(200, me(owner).statusCode());
+        var account = accounts.findByIssuerAndOidcSubject(ISSUER, "archive-owner").orElseThrow().getId();
+        var task = new TaskEntity();
+        task.setOwnerId(account);
+        task.setState(TaskState.PAUSED);
+        task.setObjective("历史记录");
+        task.setExecutorRef("archive");
+        task.setPolicySnapshot(Map.of("retired", true, "source", "legacy033"));
+        var id = tasks.saveAndFlush(task).getId();
+        var row = new cc.guyimaple.project.babata.task.domain.entity.ArchiveEntryEntity();
+        row.setCreateAt(Instant.now());
+        row.setOwnerId(account);
+        row.setTaskId(id);
+        row.setData(Map.of("source","gateway_call:1","record",Map.of("operation_key","original")));
+        archiveEntries.saveAndFlush(row);
+
+        // 读取真实的非空回执，同时验证跨账户查询和两种直接写入口。
+        var path = "tasks/" + id;
+        var history = gatewayJson.readTree(api(owner,path+"/archive",null,200));
+        assertEquals("original",history.at("/0/data/record/operation_key").asString());
+        api(other,path+"/archive",null,404);
+        assertEquals(409, revisionRequest(owner,path+"/activate","{}",0).statusCode());
+        api(owner,path+"/runs","{\"text\":\"changed\"}",409,"new-key");
+        assertEquals("[]",api(owner,path+"/runs",null,200));
+    }
+
     @Autowired ArbitraryFixture arbitrary;
 
     @Test

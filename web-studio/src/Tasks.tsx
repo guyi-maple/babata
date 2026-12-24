@@ -8,7 +8,7 @@ import { useUpdates } from './useUpdates'
 import { labels, terminal } from './taskState'
 import type { Go } from './Workspace'
 import { Workbench, CallView } from './Workbench'
-import { Delivery, Attachment, Progress, useExpired, type Asset } from './Delivery'
+import { Delivery, Attachment, Progress, useExpired, type Asset } from './DeliveryView'
 import { expired, attachmentPath } from './delivery'
 import './tasks.css'
 
@@ -186,7 +186,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
       <details><summary>已确认的流程输入</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t.policy.input}</p></details>
       {active && (!t.policy.publication || t.policy.type === "MANUAL") && <Button disabled={!!busy} onClick={launch}>立即运行</Button>}
     </div>}
-    {t.state === 'PAUSED' && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
+    {!t.policy.retired && t.state === 'PAUSED' && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
     {active && !t.policy.gatewayCall && !t.policy.acpDevice && (t.executor.startsWith('agent:') || t.executor.startsWith('agent-connector:')) && <div className="panel taskStart">
       <label htmlFor="run-input">本次输入</label>
       {t.policy.target && <p>原审批目标  {t.policy.target}</p>}
@@ -198,7 +198,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     {t.policy.retired && <Archive path={path}/>}
     <h3>运行历史</h3>
     {history.isError ? <Fail query={history}/> : !history.data ? <Spin/> : !history.data.length ?
-      <div className="panel empty">还没有运行记录</div> :
+      <div className="panel empty">{t.policy.retired ? '历史运行见上方只读记录' : '还没有运行记录'}</div> :
       <div className="panel list">{history.data.map(h =>
         <button className="item row taskRow" key={h.runId} onClick={() => go('tasks', runRoute(h.runId))}>
           <span className="grow">{time(h.createdAt)}<small>运行 {h.runId}{t.policy.input && ` · 流程 v${h.planVersion} · 任务修订 ${h.triggerVersion}`}</small></span>

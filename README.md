@@ -33,9 +33,9 @@ java -jar conversation/target/conversation-1.0-SNAPSHOT-exec.jar --spring.config
 
 ## 数据库初始化
 
-以 PostgreSQL 17 空库启动任一后端服务，Liquibase 通过 [主清单](common/src/main/resources/db/changelog/db.changelog-master.yaml) 先执行 [001-baseline.sql](common/src/main/resources/db/changelog/changes/001-baseline.sql)。它创建 40 张应用表和对应的约束、索引、函数与触发器，只插入调度互斥行 `scheduler_gate.id = 1`。随后执行 002-configuration，应用表总数为 41。另有两张 Liquibase 管理表。重复启动保留已有数据。
+以 PostgreSQL 17 空库启动任一后端服务，Liquibase 通过 [主清单](common/src/main/resources/db/changelog/db.changelog-master.yaml) 先执行 [001-baseline.sql](common/src/main/resources/db/changelog/changes/001-baseline.sql)。它创建 40 张应用表和对应的约束、索引、函数与触发器，只插入调度互斥行 `scheduler_gate.id = 1`。随后执行 002-configuration 和 003-archive-source，应用表总数为 41。另有两张 Liquibase 管理表。重复启动保留已有数据。
 
-本次开发期重建以 `001-baseline` 为新起点，原 001–033 的库不能直接升级。请为新部署使用空库，勿只清除 Liquibase 历史。若需要保留旧数据，请将旧库和对应旧版本隔离，单独规划导入。切换前可用独立数据库验证，回退时恢复匹配版本的服务和数据库。初始化脚本不含清库操作。
+本次开发期重建以 `001-baseline` 为新起点，原 001–033 的库不能直接升级。请为新部署使用空库，勿只清除 Liquibase 历史。若需要保留旧数据，按 [G7 切换说明](docs/g7-cutover.md) 在隔离副本按账户导入只读任务历史。切换前可用独立数据库验证，回退时恢复匹配版本的服务和数据库。初始化脚本不含清库操作。
 
 运行 `mvn clean verify` 验证空库建表、重复启动、实体映射及调度行为，再运行 `python3 scripts/check-core-package.py` 检查构建产物。后续变更从新基线追加，避免改动已使用的变更集。
 
@@ -260,7 +260,7 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#g4*+b2*+babata*,Tas
 
 ## 指定电脑
 
-**工程委派**　先按[设备接入指南](docs/device/README.md#codex-单文件工程委派)配置工具和本地许可，再让 Babata 将指定文件的修改和验收交给指定电脑。提案显示设备名、编号、工具和连接器。确认后仅投递一次，Codex 提供候选文件，本机验收通过后才替换。通用 ACP 不能由能力名推断写权限。无本地许可时 Codex 只分析，断线使用原设备的 `-reconcile` 核对。
+**工程委派**　桌面 Worker 需选装 `-tags engineering`，再按[设备接入指南](docs/device/README.md#codex-单文件工程委派)配置工具和本地许可，再让 Babata 将指定文件的修改和验收交给指定电脑。提案显示设备名、编号、工具和连接器。确认后仅投递一次，Codex 提供候选文件，本机验收通过后才替换。通用 ACP 不能由能力名推断写权限。无本地许可时 Codex 只分析，断线使用原设备的 `-reconcile` 核对。
 
 ## 从对话创建能力任务
 
@@ -269,7 +269,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 - 普通问答、配置建议、澄清与未确认提案均不创建活动任务。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
 - `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。即时任务只提交一次，重复触发只允许只读能力。支持 MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名），仅显式发布的能力按实际投递扣减额度。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
 - 已发布团队与工作流支持单次提案，沿用各自的节点权限和审批。文本助手仍支持顺序组合，设备操作须明确目标，平台确认不能替代设备本机许可。
-- 对话可以按名称或编号查询与变更任务。分离部署沿用任务 SDK、用户身份及服务凭据。旧来源的历史记录通过 `GET /api/v1/tasks/{id}/archive` 只读查询。见[切换、验收与回退](docs/g2-cutover.md)。
+- 对话可以按名称或编号查询与变更任务。分离部署沿用任务 SDK、用户身份及服务凭据。旧来源的历史记录通过 `GET /api/v1/tasks/{id}/archive` 只读查询。见[切换、验收与回退](docs/g7-cutover.md)。
 
 ## 持久任务与运行控制
 
