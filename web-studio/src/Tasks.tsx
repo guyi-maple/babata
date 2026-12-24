@@ -7,13 +7,14 @@ import { CopyText, Fail, Header, time, useAction } from './ui'
 import { useUpdates } from './useUpdates'
 import { labels, terminal } from './taskState'
 import type { Go } from './Workspace'
+import { Recruitment } from './Recruitment'
 import './tasks.css'
 
 type Task = {
   id: string; objective: string; executor: string; version: number; state: string; nextFireAt?: string
-  policy: { cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
+  policy: { mode?: string; mockAllowed?: boolean; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
 }
-type History = { runId: string; createdAt: string; state: string; usedTokens: number }
+type History = { planVersion?: number; triggerVersion?: number; runId: string; createdAt: string; state: string; usedTokens: number }
 type Run = History & {
   taskId: string; text?: string; deadline: string; planVersion: number; kind: string; agentVersionId?: string
   write: boolean; retryable: boolean; tokenBudget: number | null; reservedTokens: number
@@ -25,8 +26,8 @@ type Approval = {
   version: number; payloadHash: string; text: string; calls: number; result?: string; history: string[]
   grantId?: string; invocationId: string; risk: string
 }
-const kind = (t: Task) => t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' :
-  t.policy.cron ? '定时任务' : '手动任务'
+const kind = (t: Task) => t.executor === 'recruitment' ? '求职任务' : t.policy.cron ? '定时任务' : t.policy.event ? '事件任务' :
+  t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' : '手动任务'
 const detail = (id: string) => 'task-' + id
 const runRoute = (id: string) => 'run-' + id
 function State({ value }: { value: string }) {
@@ -69,7 +70,7 @@ function TaskList({ go }: { go: Go }) {
       <div className="panel list">{rows.map(t =>
         <button key={t.id} className="item row taskRow" onClick={() => go('tasks', detail(t.id))}>
           <span className="tile">{t.policy.cron ? <CalendarClock/> : <ListChecks/>}</span>
-          <span className="grow"><strong>{t.objective}</strong><small>{kind(t)} · {t.policy.cron || t.executor}</small></span>
+          <span className="grow"><strong>{t.objective}</strong><small>{kind(t)} · {t.policy.cron || t.policy.event || t.executor}</small></span>
           <State value={t.state}/><ChevronRight size={16}/>
         </button>)}</div>}
     {creating && <CreateTask go={go} close={() => setCreating(false)}/>}
@@ -141,7 +142,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     finally { await refresh(path, 'tasks') }
   })
   const launch = () => run('start', async () => {
-    const result = await api<Run>(path + '/runs', { body:{ text }, key:key.current })
+    const result = await api<Run>(path + '/runs', { body:{ text: t.policy.input ?? text }, key:key.current })
     void refresh(path + '/runs')
     go('tasks', runRoute(result.runId))
   })
@@ -149,15 +150,21 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     <Back go={go}/>
     <Header title={t.objective} sub={kind(t) + ' · ' + t.executor}>
       <div className="row"><State value={t.state}/>
-        <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>
+        {(active || t.state === 'PAUSED') &&
+          <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
       </div>
     </Header>
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
       <strong>{t.policy.cron} · {t.policy.timezone}</strong>
-      <p>{active && t.nextFireAt ? '下次触发 ' + time(t.nextFireAt) : '定时触发已暂停'}</p>
+      <p>{active && t.nextFireAt ? '下次触发 ' + time(t.nextFireAt) : t.state === 'PAUSED' ? '定时触发已暂停' : '无下次触发'}</p>
     </div></div>}
-    {!active && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
-    {active && (t.executor.startsWith('agent:') || t.executor.startsWith('agent-connector:')) && <div className="panel taskStart">
+    {t.policy.input && <div className="panel">
+      {t.policy.event && <p>触发事件 {t.policy.event}</p>}
+      <details><summary>已确认的流程输入</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t.policy.input}</p></details>
+      {active && <Button disabled={!!busy} onClick={launch}>立即运行</Button>}
+    </div>}
+    {t.state === 'PAUSED' && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
+    {active && !t.policy.acpDevice && (t.executor.startsWith('agent:') || t.executor.startsWith('agent-connector:')) && <div className="panel taskStart">
       <label htmlFor="run-input">本次输入</label>
       {t.policy.target && <p>审批后模拟发布至 {t.policy.target}</p>}
       <Input.TextArea id="run-input" rows={3} value={text} maxLength={32000} placeholder={t.objective}
@@ -165,12 +172,13 @@ function TaskView({ id, go }: { id: string; go: Go }) {
       <Button type="primary" disabled={!text.trim() || !!busy} loading={busy === 'start'} onClick={launch}
         icon={<Play size={15}/>}>立即运行</Button>
     </div>}
+    {t.executor === 'recruitment' && <Recruitment task={id} active={active} mock={t.policy.mode === 'MOCK'} allowed={!!t.policy.mockAllowed}/>}
     <h3>运行历史</h3>
     {history.isError ? <Fail query={history}/> : !history.data ? <Spin/> : !history.data.length ?
       <div className="panel empty">还没有运行记录</div> :
       <div className="panel list">{history.data.map(h =>
         <button className="item row taskRow" key={h.runId} onClick={() => go('tasks', runRoute(h.runId))}>
-          <span className="grow">{time(h.createdAt)}<small>运行 {h.runId}</small></span>
+          <span className="grow">{time(h.createdAt)}<small>运行 {h.runId}{t.policy.input && ` · 流程 v${h.planVersion} · 任务修订 ${h.triggerVersion}`}</small></span>
           <span>{h.usedTokens} Token</span><State value={h.state}/><ChevronRight size={16}/>
         </button>)}</div>}
   </>
@@ -186,7 +194,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
       const status = await api<Run>(path, { signal })
       const [steps, tree] = await Promise.all([
         api<Step[]>(path + '/steps', { signal }),
-        ['agent', 'device'].includes(status.kind) ? undefined : api<Node[]>(path + '/tree', { signal }),
+        ['agent', 'device', 'recruitment'].includes(status.kind) ? undefined : api<Node[]>(path + '/tree', { signal }),
       ])
       const audit = status.write && (!tree || tree.some(n => n.type === 'APPROVAL' && n.state !== 'BLOCKED'))
       const receipt = audit ? await api<Approval>(path + '/audit', { signal }).catch(error => {
@@ -199,7 +207,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
   const offline = useUpdates(id, terminal(q.data?.status.state))
   if (!q.data) return <><Back go={go}/>{q.isError ? <Fail query={q}/> : <Spin/>}</>
   const { status: r, steps, tree, receipt } = q.data
-  const nodes = tree ?? steps.map(s => ({ id:s.logicalStepId, state:s.state, type:r.kind === 'device' ? 'DEVICE' : 'AGENT', parents:[], executor:r.agentVersionId }))
+  const nodes = tree ?? steps.map(s => ({ id:s.logicalStepId, state:s.state, type:r.kind === 'recruitment' ? '求职处理' : r.kind === 'device' ? 'DEVICE' : 'AGENT', parents:[], executor:r.agentVersionId }))
   const cancel = () => run('cancel', async () => {
     await api(path + '/cancel', { body: {}, key: crypto.randomUUID() })
     await q.refetch()
@@ -251,7 +259,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
           {reason && reason !== 'NOT_SELECTED' && <p>{labels[reason] || reason} {step?.retryAt && time(step.retryAt)}</p>}
           {step?.partialText && <><small>部分结果</small><pre>{step.partialText}</pre></>}
           {step?.text && <pre>{step.text}</pre>}
-          {step?.state==='SUCCEEDED' && step.text && ['comfy.image@1','blender.model@1','video.compose@1'].includes(n.executor ?? '') &&
+          {step?.state==='SUCCEEDED' && step.text && ['comfy.image@1','blender.model@1','video.compose@1','blender.hull@1','video.montage@1'].includes(n.executor ?? '') &&
             (['asset','qa'] as const).map(part => <Button key={part} disabled={!!busy} onClick={()=>run(part,async()=>{
               const res=await request('creative/'+step.text+'/'+part,{binary:true})
               const url=URL.createObjectURL(await res.blob())

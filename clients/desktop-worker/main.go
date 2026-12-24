@@ -84,6 +84,7 @@ func (w *worker) exchange(path string, body data) error {
 
 func main() {
 	var w worker
+	reconcile := flag.String("reconcile", "", "仅核对指定 Codex 工具的本地回执，不连接平台")
 	acpFile := flag.String("acp", "", "本机允许的 ACP 工具 JSON 文件")
 	flag.BoolVar(&w.acpOnly, "acp-only", false, "仅连接本地 Agent，不启动浏览器")
 	flag.Func("site", "强安全模式，指定站点源或 re:正则，可重复设置，禁止平台修改", w.addSite)
@@ -97,6 +98,15 @@ func main() {
 	tools, err := loadACP(*acpFile)
 	if err != nil || w.acpOnly && len(tools) == 0 {
 		panic("无效的本地 ACP 配置")
+	}
+	if *reconcile != "" {
+		report, err := tools["acp."+*reconcile+"@1"].reconcile()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "结果未知，请人工核对原工作区，未重试")
+			os.Exit(1)
+		}
+		fmt.Println(report)
+		return
 	}
 	w.acp = tools
 	if !regexp.MustCompile("^[a-zA-Z0-9_-]{1,32}$").MatchString(w.tag) {

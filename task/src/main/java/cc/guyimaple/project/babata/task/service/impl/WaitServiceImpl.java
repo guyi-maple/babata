@@ -260,7 +260,9 @@ public class WaitServiceImpl implements WaitService, RunControl {
             if (state == QUEUED) {
                 step.setStatus(RUNNING);
                 step.setStatus(SUCCEEDED);
-                step.setOutput(Map.of("text", wait.getInvocationId() == null ? wait.getCorrelation() : "approved"));
+                var text = wait.getInvocationId() == null
+                        ? step.getInput().getOrDefault("confirmedOutput", wait.getCorrelation()) : "approved";
+                step.setOutput(Map.of("text", text));
             }
             if (wait.getInvocationId() != null) {
                 var target = publication(run);

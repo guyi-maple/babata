@@ -74,13 +74,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     public Map<String, Object> create(String kind, String name, Map<String, Object> body) {
         if (name.isBlank() || name.length() > 100) throw new IllegalArgumentException();
         var owner = owners.currentId();
-        var task = new TaskEntity();
-        task.setOwnerId(owner);
-        task.setObjective(name);
-        task.setExecutorRef(kind);
-        task.setPolicySnapshot(Map.of("autonomy", "L1"));
-        task.setState(TaskState.ACTIVE);
-        tasks.save(task);
+        var task = createTask(kind, name, owner);
         var def = new PlanDefinitionEntity();
         def.setOwnerId(owner);
         def.setName(name);
@@ -88,6 +82,16 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         def.setKind(kind);
         def.setBody(body);
         return view(definitions.saveAndFlush(def));
+    }
+
+    private TaskEntity createTask(String kind, String name, Long owner) {
+        var task = new TaskEntity();
+        task.setOwnerId(owner);
+        task.setObjective(name);
+        task.setExecutorRef(kind);
+        task.setPolicySnapshot(Map.of("autonomy", "L1"));
+        task.setState(TaskState.ACTIVE);
+        return tasks.save(task);
     }
 
     private PlanDefinitionEntity locked(String kind, long id, long version) {
@@ -108,6 +112,8 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     @Override
     public Map<String, Object> publish(String kind, long id, long version) {
         var def = locked(kind, id, version);
+        if (tasks.findByOwnerIdAndId(def.getOwnerId(), def.getTaskId()).orElseThrow()
+                .getPolicySnapshot().containsKey("boundVersion")) validateText(def.getBody());
         // 原生画布版本只冻结文档，禁止借发布创建工具授权或进入持久 DAG 调度器。
         List<Map<String, Object>> nodes;
         if ("workflows".equals(kind) && Integer.valueOf(2).equals(def.getBody().get("schemaVersion"))) {
@@ -168,6 +174,11 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var owner = owners.currentId();
         var def = definitions.findLockedByOwnerIdAndKindAndId(owner, kind, id).orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, def.getTaskId()).orElseThrow();
+        // 已确认的任务只能用绑定的输入和版本运行，画布发布不改变持续授权。
+        if (task.getPolicySnapshot().containsKey("boundVersion")) {
+            if (!Map.of("text", task.getPolicySnapshot().get("input")).equals(input)) throw new TaskConflict();
+            return launchBound(task, "PLAN:" + key, Instant.now(), false);
+        }
         var previous = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, task.getId(), "PLAN:" + key);
         // 先按幂等键定位首次提交的修订号，重新发布不能改变同一请求的执行图。
         if (previous.isPresent() && !"flowgram".equals(previous.get().getVersionSnapshot().get("kind"))) {
@@ -180,12 +191,42 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         if ("workflows".equals(kind) && Integer.valueOf(2).equals(version.getBody().get("schemaVersion"))) {
             return flowGram.submit(task, version, key, input, previous).getId();
         }
+        return enqueue(task, version, "PLAN:" + key, input, Instant.now(), false, false);
+    }
+
+    /** 预检所有节点，禁止将本地进程或带工具的图伪装成文本委派。 */
+    public void validateText(Map<String,Object> body) {
+        var plan = resolve(owners.currentId(), 0, "workflows", body, null);
+        if (body.containsKey("planner") || !object(body.get("policy")).containsKey("tokenBudget")
+                || plan.stream().anyMatch(node -> !"AGENT".equals(node.get("type"))
+                || !node.get("ref").toString().startsWith("agent-connector:")
+                || Boolean.TRUE.equals(object(node.get("model")).get("localAcp"))
+                || node.get("path").toString().startsWith("input.") && !"input.text".equals(node.get("path"))))
+            throw new TaskConflict();
+    }
+
+    /** 先重放已接收的触发键，候选失效时允许调度器提交本次时钟推进。 */
+    @Transactional(noRollbackFor = {TaskConflict.class, NoSuchElementException.class})
+    public long launchBound(TaskEntity task, String key, Instant now, boolean overlap) {
+        var owner = task.getOwnerId();
+        var prior = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, task.getId(), key);
+        if (prior.isPresent()) return prior.get().getId();
+        var policy = task.getPolicySnapshot();
+        var version = versions.findByOwnerIdAndId(owner, Long.valueOf((String) policy.get("boundVersion"))).orElseThrow();
+        return enqueue(task, version, key, Map.of("text", policy.get("input")), now, overlap, true);
+    }
+
+    private long enqueue(TaskEntity task, PlanVersionEntity version, String triggerKey, Map<String,Object> input,
+                         Instant now, boolean overlap, boolean bound) {
+        var owner = task.getOwnerId();
+        var id = version.getDefinitionId();
+        var kind = task.getExecutorRef();
         if (input.size() > 64 || input.values().stream()
                 .anyMatch(v -> !(v instanceof String s) || s.isBlank() || s.length() > 32000 || s.indexOf(0) >= 0))
             throw new IllegalArgumentException();
         var hash = digest(input);
         if (task.getState() != TaskState.ACTIVE ||
-                runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner, task.getId(), Set.of(
+                !overlap && runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner, task.getId(), Set.of(
                         ExecutionState.SUCCEEDED, ExecutionState.CANCELLED, ExecutionState.FAILED)).isPresent())
             throw new TaskConflict();
         boolean team = "teams".equals(kind);
@@ -205,19 +246,27 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         run.setOwnerId(owner);
         run.setTaskId(task.getId());
         run.setPlanVersion(version.getRevision());
-        run.setTriggerKey("PLAN:" + key);
+        run.setTriggerKey(triggerKey);
         run.setRequestHash(hash);
         run.setGraphReady(true);
         run.setState(ExecutionState.QUEUED);
         // 所有分支共享同一运行预算，重试不会重置余额。
         if (policy.get("tokenBudget") instanceof Number budget) run.setTokenBudget(budget.longValue());
-        run.setDeadline(Instant.now().plusSeconds(limit(policy, "timeoutSeconds", 3600, 3600)));
+        run.setDeadline(now.plusSeconds(limit(policy, "timeoutSeconds", 3600, 3600)));
         var snapshot = new HashMap<String,Object>(Map.of("kind", kind, "versionId", version.getId().toString(), "policy", policy,
                 "plan", plan, "input", input, "exit", plan.getLast().get("id"),
                 "maxParallel", limit(policy, "maxParallel", 2, 8), "capabilityRefs", policy.getOrDefault("allow", List.of())));
         if (version.getBody().containsKey("planner")) {
+            // 所有规划、评估及文本步骤均禁用隐式工具，渲染只走独立的版本授权。
+            policy.put("textOnly", true);
             snapshot.put("dynamic",version.getBody());
             snapshot.put("exit","result");
+        }
+        if (bound) {
+            // 只传递本次授权范围，不从随后发布的定义继承新权限。
+            policy.put("textOnly", true);
+            snapshot.put("triggerVersion", task.getTriggerVersion());
+            snapshot.put("trigger", task.getPolicySnapshot());
         }
         run.setVersionSnapshot(snapshot);
         runs.save(run);
@@ -352,4 +401,13 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
                     "state", step == null ? "BLOCKED" : step.getStatus().name(), "attempts", step == null ? 0 : step.getAttemptNo());
         }).toList();
     }
+    /** 锁定定义，防止确认时读取到未核对的后续发布版本。 */
+    public Map<String,Object> latest(long task) {
+        var owner = owners.currentId();
+        var def = definitions.findLockedByOwnerIdAndKindAndTaskId(owner, "workflows", task).orElseThrow();
+        var version = versions.findByOwnerIdAndDefinitionIdAndRevision(owner, def.getId(), def.getPublished()).orElseThrow();
+        validateText(version.getBody());
+        return published(version);
+    }
+
 }

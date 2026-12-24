@@ -102,7 +102,8 @@ public class TaskProposalServiceImpl implements TaskProposalService {
                     || content.acceptance().stream().anyMatch(String::isBlank)) throw new IllegalArgumentException();
             boolean valid = switch (trigger.type()) {
                 case "IMMEDIATE", "MANUAL" -> trigger.cron() == null && trigger.timezone() == null && trigger.event() == null;
-                case "CRON" -> trigger.event() == null && CronExpression.isValidExpression(trigger.cron())
+                case "CRON" -> (trigger.event() == null || "WORKFLOW".equals(content.constraints().get("scope"))
+                        && !trigger.event().isBlank()) && CronExpression.isValidExpression(trigger.cron())
                         && trigger.timezone() != null && ZoneId.getAvailableZoneIds().contains(trigger.timezone());
                 case "EVENT" -> trigger.cron() == null && trigger.timezone() == null
                         && trigger.event() != null && !trigger.event().isBlank();

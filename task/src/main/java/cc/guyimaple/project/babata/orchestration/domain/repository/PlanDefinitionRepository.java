@@ -15,4 +15,8 @@ public interface PlanDefinitionRepository extends JpaRepository<PlanDefinitionEn
 
     /** 稳定分页列出账户内定义。 */
     List<PlanDefinitionEntity> findByOwnerIdAndKindOrderById(Long owner, String kind, Pageable page);
+    /** 查找本人任务唯一对应的工作流，锁住发布指针直到完成绑定。 */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<PlanDefinitionEntity> findLockedByOwnerIdAndKindAndTaskId(Long owner, String kind, Long task);
+
 }

@@ -18,6 +18,9 @@ type acpTool struct {
 	Command string
 	Args    []string
 	Cwd     string
+	// Codex 只在隔离的空目录生成候选，文件写入由本地一次性许可控制。
+	Codex    bool
+	Approval string
 }
 
 func loadACP(path string) (map[string]acpTool, error) {
@@ -32,6 +35,12 @@ func loadACP(path string) (map[string]acpTool, error) {
 	scopes := map[string]acpTool{}
 	for id, t := range tools {
 		if !regexp.MustCompile("^[a-z][a-z0-9_-]{0,47}$").MatchString(id) || !filepath.IsAbs(t.Command) || !filepath.IsAbs(t.Cwd) {
+			return nil, invalid
+		}
+		if filepath.Base(t.Command) == "codex-acp" {
+			t.Codex = true
+		}
+		if t.Approval != "" && (!t.Codex || !filepath.IsAbs(t.Approval)) {
 			return nil, invalid
 		}
 		if _, err := exec.LookPath(t.Command); err != nil {
@@ -82,6 +91,10 @@ func (a *acpSlot) handle(ctx context.Context, w *worker, f frame, send func(stri
 		a.seen = map[string]bool{}
 	}
 	a.seen[id] = true
+	if w.test {
+		// 测试进程只记录投递次数，禁止输出正文、凭据或调用标识。
+		_, _ = os.Stderr.WriteString("ACP_CALL received\n")
+	}
 	if a.id != "" || !end.After(time.Now()) {
 		send("ACP_EVENT", data{"callId": id, "sequence": 1, "event": "failed"})
 		return true
@@ -104,7 +117,9 @@ func (a *acpSlot) handle(ctx context.Context, w *worker, f frame, send func(stri
 			}
 			send("ACP_EVENT", p)
 		}
-		result := tool.run(run, text, func(s string) { emit("delta", s) })
+		// 工程写入仅供持久任务使用，交互轮次没有步骤业务键。
+		key, _ := in["conversationId"].(string)
+		result := tool.execute(run, key, text, func(s string) { emit("delta", s) })
 		a.Lock()
 		defer a.Unlock()
 		a.id = ""
@@ -138,6 +153,7 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 		ID     any
 		Method string
 		Result struct {
+			AgentInfo       struct{ Name string }
 			SessionID       string
 			ProtocolVersion int
 			StopReason      string
@@ -232,15 +248,27 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 			}
 			switch expected {
 			case 1:
-				if m.Result.ProtocolVersion != 1 || request(2, "session/new", data{"cwd": t.Cwd, "mcpServers": []data{}}) != nil {
+				if (t.Codex && m.Result.AgentInfo.Name != "@agentclientprotocol/codex-acp") || m.Result.ProtocolVersion != 1 || request(2, "session/new", data{"cwd": t.Cwd, "mcpServers": []data{}}) != nil {
 					return "failed"
 				}
 			case 2:
 				session = m.Result.SessionID
-				if session == "" || request(3, "session/prompt", data{"sessionId": session, "prompt": []data{{"type": "text", "text": text}}}) != nil {
+				if session == "" {
 					return "failed"
 				}
+				if t.Codex {
+					if request(3, "session/set_mode", data{"sessionId": session, "modeId": "read-only"}) != nil {
+						return "failed"
+					}
+					break
+				}
+				expected++
+				fallthrough
 			case 3:
+				if request(4, "session/prompt", data{"sessionId": session, "prompt": []data{{"type": "text", "text": text}}}) != nil {
+					return "failed"
+				}
+			case 4:
 				flush()
 				if m.Result.StopReason == "cancelled" {
 					return "cancelled"

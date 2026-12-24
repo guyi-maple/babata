@@ -35,4 +35,14 @@ public class RemoteTaskClient implements TaskClient {
     public String recent() {
         return http.get().uri("/recent").retrieve().body(String.class);
     }
+    /** 转发带来源的查询和控制意图，沿用用户身份与服务凭据。 */
+    public ManagementReply manage(Management command) {
+        return http.post().uri("/manage").body(command).retrieve().body(ManagementReply.class);
+    }
+
+    /** 转发求职条件，不传递任何招聘站点凭据。 */
+    public TaskCard recruit(JobSearch request) {
+        return http.post().uri("/recruit").body(request).retrieve().body(TaskCard.class);
+    }
+
 }

@@ -3,7 +3,7 @@ package cc.guyimaple.project.babata.task.service;
 import cc.guyimaple.project.babata.domain.task.ProposalContent;
 import cc.guyimaple.project.babata.domain.task.TaskProposal;
 
-/** 接收可信会话来源，管理单步提案和提交回执。 */
+/** 接收可信会话来源，管理提案和提交回执。 */
 public interface TaskProposalService {
     /** 按会话服务已核验的来源创建草稿，重复来源返回原提案。 */
     TaskProposal draft(long conversationId, long messageId, ProposalContent content);

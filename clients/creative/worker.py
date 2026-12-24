@@ -15,7 +15,8 @@ from uuid import UUID
 from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = 4096 ** 2
-FILES = {"comfy.image@1": "image.png", "video.compose@1": "video.mp4", "blender.model@1": "model.glb"}
+FILES = {"comfy.image@1": "image.png", "video.compose@1": "video.mp4", "blender.model@1": "model.glb",
+         "blender.hull@1": "model.glb", "video.montage@1": "video.mp4"}
 
 
 def save(path, data):
@@ -85,6 +86,13 @@ def process(folder, template=None, demo=False):
             color = hashlib.sha256(request["text"].encode()).digest()
             image = Image.new("RGB", (256, 256), tuple(color[:3]))
             image.paste(tuple(color[3:6]), (48, 48, 208, 208))
+            if request["text"] == "fixture-two-shots":
+                image = Image.new("RGB", (512, 144), (16, 68, 172))
+                image.paste((200, 120, 35), (256, 0, 512, 144))
+            if request["text"] == "fixture-three-views":
+                image = Image.new("L", (96, 32))
+                for x, width in ((0, 20), (32, 12), (64, 20)):
+                    image.paste(255, (x+4, 4, x+4+width, 16 if x == 64 else 28))
             image.save(target)
             qa = {"demo": True, "size": image.size}
         else:
@@ -97,8 +105,15 @@ def process(folder, template=None, demo=False):
             raise ValueError("SOURCE_MISSING")
         if kind == "video.compose@1":
             qa = video(source, folder)
+        elif kind == "video.montage@1":
+            # 素材由管理员在本作业目录放置。到齐前等待，不消耗失败重试次数。
+            if not all((folder/f"{i}.{suffix}").exists() for i in range(2) for suffix in ("wav", "txt")):
+                return
+            from montage import compose
+            qa = compose(source, folder)
         else:
-            subprocess.run([sys.executable, str(Path(__file__).with_name("model.py")), str(source),
+            script = "hull.py" if kind == "blender.hull@1" else "model.py"
+            subprocess.run([sys.executable, str(Path(__file__).with_name(script)), str(source),
                             str(target), str(request["targetHeightMm"])], timeout=120, check=True)
             qa = json.loads((folder / "mesh.json").read_text())
         qa["source"] = request["text"]

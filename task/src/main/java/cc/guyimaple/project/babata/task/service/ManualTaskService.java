@@ -35,4 +35,16 @@ public interface ManualTaskService {
 
     /** 查询当前账户的运行状态，隐藏其他账户记录。 */
     RunStatus status(long runId);
+    /** 绑定已发布图的输入和触发器，立即型同时启动首轮。 */
+    Long bind(long id, String version, cc.guyimaple.project.babata.domain.task.ProposalContent content);
+
+    /** 修改未来的定时策略，拒绝陈旧版本。 */
+    void reschedule(long id, long version, String cron, String timezone);
+
+    /** 按任务、事件名与外部消息标识路由新运行。 */
+    long event(long id, String event, String message);
+
+    /** 确认采用新版本，仅影响后续启动。 */
+    void rebind(long id, long version, String binding);
+
 }

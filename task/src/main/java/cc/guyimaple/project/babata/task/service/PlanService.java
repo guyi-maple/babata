@@ -25,4 +25,14 @@ public interface PlanService {
 
     /** 返回原计划中的父子关系及实际调用进度。 */
     List<Map<String, Object>> tree(long run);
+    /** 预检委派图，限定为已授权文本候选和单一输入。 */
+    void validateText(Map<String,Object> body);
+
+    /** 从已锁定任务的不可变版本启动，后台调度不依赖请求线程身份。 */
+    long launchBound(cc.guyimaple.project.babata.task.domain.entity.TaskEntity task, String key,
+                     java.time.Instant now, boolean overlap);
+
+    /** 读取任务所属流程的最新发布版本并重新验证文本授权边界。 */
+    Map<String,Object> latest(long task);
+
 }

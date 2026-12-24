@@ -5,10 +5,10 @@ import java.util.List;
 
 /** 组合部署由任务模块实现，独立部署使用同契约的受信 HTTP 客户端。 */
 public interface TaskClient {
-    /** 只返回可用的内置文本执行器。 */
+    /** 返回可用内置助手和按设备区分的本地候选。 */
     List<Choice> choices();
 
-    /** 校验候选与来源，幂等保存一次性提案。 */
+    /** 校验候选、来源与触发策略，幂等保存提案。 */
     TaskCard preview(Delegation command);
 
     /** 对指定修订登记确认或拒绝，重放时返回原回执。 */
@@ -19,4 +19,10 @@ public interface TaskClient {
 
     /** 查询当前账户近期任务状态，不向模型公开任务输入输出。 */
     String recent();
+    /** 按名称或编号查询历史，或准备基于当前版本的控制提案。 */
+    ManagementReply manage(Management command);
+
+    /** 生成重庆后端求职提案，实际平台只接受人工导入。 */
+    TaskCard recruit(JobSearch request);
+
 }

@@ -296,7 +296,7 @@ public class ConversationServiceImpl implements ConversationService {
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),
                     "conversation", UUID.randomUUID().toString(), Instant.now().plusSeconds(120), key);
             run = agent.start(input, context);
-            if (conversation.babata()) return planned(owner, id, turn, planner, choices, run);
+            if (conversation.babata()) return planned(owner, id, turn, planner, choices, run, text);
         } catch (RuntimeException failure) {
             var failed = new RunEvent(turn.runId(), 1, "run.failed", "AGENT_UNAVAILABLE", null);
             finish(owner, id, turn, failed);
@@ -322,7 +322,7 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private Flux<RunEvent> planned(Long owner, Long id, TurnReservation turn, BabataPlanner planner,
-                                   List<Choice> choices, RunHandle run) {
+                                   List<Choice> choices, RunHandle run, String source) {
         var identity = SecurityContextHolder.getContext().getAuthentication();
         // 规划中的 JSON 不进入展示流；仅转发开始和最终结果，重新连续编号。
         return JdkFlowAdapter.flowPublisherToFlux(run.events()).publishOn(Schedulers.boundedElastic())
@@ -337,7 +337,7 @@ public class ConversationServiceImpl implements ConversationService {
                         local.setAuthentication(identity);
                         try {
                             SecurityContextHolder.setContext(local);
-                            reply = planner.resolve(id, turn.messageId(), e.payload(), choices);
+                            reply = planner.resolve(id, turn.messageId(), e.payload(), choices, source);
                         } finally {
                             SecurityContextHolder.setContext(previous);
                         }

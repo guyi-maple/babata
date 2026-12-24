@@ -1,6 +1,12 @@
-"""只读取指定模型变量，在隔离数据库中验证 B1。运行会调用真实模型并可能计费。"""
+"""只读取指定模型变量，在隔离数据库中验证 B1 和 B4。运行会调用真实模型并可能计费。"""
+import argparse
 import os
 from pathlib import Path
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--b4", action="store_true", help="仅验证 B4 动态规划")
+args = parser.parse_args()
+tests = "SecurityIntegrationTest#b4LivePlan" if args.b4 else "LiveModelTest,SecurityIntegrationTest#liveBabataDelegation"
 
 root = Path(__file__).resolve().parents[1]
 names = ("BABATA_MODEL_URL", "BABATA_MODEL_NAME", "BABATA_MODEL_KEY")
@@ -21,5 +27,5 @@ if missing:
 os.chdir(root)
 os.environ["BABATA_LIVE_TEST"] = "true"
 os.execvp("mvn", ["mvn", "-pl", "application", "-am", "test",
-                  "-Dtest=LiveModelTest,SecurityIntegrationTest#liveBabataDelegation",
+                  "-Dtest=" + tests,
                   "-Dsurefire.failIfNoSpecifiedTests=false"])

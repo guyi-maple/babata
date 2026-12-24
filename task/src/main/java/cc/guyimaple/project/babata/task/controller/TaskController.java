@@ -20,14 +20,37 @@ import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 接收单智能体任务的创建、手动触发与状态查询请求。 */
+/** 接收任务创建、触发、授权与状态查询请求。 */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class TaskController {
     private final ManualTaskService service;
+    private final cc.guyimaple.project.babata.task.service.TaskProgress progress;
     private final RunControl control;
     private final ObjectMapper json;
+
+    /** 明确确认任务偏好及单项目标的持续授权。 */
+    @PutMapping("/tasks/{id}/authorization")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void authorize(@PathVariable("id") String task, @RequestHeader("If-Match") String revision,
+                          @RequestBody cc.guyimaple.project.babata.domain.task.TaskApproval approval) {
+        progress.approve(id(task), version(revision), approval);
+    }
+
+    /** 按任务版本撤权，保留已产生的回执。 */
+    @DeleteMapping("/tasks/{id}/authorization")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revoke(@PathVariable("id") String task, @RequestHeader("If-Match") String revision) {
+        progress.revoke(id(task), version(revision));
+    }
+
+    /** 查询已确认的偏好、进度与指定业务键的回执。 */
+    @GetMapping("/tasks/{id}/progress")
+    public Map<String,Object> progress(@PathVariable("id") String task,
+                                        @RequestParam(value = "key", required = false) String key) {
+        return progress.read(id(task), key);
+    }
 
     /** 绑定当前账户内的已发布智能体，返回启用的手动任务标识。 */
     @PostMapping("/tasks")
@@ -49,7 +72,15 @@ public class TaskController {
         return Map.of("id", Long.toString(id));
     }
 
-    /** 仅在任务与步骤提交后返回运行标识和可查询的状态地址。 */
+    /** 用外部消息编号去重，只向指定任务的事件入口投递。 */
+    @PostMapping("/tasks/{id}/events")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String,String> event(@PathVariable("id") String task, @RequestHeader("Idempotency-Key") String key,
+                                    @RequestBody Map<String,String> body) {
+        return Map.of("runId", Long.toString(service.event(id(task), body.get("event"), key)));
+    }
+
+    /** 仅在持久化运行后返回标识和可查询的状态地址。 */
     @PostMapping("/tasks/{id}/runs")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Map<String, String> start(@PathVariable("id") String taskId, @RequestHeader("Idempotency-Key") String key,

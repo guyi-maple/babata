@@ -56,6 +56,9 @@ import java.util.List;
 import cc.guyimaple.project.babata.domain.task.ProposalContent;
 import cc.guyimaple.project.babata.domain.task.ProposalTrigger;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
+import cc.guyimaple.project.babata.domain.task.TaskApproval;
+import cc.guyimaple.project.babata.domain.task.TaskEffect;
+import cc.guyimaple.project.babata.task.service.TaskProgress;
 import cc.guyimaple.project.babata.task.service.TaskProposalService;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -139,7 +142,26 @@ class SecurityIntegrationTest {
                 var text = messages.get(messages.size() - 1).get("content").asString();
                 var ref = mapper.readTree(messages.get(0).get("content").asString().split("BABATA_CHOICES=")[1])
                         .at("/0/ref").asString();
-                var action = switch (text) {
+                var action = text.startsWith("取消单轮 ") ? Map.of("action","manage","task",text.split(" ")[1],
+                        "operation","CANCEL_RUN","runId",text.split(" ")[2]) : switch (text) {
+                    case "合成求职", "导入求职" -> Map.of("action","recruit",
+                            "mode",text.startsWith("合成") ? "MOCK" : "IMPORT", "resume","Java-v1",
+                            "salaryK",15,"exclude","外包","dailyLimit",1,"cron","0 0 9 * * *");
+                    case "结束求职" -> Map.of("action","manage","task","重庆后端求职","operation","STOP");
+                    case "委派 office 电脑", "委派未指定电脑" -> {
+                        var candidates = mapper.readTree(messages.get(0).get("content").asString().split("BABATA_CHOICES=")[1]);
+                        var office = candidates.values().stream().filter(c -> c.path("deviceName").asString("").equals("office"))
+                                .findFirst().orElseThrow();
+                        yield Map.of("action","acp","deviceId",office.get("deviceId").asString(),
+                                "ref",office.get("ref").asString(),"objective","修复加法","input",ENGINEERING_REQUEST);
+                    }
+                    case "每天九点汇总测试数据", "事件汇总" -> Map.of("action","delegate","objective","测试汇总",
+                            "input","stream-case data","ref",ref,"steps",List.of(ref,ref),
+                            "trigger", text.startsWith("每天") ? Map.of("type","CRON","cron","0 0 9 * * *","timezone","Asia/Shanghai")
+                                    : Map.of("type","EVENT","event","ready"));
+                    case "暂停", "恢复", "结束", "历史", "采用新版", "改为下午三点" -> Map.of("action","manage","task","测试汇总",
+                            "operation", Map.of("暂停","PAUSE","恢复","RESUME","结束","STOP","历史","HISTORY",
+                                    "采用新版","REBIND","改为下午三点","RESCHEDULE").get(text), "cron","0 0 15 * * *","timezone","Asia/Shanghai");
                     case "问候" -> Map.of("action", "answer", "text", "你好");
                     case "查进度" -> Map.of("action", "recent");
                     case "帮我整理" -> Map.of("action", "clarify", "text", "请提供材料");
@@ -176,7 +198,7 @@ class SecurityIntegrationTest {
                     return;
                 }
             }
-            if (ok && payload.contains("stream-case") && !payload.contains("stream-case-error")) {
+            if (ok && (payload.contains("stream-case") || payload.contains("hello world") && payload.contains("b2-specialist")) && !payload.contains("stream-case-error")) {
                 exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
                 exchange.sendResponseHeaders(200, 0);
                 try (var out = exchange.getResponseBody()) {
@@ -524,8 +546,8 @@ class SecurityIntegrationTest {
                 """.formatted(baseUrl(), name), 201));
         var agent = json.readTree(api(token, "agents", "{\"name\":\"" + name + "\"}", 201)).get("id").asString();
         var draft = """
-                {"modelConnectorId":"%s","instructions":"test","capabilityRefs":[]}
-                """.formatted(model.get("id").asString());
+                {"modelConnectorId":"%s","instructions":"%s","capabilityRefs":[]}
+                """.formatted(model.get("id").asString(), name.equals("b2-specialist") ? name : "test");
         assertEquals(200, change(token, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(token, agent + "/publish", 1, null).statusCode());
         return agent;
@@ -781,8 +803,10 @@ class SecurityIntegrationTest {
         var path = publishPlan(alice, "workflows", definition, 201);
         api(bob, path, null, 404);
         var input = "{\"audioId\":\"stream-case\",\"key\":\"meeting-ready\"}";
-        var run = invokePlan(alice, path + "/runs", input);
-        api(alice, path + "/runs", input.replace("stream-case", "other"), 409, "invoke");
+        var chat = bindBabata(alice);
+        var run = conversationWorkflow(alice, chat, path, "stream-case meeting-ready");
+        var key = "proposal-" + lastProposal(alice, chat).split("/")[1];
+        api(alice, path + "/runs", input.replace("stream-case", "other"), 409, key);
         assertTrue(graphs.advance());
         awaitTask(alice, run, "WAITING_EVENT");
         // 等待期间替换草稿目标并发布，原审批必须继续指向旧目标。
@@ -1532,6 +1556,7 @@ class SecurityIntegrationTest {
                 var reply = turn(owner, messages, "独立部署", "test");
                 assertTrue(reply.contains("提案"), reply);
                 draft = lastProposal(owner, messages);
+                assertTrue(turn(owner, messages, "历史", "remote-history").contains("未找到任务"));
             }
             port = taskPort;
             var card = json.readTree(api(owner, draft, null, 200));
@@ -1557,6 +1582,170 @@ class SecurityIntegrationTest {
                         "--babata.oidc.audience=" + AUD, "--babata.oidc.jwks=http://127.0.0.1:" + keys.getAddress().getPort() + "/keys",
                         "--babata.models.encryption-key=" + ConversationTestConfiguration.KEY,
                         "--babata.models.allowed-base-urls=" + baseUrl());
+    }
+
+    private String confirmTurn(String token, String chat, String text) throws Exception {
+        var reply = turn(token, chat, text, UUID.randomUUID().toString());
+        assertTrue(reply.contains("提案") || reply.contains("确认"), reply);
+        var draft = lastProposal(token, chat);
+        var body = decision(token, draft, true);
+        var receipt = api(token, draft + "/decision", body, 200);
+        assertEquals(receipt, api(token, draft + "/decision", body, 200));
+        return JsonMapper.builder().build().readTree(receipt).get("taskId").asString();
+    }
+
+    @Test
+    void b2RollbackAndValidation() throws Exception {
+        var owner = jwt("b2-rollback", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(owner, "rollback");
+        var client = context.getBean(cc.guyimaple.project.babata.tasksdk.service.TaskClient.class);
+        try {
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(owner), List.of()));
+            var ref = client.choices().getFirst().ref();
+            var trigger = new cc.guyimaple.project.babata.tasksdk.Schedule("CRON", "0 0 9 * * *", "Asia/Shanghai", "ready");
+            var invalid = new cc.guyimaple.project.babata.tasksdk.Delegation(11, 12, ref, "invalid", "data",
+                    List.of(ref), trigger, 0, null, null);
+            assertThrows(IllegalArgumentException.class, () -> client.preview(invalid));
+            var valid = new cc.guyimaple.project.babata.tasksdk.Delegation(11, 12, ref, "rollback", "data",
+                    List.of(ref), trigger, 5000, "ONCE", "ALLOW");
+            var preview = client.preview(valid);
+            var decision = new cc.guyimaple.project.babata.tasksdk.Decision(preview.revision(), preview.digest(), true);
+            long id = Long.parseLong(preview.id());
+            transactions.executeWithoutResult(tx -> {
+                assertNotNull(client.decide(id, decision).taskId());
+                tx.setRollbackOnly();
+            });
+            assertEquals("PENDING", client.card(id).state());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        assertEquals("[]", api(owner, "workflows", null, 200));
+        assertEquals("[]", api(owner, "tasks", null, 200));
+    }
+
+    @Test
+    void b2Progress() throws Exception {
+        var token = jwt("b2-progress", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(token, "progress");
+        var chat = bindBabata(token);
+        var id = Long.parseLong(confirmTurn(token, chat, "事件汇总"));
+        var service = context.getBean(TaskProgress.class);
+        var effect = new TaskEffect("first", "send", "room", "approved");
+        var next = new TaskEffect("second", "send", "room", "approved");
+        var version = tasks.findById(id).orElseThrow().getVersion();
+        try {
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(token), List.of()));
+            var expired = new TaskApproval(Map.of(), "send", "room", "approved", 1, Instant.EPOCH);
+            assertThrows(IllegalArgumentException.class, () -> service.approve(id, version, expired));
+            var grant = new TaskApproval(Map.of("city", "重庆"), "send", "room", "approved", 1,
+                    Instant.now().plusSeconds(300));
+            service.approve(id, version, grant);
+            assertThrows(TaskConflict.class, () -> service.reserve(id, new TaskEffect("first","send","room","changed")));
+            assertThrows(TaskConflict.class, () -> service.reserve(id, new TaskEffect("first","send","other","approved")));
+            assertEquals("SEND", service.reserve(id, effect));
+            // 未落回执即重启，只能对账，不能再次消费授权。
+            try (var app = workerApp(false)) {
+                var restarted = app.getBean(TaskProgress.class);
+                assertEquals("RECONCILE", restarted.reserve(id, effect));
+                restarted.settle(id, effect, "receipt", "result", "offset");
+            }
+            assertEquals("CONFIRMED", service.reserve(id, effect));
+            assertTrue(service.read(id, "first").toString().contains("offset"));
+            assertThrows(TaskConflict.class, () -> service.reserve(id, next));
+            service.approve(id, tasks.findById(id).orElseThrow().getVersion(), grant);
+            service.revoke(id, tasks.findById(id).orElseThrow().getVersion());
+            assertThrows(TaskConflict.class, () -> service.reserve(id, next));
+            assertThrows(TaskConflict.class, () -> service.approve(id, version, grant));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void b2RecurringConversation() throws Exception {
+        var owner = jwt("b2-owner", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var other = jwt("b2-other", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var json = JsonMapper.builder().build();
+        publishTaskAgent(owner, "b2-specialist");
+        var chat = bindBabata(owner);
+        var id = confirmTurn(owner, chat, "每天九点汇总测试数据");
+        var path = "tasks/" + id;
+        assertEquals(1, json.readTree(api(owner, "tasks", null, 200)).size());
+        assertEquals("[]", api(owner, path + "/runs", null, 200));
+        api(other, path, null, 404);
+        var detail = json.readTree(api(owner, path, null, 200));
+        var due = Instant.parse(detail.get("nextFireAt").asString());
+        assertEquals(1, due.atZone(java.time.ZoneOffset.UTC).getHour());
+        var definition = json.readTree(api(owner, "workflows", null, 200)).get(0);
+        var workflow = "workflows/" + definition.get("id").asString();
+        assertEquals(id, definition.get("taskId").asString());
+        // 每轮重新启动完整应用，从数据库领取定时器，不保持浏览器或会话连接。
+        for (int round = 0; round < 2; round++) {
+            try (var app = workerApp(false)) {
+                var timer = app.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class);
+                var graph = app.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class);
+                var executor = app.getBean(cc.guyimaple.project.babata.task.StepWorker.class);
+                timer.fire(due);
+                timer.fire(due);
+                for (int i = 0; i < 2; i++) {
+                    assertTrue(graph.advance());
+                    assertTrue(executor.poll());
+                }
+                assertTrue(graph.advance());
+            }
+            var history = json.readTree(api(owner, path + "/runs", null, 200));
+            assertEquals(round + 1, history.size());
+            var run = history.at("/0/runId").asString();
+            assertEquals("hello world", json.readTree(api(owner, "runs/" + run, null, 200)).path("text").asString());
+            // 发布新的预算不应更换已确认的执行版本。
+            if (round == 0) {
+                var edit = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/" + workflow))
+                        .header("Authorization", "Bearer " + owner).header("Content-Type", "application/json")
+                        .header("If-Match", definition.get("version").asString())
+                        .PUT(HttpRequest.BodyPublishers.ofString(definition.get("body").toString().replace("131072","65536"))).build();
+                try (var client = HttpClient.newHttpClient()) {
+                    var saved = client.send(edit, HttpResponse.BodyHandlers.ofString());
+                    assertEquals(200, saved.statusCode(), saved.body());
+                    assertEquals(201, revisionRequest(owner, workflow + "/publish", "{}",
+                            json.readTree(saved.body()).get("version").asLong()).statusCode());
+                }
+            }
+            assertEquals(1, history.at("/0/planVersion").asInt());
+            assertEquals(1, history.at("/0/triggerVersion").asInt());
+            due = due.plusSeconds(86400);
+            assertEquals(due.toString(), json.readTree(api(owner, path, null, 200)).get("nextFireAt").asString());
+        }
+        var second = bindBabata(owner);
+        assertEquals(id, confirmTurn(owner, second, "采用新版"));
+        assertNotEquals(detail.at("/policy/boundVersion").asString(),
+                json.readTree(api(owner, path, null, 200)).at("/policy/boundVersion").asString());
+        turn(owner, chat, "暂停", "stale");
+        var stale = lastProposal(owner, chat);
+        assertEquals(id, confirmTurn(owner, second, "改为下午三点"));
+        api(owner, stale + "/decision", decision(owner, stale, true), 409);
+        assertTrue(json.readTree(api(owner, stale, null, 200)).get("conflict").asString().contains("0 0 15"));
+        assertEquals(id, confirmTurn(owner, second, "暂停"));
+        timers.fire(due);
+        assertEquals(id, confirmTurn(owner, second, "恢复"));
+        var history = turn(owner, second, "历史", "history");
+        assertTrue(history.contains("0 0 9") && history.contains("0 0 15") && history.contains("SUCCEEDED"), history);
+        assertEquals(id, confirmTurn(owner, second, "结束"));
+        timers.fire(due.plusSeconds(86400));
+        assertEquals(2, json.readTree(api(owner, path + "/runs", null, 200)).size());
+        assertEquals("CANCELLED", json.readTree(api(owner, path, null, 200)).get("state").asString());
+        var eventTask = confirmTurn(owner, second, "事件汇总");
+        assertTrue(turn(owner, second, "暂停", "ambiguous").contains("同名"));
+        var event = "tasks/" + eventTask + "/events";
+        var message = json.writeValueAsString(Map.of("event","ready"));
+        var receipt = api(owner, event, message, 202, "delivery");
+        assertEquals(receipt, api(owner, event, message, 202, "delivery"));
+        api(owner, event, message, 409, "busy");
+        api(other, event, message, 404, "delivery");
+        var runId = json.readTree(receipt).get("runId").asString();
+        assertEquals(eventTask, confirmTurn(owner, second, "取消单轮 " + eventTask + " " + runId));
+        graphs.advance();
+        awaitTask(owner, Long.parseLong(runId), "CANCELLED");
+        assertEquals(receipt, api(owner, event, message, 202, "delivery"));
     }
 
     @Test
@@ -1708,6 +1897,170 @@ class SecurityIntegrationTest {
     }
 
     @Test
+    void b3Recruitment() throws Exception {
+        var owner = jwt("b3-jobs", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var other = jwt("b3-jobs-other", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var json = JsonMapper.builder().build();
+        publishTaskAgent(owner, "求职助手");
+        var chat = bindBabata(owner);
+        var task = confirmTurn(owner,chat,"合成求职");
+        var path = "tasks/" + task;
+        var jobs = path + "/recruitment";
+        var due = Instant.parse(json.readTree(api(owner,path,null,200)).get("nextFireAt").asString());
+        timers.fire(due);
+        var scanned = json.readTree(api(owner,jobs,null,200));
+        assertEquals(5,scanned.size(),scanned.toString());
+        assertEquals("SENT",scanned.at("/0/status").asString());
+        assertEquals("SKIPPED",scanned.at("/2/status").asString());
+        assertEquals("LIMIT",scanned.at("/3/status").asString());
+        api(other,jobs,null,404);
+        var intro = Map.of("job","j1","thread","hr1","id","m1","body","请介绍开发方向");
+        var messages = jobs + "/messages";
+        api(owner,messages,json.writeValueAsString(intro),204);
+        try (var app = workerApp(false)) {
+            int original = port;
+            try {
+                port = app.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+                api(owner,messages,json.writeValueAsString(intro),204);
+                assertEquals(2,json.readTree(api(owner,path + "/runs",null,200)).size());
+                assertEquals(6,json.readTree(api(owner,jobs,null,200)).size());
+                app.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class).fire(due.plusSeconds(86400));
+            } finally {
+                port = original;
+            }
+        }
+        var resumed = json.readTree(api(owner,jobs,null,200));
+        assertEquals(scanned.at("/0/receipt"),resumed.at("/0/receipt"));
+        assertEquals("SENT",resumed.at("/3/status").asString());
+        assertEquals("SENT",resumed.at("/5/status").asString());
+        var pay = json.writeValueAsString(Map.of("job","j1","thread","hr1","id","m2","body","期望薪资？"));
+        var interview = pay.replace("m2","m3").replace("期望薪资","明天面试");
+        api(owner,messages,pay,204);
+        api(owner,messages,interview,409);
+        var pending = json.readTree(api(owner,jobs,null,200)).get(6);
+        assertEquals("PENDING",pending.get("status").asString());
+        var decision = jobs + "/" + pending.get("id").asString() + "/decision";
+        var approve = json.writeValueAsString(Map.of("action","APPROVE"));
+        assertEquals(409,revisionRequest(owner,decision,approve,1).statusCode());
+        assertEquals(204,revisionRequest(owner,decision,approve,0).statusCode());
+        assertEquals(409,revisionRequest(owner,decision,approve,0).statusCode());
+        api(owner,messages,interview,204);
+        var late = json.readTree(api(owner,jobs,null,200)).get(7);
+        assertEquals("PENDING",late.get("status").asString());
+        api(owner,jobs + "/revoke","{}",204);
+        assertEquals(409,revisionRequest(owner,jobs + "/" + late.get("id").asString() + "/decision",approve,0).statusCode());
+        assertEquals(task,confirmTurn(owner,chat,"结束求职"));
+        timers.fire(due.plusSeconds(172800));
+        api(owner,messages,pay.replace("m2","m4"),409);
+        assertEquals(5,json.readTree(api(owner,path + "/runs",null,200)).size());
+        assertEquals("",json.readTree(api(owner,jobs,null,200)).at("/7/receipt").asString());
+    }
+
+    @Test
+    void b3ImportOnly() throws Exception {
+        var token = jwt("b3-import", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var json = JsonMapper.builder().build();
+        publishTaskAgent(token, "导入助手");
+        var path = "tasks/" + confirmTurn(token,bindBabata(token),"导入求职");
+        var jobs = path + "/recruitment";
+        assertFalse(json.readTree(api(token,path,null,200)).has("nextFireAt"));
+        var data = json.writeValueAsString(List.of(Map.of("id","j1","thread","hr1","body","重庆 Java 后端 25-35K")));
+        api(token,jobs + "/import",data,204);
+        api(token,jobs + "/import",data,204);
+        var rows = json.readTree(api(token,jobs,null,200));
+        assertEquals(1,rows.size());
+        assertEquals("DRAFT",rows.at("/0/status").asString());
+        var decision = jobs + "/" + rows.at("/0/id").asString() + "/decision";
+        assertEquals(409,revisionRequest(token,decision,json.writeValueAsString(Map.of("action","APPROVE")),0).statusCode());
+        assertEquals(204,revisionRequest(token,decision,json.writeValueAsString(Map.of("action","HANDOFF")),0).statusCode());
+        api(token,jobs + "/messages",json.writeValueAsString(Map.of("job","j1","thread","hr1","id","m1",
+                "body","请介绍开发方向")),204);
+        var after = json.readTree(api(token,jobs,null,200));
+        assertEquals("HANDOFF",after.at("/0/status").asString());
+        assertEquals("DRAFT",after.at("/1/status").asString());
+        assertEquals("",after.at("/1/receipt").asString());
+    }
+
+    private static final String ENGINEERING_REQUEST = "Fix add(a, b) in calc.py to return a + b. Keep signature. Run check.py.";
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "B3_WORKER", matches = ".+")
+    @org.junit.jupiter.api.Timeout(180)
+    void b3CodexWorkers(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var owner = jwt("engineering", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var json = JsonMapper.builder().build();
+        var children = new java.util.ArrayList<Process>();
+        var original = "def add(a, b):\n    return a - b\n";
+        var hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(original.getBytes(StandardCharsets.UTF_8)));
+        // 使用可信验收程序，先比对 AST 再执行，避免执行候选附带的其他代码。
+        var check = java.nio.file.Files.writeString(root.resolve("check.py"), """
+                import ast,sys
+                code = sys.stdin.read()
+                expected = 'def add(a,b): return a+b'
+                assert ast.dump(ast.parse(code)) == ast.dump(ast.parse(expected))
+                scope = {}
+                exec(code,scope)
+                for a,b in [(1,2),(-2,4),(0,0)]:
+                    assert scope['add'](a,b)==a+b
+                print("3 passed")
+                """);
+        try {
+            publishTaskAgent(owner, "工程委派");
+            var chat = bindBabata(owner);
+            for (var name : List.of("office","home")) {
+                var dir = java.nio.file.Files.createDirectory(root.resolve(name));
+                java.nio.file.Files.writeString(dir.resolve("calc.py"), original);
+                assertEquals(0, new ProcessBuilder("git","init","-q").directory(dir.toFile()).start().waitFor());
+                var permit = java.nio.file.Files.writeString(root.resolve(name + ".json"), json.writeValueAsString(Map.of(
+                        "file","calc.py","sha256",hash,"request",ENGINEERING_REQUEST,
+                        "test",List.of("/usr/bin/python3","-I",check.toString()),"expires",Instant.now().plusSeconds(300).toString())));
+                var config = java.nio.file.Files.writeString(root.resolve(name + ".tools"), json.writeValueAsString(Map.of(
+                        "codex",Map.of("command", System.getenv("B3_CODEX"), "codex",true,"cwd",dir.toString(),
+                                "approval",permit.toString()))));
+                var ticket = json.readTree(api(owner, "devices/pair-tickets", "{}", 200)).get("ticket").asString();
+                var process = new ProcessBuilder(System.getenv("B3_WORKER"), "-local-test","-acp-only","-server",
+                        "http://127.0.0.1:" + port,"-acp",config.toString()).redirectError(root.resolve(name + ".log").toFile()).start();
+                children.add(process);
+                try (var stdin = process.outputWriter()) { stdin.write(name + "\n" + ticket + "\nYES\n"); }
+                String id = null;
+                for (int i = 0; i < 80 && id == null; i++) {
+                    Thread.sleep(100);
+                    for (var row : json.readTree(api(owner,"connectors/devices",null,200))) {
+                        if (name.equals(row.get("name").asString()) && "ONLINE".equals(row.get("state").asString()))
+                            id = row.get("id").asString();
+                    }
+                }
+                assertNotNull(id);
+                api(owner,"connectors/devices/" + id,json.writeValueAsString(Map.of("enabled",true)),200);
+                api(owner,"connectors/agents",json.writeValueAsString(Map.of("implementation","local-acp",
+                        "name",name,"deviceConnectorId",id,"toolId","codex")),201);
+            }
+            var task = confirmTurn(owner,chat,"委派 office 电脑");
+            var run = json.readTree(api(owner,"tasks/" + task + "/runs",null,200)).at("/0/runId").asString();
+            assertTrue(worker.poll());
+            var result = json.readTree(api(owner,"runs/" + run,null,200));
+            assertEquals("SUCCEEDED", result.get("state").asString(), result.toString());
+            var report = result.get("text").asString();
+            assertTrue(report.contains("3 passed") && report.contains("--- a/calc.py"), report);
+            assertTrue(java.nio.file.Files.readString(root.resolve("office/calc.py")).contains("+"));
+            assertEquals(original,java.nio.file.Files.readString(root.resolve("home/calc.py")));
+            assertFalse(java.nio.file.Files.exists(root.resolve("home.json.receipt")));
+            assertNotEquals(0,new ProcessBuilder("git","rev-parse","--verify","HEAD").directory(root.resolve("office").toFile()).start().waitFor());
+            var office = root.resolve("office").toFile();
+            var remote = new ProcessBuilder("git","remote").directory(office).start();
+            assertTrue(remote.inputReader().readLine() == null && remote.waitFor() == 0);
+            assertEquals(1,java.nio.file.Files.readAllLines(root.resolve("office.log")).stream()
+                    .filter("ACP_CALL received"::equals).count());
+            assertFalse(java.nio.file.Files.readAllLines(root.resolve("home.log")).contains("ACP_CALL received"));
+            api(owner,"tasks/" + task + "/runs",json.writeValueAsString(Map.of("text",ENGINEERING_REQUEST)),409,"repeat");
+            System.out.println("B3 isolated Codex " + report);
+        } finally {
+            children.forEach(Process::destroyForcibly);
+        }
+    }
+
+    @Test
     void planningDeviceSearchTracksBindingsWithoutDispatch() throws Exception {
         var owner = jwt("catalog-owner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var other = jwt("catalog-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
@@ -1725,6 +2078,16 @@ class SecurityIntegrationTest {
             api(owner, "connectors/agents", json.writeValueAsString(Map.of("implementation", "local-acp",
                     "name", name, "deviceConnectorId", Long.toString(id), "toolId", "codex")), 201);
         }
+        publishTaskAgent(owner,"绑定核对");
+        var chat = bindBabata(owner);
+        assertTrue(turn(owner,chat,"委派未指定电脑","clarify-device").contains("指定目标设备"));
+        assertTrue(turn(owner,chat,"委派 office 电脑","propose").contains("提案"));
+        var proposal = lastProposal(owner,chat);
+        var approval = decision(owner,proposal,true);
+        var devicePath = "connectors/devices/" + ids.getFirst();
+        api(owner,devicePath,json.writeValueAsString(Map.of("enabled",false)),200);
+        api(owner,devicePath,json.writeValueAsString(Map.of("enabled",true)),200);
+        api(owner,proposal + "/decision",approval,409);
         var tools = json.readTree(api(owner, path + "browser.tree", null, 200));
         assertEquals(2, tools.size());
         assertNotEquals(tools.at("/0/ref"), tools.at("/1/ref"));
@@ -2275,9 +2638,13 @@ class SecurityIntegrationTest {
     }
 
     private org.springframework.context.ConfigurableApplicationContext workerApp(boolean enabled, String encryptionKey) {
+        return workerApp(enabled, encryptionKey, DB.getJdbcUrl());
+    }
+
+    private org.springframework.context.ConfigurableApplicationContext workerApp(boolean enabled, String encryptionKey, String url) {
         return new org.springframework.boot.builder.SpringApplicationBuilder(Application.class, ConversationTestConfiguration.class)
                 .run("--babata.tasks.enabled=" + enabled, "--babata.tasks.lease-seconds=2",
-                        "--babata.tasks.poll-ms=100", "--server.port=0", "--server.address=127.0.0.1", "--spring.datasource.url=" + DB.getJdbcUrl(),
+                        "--babata.tasks.poll-ms=100", "--server.port=0", "--server.address=127.0.0.1", "--spring.datasource.url=" + url,
                         "--spring.datasource.username=" + DB.getUsername(), "--spring.datasource.password=" + DB.getPassword(),
                         "--babata.oidc.issuer=" + ISSUER, "--babata.oidc.audience=" + AUD,
                         "--babata.oidc.jwks=http://127.0.0.1:" + keys.getAddress().getPort() + "/keys",
@@ -2524,17 +2891,42 @@ class SecurityIntegrationTest {
 
     @Test
     void creativeWorkflow() throws Exception {
-        var token = jwt("creative", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        creativeScenario("video.compose@1", "blue", "video.mp4");
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "P5_PYTHON", matches = ".+")
+    void b4ThreeViews() throws Exception {
+        creativeScenario("blender.hull@1", "fixture-three-views", "model.glb");
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "B4_SPEECH_DIR", matches = ".+")
+    void b4Montage() throws Exception {
+        assertNotNull(System.getenv("P5_PYTHON"));
+        creativeScenario("video.montage@1", "fixture-two-shots", "video.mp4");
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "B4_COMFY_TEMPLATE", matches = ".+")
+    void b4ComfyLive() throws Exception {
+        assertNotNull(System.getenv("P5_PYTHON"));
+        creativeScenario("video.compose@1", "blue ceramic cup on a white table", "video.mp4");
+    }
+
+    private void creativeScenario(String template, String prompt, String output) throws Exception {
+        var token = jwt("creative-" + prompt, ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var other = jwt("other-creative", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var path = publishPlan(token,"workflows","""
                 {"name":"clip","schemaVersion":1,"entry":"concept","policy":{},
                  "nodes":[{"id":"concept","type":"TOOL","ref":"comfy.image@1","input":{"prompt":"${input.text}"}},
-                          {"id":"clip","type":"TOOL","ref":"video.compose@1","input":{"artifactId":"${steps.concept.output.artifactId}"}}],
+                          {"id":"clip","type":"TOOL","ref":"%s","input":{"artifactId":"${steps.concept.output.artifactId}"}}],
                  "edges":[{"from":"concept","to":"clip"}]}
-                """,201);
-        var run = invokePlan(token,path+"/runs","{\"text\":\"blue\"}");
+                """.formatted(template),201);
+        publishTaskAgent(token, "创作助手");
+        var run = conversationWorkflow(token, bindBabata(token), path, prompt);
         assertTrue(graphs.advance());
-        for (var name : java.util.List.of("image.png","video.mp4")) {
+        for (var name : java.util.List.of("image.png", output)) {
             var row = runs.findById(run).orElseThrow();
             assertEquals(ExecutionState.WAITING_EVENT,row.getState());
             assertTrue(renders.poll());
@@ -2543,10 +2935,36 @@ class SecurityIntegrationTest {
             assertTrue(java.nio.file.Files.exists(folder.resolve("request.json")));
             // 默认测试模拟 Worker 回执，配置 Python 后运行同一套真实合成链。
             if (System.getenv("P5_PYTHON") != null) {
-                var worker = new ProcessBuilder(System.getenv("P5_PYTHON"),"-B","-c",
-                        "from worker import tick,Path,sys; tick(Path(sys.argv[1]),demo=True)",renderRoot.toString())
+                if ("video.montage@1".equals(step.getExecutorRef())) {
+                    // 使用本机已有的声道测试样本，绝不向模型发送音频。
+                    int index = 0;
+                    for (String channel : List.of("Front_Left", "Front_Right")) {
+                        java.nio.file.Files.copy(java.nio.file.Path.of(System.getenv("B4_SPEECH_DIR"), channel + ".wav"),
+                                folder.resolve(index + ".wav"));
+                        java.nio.file.Files.writeString(folder.resolve(index + ".txt"), channel.replace('_', ' '));
+                        index++;
+                    }
+                }
+                // 真实模板仅由显式启用的独立场景读取，恢复轮询始终沿用首次提交的作业号。
+                boolean live = prompt.startsWith("blue ceramic");
+                var command = live ? """
+                        import sys,time
+                        from worker import tick,Path
+                        root,folder,template=map(Path,sys.argv[1:])
+                        stop=time.monotonic()+180
+                        while time.monotonic()<stop and not (folder/'result.json').exists():
+                            tick(root,template=template)
+                            time.sleep(1)
+                        assert (folder/'result.json').exists()
+                        """ : "from worker import tick,Path,sys; tick(Path(sys.argv[1]),demo=True)";
+                var worker = new ProcessBuilder(System.getenv("P5_PYTHON"),"-B","-c",command,
+                        renderRoot.toString(), folder.toString(), live ? System.getenv("B4_COMFY_TEMPLATE") : "")
                         .directory(new java.io.File("../clients/creative")).inheritIO().start();
                 assertEquals(0,worker.waitFor());
+                if (live && name.equals("image.png")) {
+                    var qa = JsonMapper.builder().build().readTree(java.nio.file.Files.readString(folder.resolve("qa.json")));
+                    assertTrue(qa.has("promptId") && !qa.has("demo"));
+                }
             } else {
                 java.nio.file.Files.writeString(folder.resolve(name),"fixture");
                 var checksum = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
@@ -2559,7 +2977,17 @@ class SecurityIntegrationTest {
             assertTrue(renders.poll());
             assertTrue(graphs.advance());
             var link = "creative/"+step.getId();
-            assertTrue(api(token,link+"/qa",null,200).contains("bytes"));
+            var report = JsonMapper.builder().build().readTree(api(token,link+"/qa",null,200));
+            assertTrue(report.has("bytes"));
+            if ("blender.hull@1".equals(step.getExecutorRef())) {
+                assertEquals(3, report.get("views").asInt());
+                assertEquals(0, report.get("nonManifoldEdges").asInt());
+                assertEquals(160, report.at("/dimensionsMm/2").asDouble(), .01);
+            }
+            if ("video.montage@1".equals(step.getExecutorRef())) {
+                assertEquals(2, report.get("shots").asInt());
+                assertTrue(report.get("audio").asBoolean() && report.get("subtitles").asBoolean());
+            }
             api(other,link+"/asset",null,404);
             api(token,link+"/asset",null,200);
         }
@@ -2591,4 +3019,155 @@ class SecurityIntegrationTest {
         assertTrue(graphs.advance());
         assertTrue(api(token,"runs/"+run,null,200).contains("draft"));
     }
+    private long conversationWorkflow(String token, String chat, String path, String input) throws Exception {
+        var json = JsonMapper.builder().build();
+        var id = confirmTurn(token, chat, "运行工作流 #" + path.split("/")[1] + " " + input);
+        assertEquals(json.readTree(api(token, path, null, 200)).get("taskId").asString(), id);
+        return Long.parseLong(json.readTree(api(token, lastProposal(token, chat), null, 200)).get("runId").asString());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "BABATA_LIVE_TEST", matches = "true")
+    void b4LivePlan() throws Exception {
+        var owner = jwt("live-b4", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var json = JsonMapper.builder().build();
+        var config = Map.of("baseUrl", System.getenv("BABATA_MODEL_URL"), "apiKey", System.getenv("BABATA_MODEL_KEY"),
+                "name", "B4", "modelKey", System.getenv("BABATA_MODEL_NAME"), "timeoutSeconds", 90);
+        var model = json.readTree(api(owner, "connectors/models", json.writeValueAsString(config), 201));
+        var agent = json.readTree(api(owner, "agents", "{\"name\":\"规划与摘要助手\"}", 201)).get("id").asString();
+        var draft = Map.of("modelConnectorId", model.get("id").asString(), "instructions",
+                "准确遵守本轮格式要求。规划仅安排一个步骤，评估对满足要求的文本直接给 PASS。普通摘要直接返回文本。", "capabilityRefs", List.of());
+        assertEquals(200, change(owner, agent + "/draft", 0, json.writeValueAsString(draft)).statusCode());
+        assertEquals(201, change(owner, agent + "/publish", 1, null).statusCode());
+        var ref = json.readTree(api(owner, "delegations/choices", null, 200)).at("/0/ref").asString();
+        var path = publishPlan(owner, "workflows", """
+                {"name":"会议提取","schemaVersion":1,"planner":"%1$s","evaluator":"%1$s","candidates":["%1$s"],
+                 "policy":{"timeoutSeconds":300,"tokenBudget":32000,"maxSteps":8}}
+                """.formatted(ref), 201);
+        var run = conversationWorkflow(owner, bindBabata(owner), path, "原样提取负责人和日期，保留日期格式，原文：小林负责在 2027-01-06 发布。");
+        assertTrue(graphs.advance());
+        for (int i = 0; i < 7 && worker.poll(); i++) assertTrue(graphs.advance());
+        var row = runs.findById(run).orElseThrow();
+        var tree = api(owner, "runs/" + run + "/tree", null, 200);
+        assertEquals(ExecutionState.SUCCEEDED, row.getState(), tree);
+        var result = api(owner, "runs/" + run, null, 200);
+        assertTrue(result.contains("小林") && result.contains("2027-01-06"), result);
+        System.out.println("B4 dynamic tokens=" + row.getUsedTokens());
+    }
+
+    @Test
+    void b4BackupRestore() throws Exception {
+        var owner = jwt("restore-b4", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        publishTaskAgent(owner, "恢复助手");
+        var chat = bindBabata(owner);
+        var task = confirmTurn(owner, chat, "汇总备份样本");
+        var proposal = lastProposal(owner, chat);
+        var body = decision(owner, proposal, true);
+        var receipt = api(owner, proposal, null, 200);
+        var history = api(owner, chat, null, 200);
+        var run = "runs/" + JsonMapper.builder().build().readTree(receipt).get("runId").asString();
+        // 容器内一致性快照写入独立库，源库继续保留，恢复环境关闭自动领取。
+        var name = "restore_" + UUID.randomUUID().toString().replace("-", "");
+        for (String[] command : List.of(
+                new String[]{"pg_dump","-U",DB.getUsername(),"-Fc","-f","/tmp/b4.dump",DB.getDatabaseName()},
+                new String[]{"createdb","-U",DB.getUsername(),name},
+                new String[]{"pg_restore","-U",DB.getUsername(),"-e","-d",name,"/tmp/b4.dump"})) {
+            var result = DB.execInContainer(command);
+            assertEquals(0, result.getExitCode(), result.getStderr());
+        }
+        int original = port;
+        try (var restored = workerApp(false, ConversationTestConfiguration.KEY,
+                DB.getJdbcUrl().replace("/" + DB.getDatabaseName(), "/" + name))) {
+            port = restored.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+            assertEquals(history, api(owner, chat, null, 200));
+            assertEquals(receipt, api(owner, proposal + "/decision", body, 200));
+            assertEquals(1, JsonMapper.builder().build().readTree(api(owner, "tasks", null, 200)).size());
+            api(owner, "tasks/" + task, null, 200);
+            var recovered = restored.getBean(cc.guyimaple.project.babata.task.StepWorker.class);
+            assertTrue(recovered.poll());
+            assertTrue(api(owner, run, null, 200).contains("SUCCEEDED"));
+        } finally {
+            port = original;
+        }
+        // 两个数据库互不影响，原库仍有同一个待执行步骤。
+        assertTrue(worker.poll());
+        assertTrue(api(owner, run, null, 200).contains("SUCCEEDED"));
+    }
+
+    @Test
+    void b4Limits() throws Exception {
+        var owner = jwt("limits-b4", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var ref = specialist(owner, "局部重规划");
+        var path = publishPlan(owner, "workflows", """
+                {"name":"修订","schemaVersion":1,"planner":"%1$s","evaluator":"%1$s","candidates":["%1$s"],
+                 "policy":{"timeoutSeconds":120,"tokenBudget":32000,"maxSteps":14}}
+                """.formatted(ref), 201);
+        var original = api(owner, path, null, 200);
+        String step = """
+                {"steps":[{"stepId":"one","ref":"%s","dependsOn":[],"input":"review","deliverable":"text"}]}
+                """;
+        var chat = bindBabata(owner);
+        var invalid = conversationWorkflow(owner, chat, path, "越权");
+        assertTrue(graphs.advance());
+        completeAgent(step.formatted("comfy.image@1"));
+        assertEquals(ExecutionState.FAILED, runs.findById(invalid).orElseThrow().getState());
+        var run = conversationWorkflow(owner, chat, path, "修订");
+        assertTrue(graphs.advance());
+        for (int i = 1; i <= 4; i++) {
+            completeAgent(step.formatted(ref));
+            completeAgent("稿件" + i);
+            completeAgent("{\"decision\":\"REPLAN\",\"reason\":\"修订\"}");
+        }
+        var row = runs.findById(run).orElseThrow();
+        assertEquals(ExecutionState.WAITING_EVENT, row.getState());
+        assertEquals(4, row.getPlanVersion());
+        assertEquals(original, api(owner, path, null, 200));
+        var history = steps.findByOwnerIdAndRunIdOrderById(row.getOwnerId(), run);
+        assertEquals(13, history.size());
+        assertEquals("稿件1", history.get(1).getOutput().get("text"));
+        assertTrue(history.get(9).getInput().get("text").toString().contains("稿件1"));
+        assertTrue(history.stream().noneMatch(s -> "comfy.image@1".equals(s.getExecutorRef())));
+        var confirmation = history.getLast().getInput().get("correlation");
+        api(owner, "signals", "{\"correlation\":\"" + confirmation + "\"}", 202);
+        for (int i = 0; i < 10; i++) waits.deliver();
+        assertTrue(waits.resume());
+        assertTrue(graphs.advance());
+        var result = api(owner, "runs/" + run, null, 200);
+        assertTrue(result.contains("稿件1") && result.contains("稿件4"));
+    }
+
+    @Test
+    void b4RevisionAndLastSlot() throws Exception {
+        var token = jwt("b4-version", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var ref = specialist(token, "核对");
+        var path = publishPlan(token, "workflows", """
+                {"name":"确认","schemaVersion":1,"planner":"%1$s","evaluator":"%1$s","candidates":["%1$s"],
+                 "policy":{"tokenBudget":16000,"timeoutSeconds":120,"maxSteps":4}}
+                """.formatted(ref), 201);
+        var json = JsonMapper.builder().build();
+        var chat = bindBabata(token);
+        assertTrue(turn(token, chat, "运行工作流 #" + path.split("/")[1] + " 初稿", "old").contains("提案"));
+        var proposal = lastProposal(token, chat);
+        var confirmed = decision(token, proposal, true);
+        var revision = json.readTree(api(token, path, null, 200)).get("version").asLong();
+        assertEquals(201, revisionRequest(token, path + "/publish", "{}", revision).statusCode());
+        api(token, proposal + "/decision", confirmed, 409);
+        var run = conversationWorkflow(token, chat, path, "新稿");
+        assertTrue(graphs.advance());
+        completeAgent("""
+                {"steps":[{"stepId":"one","ref":"%s","dependsOn":[],"input":"review","deliverable":"text"}]}
+                """.formatted(ref));
+        completeAgent("最后一步的成果");
+        completeAgent("{\"decision\":\"REPLAN\",\"reason\":\"复核\"}");
+        var tree = json.readTree(api(token, "runs/" + run + "/tree", null, 200));
+        assertEquals(4, tree.size());
+        var confirmation = tree.get(3).get("confirmation").asString();
+        assertTrue(confirmation.startsWith("confirm-"));
+        api(token, "signals", "{\"correlation\":\"" + confirmation + "\"}", 202);
+        for (int i = 0; i < 10; i++) waits.deliver();
+        assertTrue(waits.resume());
+        assertTrue(graphs.advance());
+        assertTrue(api(token, "runs/" + run, null, 200).contains("最后一步的成果"));
+    }
+
 }

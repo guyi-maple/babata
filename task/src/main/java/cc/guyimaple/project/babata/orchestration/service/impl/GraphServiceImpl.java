@@ -144,6 +144,9 @@ public class GraphServiceImpl implements GraphService {
         if (type.equals("WAIT_EVENT") || type.equals("APPROVAL")) {
             boolean approval = type.equals("APPROVAL");
             if (!approval) {
+                // 没有剩余汇合名额时，确认节点自身交付已完成的成果。
+                if ("result".equals(node.get("id")) && node.containsKey("confirmedOutput"))
+                    input.put("confirmedOutput", node.get("confirmedOutput"));
                 input.put("waitType", node.get("ref"));
                 input.put("correlation", text);
             }

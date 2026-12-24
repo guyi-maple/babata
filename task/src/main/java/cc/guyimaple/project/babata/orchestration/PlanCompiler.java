@@ -10,7 +10,8 @@ public final class PlanCompiler {
             "\\$\\{(input\\.[a-zA-Z][a-zA-Z0-9_]*|steps\\.[a-zA-Z][a-zA-Z0-9_-]*\\.output(?:\\.(?:text|artifactId))?)\\}");
     /** 已注册的受限本地创作模板及其固定交付文件名。 */
     public static final Map<String,String> FILES = Map.of("comfy.image@1","image.png",
-            "video.compose@1","video.mp4","blender.model@1","model.glb");
+            "video.compose@1","video.mp4","blender.model@1","model.glb",
+            "blender.hull@1","model.glb","video.montage@1","video.mp4");
     private static final Set<String> FORKS = Set.of("PARALLEL", "CONDITION");
     private PlanCompiler() {}
 
@@ -30,6 +31,7 @@ public final class PlanCompiler {
                 && (BuiltinTools.implicit(ref) || "mock.write@1".equals(ref))));
         if (team) return supervisor(body, policy, request, max);
         if (body.containsKey("planner")) {
+            require(((List<?>) allow).isEmpty());
             keys(body, "schemaVersion", "planner", "evaluator", "candidates", "policy");
             require(policy.containsKey("tokenBudget") && policy.containsKey("timeoutSeconds") && max >= 4);
             var pool = new LinkedHashSet<String>();
@@ -116,7 +118,7 @@ public final class PlanCompiler {
                 var sourceRef = nodes.get(source).getOrDefault("ref","");
                 if (path.endsWith(".artifactId")) require("asr.transcribe@1".equals(sourceRef) || FILES.containsKey(sourceRef));
                 // 图内视频和浮雕只能消费图片资产，拒绝把模型文本或其他媒体当作图片标识。
-                if (Set.of("blender.model@1","video.compose@1").contains(node.getOrDefault("ref","")))
+                if (Set.of("blender.model@1","video.compose@1","video.montage@1","blender.hull@1").contains(node.getOrDefault("ref","")))
                     require(path.endsWith(".artifactId") && "comfy.image@1".equals(sourceRef));
             }
             if (type.equals("WAIT_EVENT") || type.equals("APPROVAL")) require(scope.isEmpty());
@@ -179,7 +181,7 @@ public final class PlanCompiler {
         switch (type) {
             case "TOOL" -> {
                 var ref = string(raw, "ref");
-                if ("blender.model@1".equals(ref)) {
+                if (Set.of("blender.model@1","blender.hull@1").contains(ref)) {
                     keys(raw,"id","type","ref","input","targetHeightMm");
                     node.put("targetHeightMm",limit(raw,"targetHeightMm",160,500));
                 } else keys(raw, "id", "type", "ref", "input");

@@ -16,7 +16,7 @@ public class DelegationController {
     private final TaskClient tasks;
     @Value("${babata.task-sdk.secret:}") private String secret;
 
-    /** 获取用于当前轮规划的内置执行器。 */
+    /** 获取本轮可用的内置与本地执行器。 */
     @GetMapping("/choices")
     public List<Choice> choices() { return tasks.choices(); }
 
@@ -24,9 +24,21 @@ public class DelegationController {
     @PostMapping("/preview")
     public TaskCard preview(@RequestHeader(value = "X-Babata-Service", defaultValue = "") String key,
                             @RequestBody Delegation input) {
+        verify(key);
+        return tasks.preview(input);
+    }
+
+    /** 仅受信会话可登记变更意图，提交仍走统一决定接口。 */
+    @PostMapping("/manage")
+    public ManagementReply manage(@RequestHeader(value = "X-Babata-Service", defaultValue = "") String key,
+                                  @RequestBody Management command) {
+        verify(key);
+        return tasks.manage(command);
+    }
+
+    private void verify(String key) {
         if (secret.isBlank() || !java.security.MessageDigest.isEqual(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 key.getBytes(java.nio.charset.StandardCharsets.UTF_8))) throw new NoSuchElementException();
-        return tasks.preview(input);
     }
 
     /** 核对决定并返回可重放回执。 */
@@ -40,4 +52,12 @@ public class DelegationController {
     /** 只读查询最近的本人任务。 */
     @GetMapping("/recent")
     public String recent() { return tasks.recent(); }
+    /** 仅允许已核验会话登记求职意图，用户确认后才创建任务。 */
+    @PostMapping("/recruit")
+    public TaskCard recruit(@RequestHeader(value = "X-Babata-Service", defaultValue = "") String key,
+                            @RequestBody JobSearch request) {
+        verify(key);
+        return tasks.recruit(request);
+    }
+
 }

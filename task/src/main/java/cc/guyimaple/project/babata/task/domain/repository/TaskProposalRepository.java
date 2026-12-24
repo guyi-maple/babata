@@ -8,8 +8,8 @@ import java.util.Optional;
 
 /** 对提案按账户隔离，串行处理修订与提交。 */
 public interface TaskProposalRepository extends JpaRepository<TaskProposalEntity, Long> {
-    /** 按最近提交时间返回当前账户有首轮回执的十个提案。 */
-    java.util.List<TaskProposalEntity> findTop10ByOwnerIdAndRunIdIsNotNullOrderBySubmittedAtDesc(Long ownerId);
+    /** 按最近提交时间返回当前账户有任务回执的十个提案。 */
+    java.util.List<TaskProposalEntity> findTop10ByOwnerIdAndTaskIdIsNotNullOrderBySubmittedAtDesc(Long ownerId);
 
     /** 按来源查找已创建的提案，消息重放不再创建。 */
     Optional<TaskProposalEntity> findByOwnerIdAndConversationIdAndMessageId(Long owner, Long conversation, Long message);

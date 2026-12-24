@@ -60,6 +60,8 @@ export function LegacyCanvas({
   const active = graph.nodes.find((n) => n.id === selected)
   const options = [
     { label: '图片 · ComfyUI', value: 'comfy.image@1' },
+    { label: '三视图轮廓 · Blender', value: 'blender.hull@1' },
+    { label: '双镜头 · 需要作业音轨与字幕', value: 'video.montage@1' },
     { label: '视频 · FFmpeg', value: 'video.compose@1' },
     { label: '浮雕 · Blender', value: 'blender.model@1' },
     ...(agents.data || [])
@@ -168,7 +170,7 @@ export function LegacyCanvas({
                       : 'artifactId'
                   edit({
                     ref,
-                    targetHeightMm: ref === 'blender.model@1' ? active.targetHeightMm : undefined,
+                    targetHeightMm: ['blender.model@1','blender.hull@1'].includes(ref) ? active.targetHeightMm : undefined,
                     type: key === 'text' ? 'AGENT' : 'TOOL',
                     input: { [key]: Object.values(active.input ?? {})[0] ?? '${input.text}' },
                   })
@@ -210,7 +212,7 @@ export function LegacyCanvas({
                   />
                 </div>
               ))}
-            {active.ref === 'blender.model@1' && (
+            {['blender.model@1','blender.hull@1'].includes(active.ref ?? '') && (
               <label>
                 浮雕目标高度（毫米，1–500）
                 <InputNumber

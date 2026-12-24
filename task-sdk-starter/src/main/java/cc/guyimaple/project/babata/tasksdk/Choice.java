@@ -1,4 +1,4 @@
 package cc.guyimaple.project.babata.tasksdk;
 
-/** 对主 Agent 可见的文本执行器及其公开用途。 */
-public record Choice(String ref, String name, String purpose) {}
+/** 主助手可见的候选及设备绑定，工具声明不等于写权限。 */
+public record Choice(String ref, String name, String purpose, String deviceId, String deviceName, String toolId, String deviceVersion) {}

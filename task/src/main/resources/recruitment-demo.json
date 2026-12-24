@@ -1,0 +1,18 @@
+{
+  "/jobs": [
+    {"id":"j1","thread":"hr1","body":"重庆 Java 后端 混合 35K"},
+    {"id":"j2","thread":"hr2","body":"北京 Go 平台 远程 30K"}
+  ],
+  "/page2": [
+    {"id":"j1","thread":"hr1","body":"重庆 Java 后端 混合 35K"},
+    {"id":"j3","thread":"hr3","body":"重庆 Java 后端 外包 驻场 15K"},
+    {"id":"j4","thread":"hr4","body":"重庆 Java 后端 混合 30K"},
+    {"id":"j5","thread":"hr5","body":"重庆 Go 后端 远程 28K"}
+  ],
+  "/messages": [
+    {"id":"m1","thread":"hr1","body":"请介绍开发方向"},
+    {"id":"m1","thread":"hr1","body":"请介绍开发方向"},
+    {"id":"m2","thread":"hr1","body":"期望薪资？"},
+    {"id":"m3","thread":"hr1","body":"明天面试？"}
+  ]
+}

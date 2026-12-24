@@ -165,9 +165,49 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
+## B2 对话创建持续任务
+
+1. 配置 Babata 和已发布的内置文本助手。发送“每天上海时间九点，先让整理助手整理以下测试数据，再让摘要助手汇总”，附上测试文本。核对任务卡中的执行顺序、输入、预算、时区和触发策略，确认后可关闭网页。
+2. 定时任务等待首个到期点。任务中心显示下次执行时间、运行历史和每轮成果。每轮使用确认时的输入，后续节点读取上一步输出。文本流程不会自动从外部站点拉取新数据。
+3. 在另一会话按任务编号或准确名称询问历史，或要求“改为每天下午三点”“暂停”“恢复”“取消指定运行”“结束”。同名时补充编号。变更需确认，旧版本冲突时重新核对。结束只关闭未来入口，取消进行中的运行需指定运行编号。
+4. 在工作流工作室打开带提案编号的定义，可用 FlowGram 编辑并发布。发布后在 Babata 对话中要求该任务采用最新流程，核对图和预算后确认。原有运行保留原版本。
+
+|入口|行为|
+|---|---|
+|`POST /api/v1/delegations/manage`|受信会话 SDK 调用。HISTORY 查询最近十次修订和运行。PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
+|`POST /api/v1/tasks/{id}/events`|使用账户令牌、`Idempotency-Key` 消息编号和 `{"event":"ready"}`，仅匹配已绑定事件名的任务。重复投递返回同一运行。唤醒等待步骤仍使用 `POST /api/v1/signals`|
+|`PUT /api/v1/tasks/{id}/authorization`|用 If-Match 任务版本确认 preferences 字符串映射、operation、target、payload、quota 和 expiresAt（UTC 时间）。同一任务同时保留一项生效范围，更新替换原授权|
+|`DELETE /api/v1/tasks/{id}/authorization`|用 If-Match 撤销当前授权|
+|`GET /api/v1/tasks/{id}/progress?key=业务键`|查询偏好、余额、游标和回执。外部调用预占和对账仅供任务模块内部适配器使用|
+
+执行专项回归需要 JDK 21、Docker 和 PostgreSQL 17 测试镜像。
+
+```bash
+mvn -pl application -am test '-Dtest=SecurityIntegrationTest#b2*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+## B3 指定电脑与持续求职
+
+**工程委派**　先按[设备接入指南](docs/device/README.md#codex-单文件工程委派)配置工具和本地许可，再让 Babata 将指定文件的修改和验收交给指定电脑。提案显示设备名、编号、工具和连接器。确认后仅投递一次，Codex 提供候选文件，本机验收通过后才替换。通用 ACP 不能由能力名推断写权限。无本地许可时 Codex 只分析，断线使用原设备的 `-reconcile` 核对。
+
+**合成求职**　向 Babata 说明“使用合成站演示，按 Java-v1 简历每天上海时间九点筛选重庆后端，最低 15K，排除外包，每天最多首次沟通一个岗位”。核对提案后进入任务中心，可查看匹配证据、模拟回执、注入合成 HR 消息、核对草稿或撤销模拟发送权限。只自动回答限定的开发方向问题，同一会话有待审内容时须先处理，再投递下一条。结束求职时按任务编号发起终止并确认。
+
+**人工导入**　向 Babata 指定“人工导入重庆后端岗位，按 Go-v1 简历匹配，最低 20K”。在任务详情导入有权使用的脱敏材料。简历版本只代表本人确认的开发方向，支持 Java-v1 和 Go-v1。岗位需提供稳定编号、会话编号和包含地区、方向、技能、K 月薪的描述。本人接管后可导入该会话的 HR 消息。工作台仅生成草稿，不登录招聘平台，不代发或投递。
+
+|接口（均位于 /api/v1）|用途|
+|---|---|
+|POST /delegations/recruit|由可信会话 SDK 提交 mode、resume、salaryK、exclude 和来源。MOCK 另传六字段 cron 和 dailyLimit，IMPORT 无定时器。两种模式都需确认提案|
+|GET /tasks/{id}/recruitment|查看岗位、消息、状态、草稿和合成回执|
+|POST /tasks/{id}/recruitment/import|仅 IMPORT，提交最多 50 条 `[{"id":"j1","thread":"hr1","body":"重庆 Go 后端 25-35K"}]`|
+|POST /tasks/{id}/recruitment/messages|提交 `{"job":"j1","thread":"hr1","id":"m1","body":"请介绍开发方向"}`，同一消息保持原编号|
+|POST /tasks/{id}/recruitment/{item}/decision|If-Match 指定记录版本，action 可选 APPROVE、REJECT、HANDOFF。仅合成站允许 APPROVE|
+|POST /tasks/{id}/recruitment/revoke|撤销该任务的模拟发送权限，恢复调度也不会重新授权|
+
+详细证据、测试命令、真实平台接入限制见 [B3 验收记录](docs/b3-acceptance.md)。
+
 ## 持久任务与运行控制
 
-默认启用后台调度。启动应用后会自动领取数据库中已到期的单步 Agent 任务，并可能产生模型调用费用。仅需创建或查看任务时，可设置 `BABATA_TASKS_ENABLED=false` 关闭当前实例的轮询。
+默认启用后台调度。启动应用后会自动领取数据库中已到期的单步 Agent 和流程任务，并可能产生模型调用费用。仅需创建或查看任务时，可设置 `BABATA_TASKS_ENABLED=false` 关闭当前实例的轮询。
 
 使用已发布的 Agent 测试手动入队。所有请求需要 Bearer 令牌，POST 的请求体为 JSON。示例 ID 需替换为上一步实际返回的字符串。
 
@@ -439,3 +479,16 @@ mvn -pl application -am test '-Dtest=DynamicPlanTest,SecurityIntegrationTest#dyn
 ```
 
 设置 P5_PYTHON 时，创作集成测试会启动独立进程生成图片和视频。省略时使用测试清单。浏览器回归沿用 StudioE2eIT。创作与模拟转写使用不同版本授权，暂不支持放入同一张图。
+
+## B4 从对话运行已发布的工作流
+
+先在当前账户发布一个动态计划或创作工作流。绑定 Babata 后，在新消息中输入 `运行工作流 #123 提取负责人和日期，原文：小林负责在 2027-01-06 发布。`，将 123 换成流程定义 ID。检查提案中的版本、执行器、策略与输入后确认。提案之后如果又发布了新版本，需要重新发起。同一张卡重复确认只返回原回执。当前入口要求明确的编号，不能通过模糊名称选取目标。
+
+动态计划的 `policy.allow` 需留空。模型只使用已经授权的文本助手和计划指定的渲染模板。每次运行每种渲染模板只允许提交一次。三次重规划之后仍需修订或下一轮放不下时，前往任务中心查看各轮成果，选择确认或取消。模拟会议的输入格式为 `运行工作流 #123 stream-case meeting-ready`，两个参数分别为模拟音频标识和等待信号。模拟审批不会写入飞书。
+
+两个新增模板都以当前账户的图片步骤为唯一直接前驱。
+
+- `blender.hull@1` 接收横排等宽的正、侧、俯三张方形轮廓图，白色为实体，三图须等比例对齐。按 32³ 体素求交、焊接、校正法线、三角化、导出并回读 GLB。适合轮廓近似，无法还原轮廓不可见的凹面。
+- `video.montage@1` 将偶数宽图片的左右两幅各显示两秒。管理员在当前私有作业目录放入已获授权的 `0.wav`、`1.wav` 和对应的单行 UTF-8 字幕 `0.txt`、`1.txt`。素材齐备后启动，每段音频裁剪或补静音至两秒。交付 H.264、AAC、mov_text 三轨 MP4。未开放聊天指定文件路径或远程下载。
+
+按 [B4 验收记录](docs/b4-acceptance.md) 复验。真实规划单独执行 `python3 scripts/verify-b1-live.py --b4`，使用 B1 相同的三个模型变量，可能计费。设备和外部服务的未验收项见记录。

@@ -23,6 +23,7 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 final class AgentStepExecutor implements StepExecutor {
+    private final cc.guyimaple.project.babata.device.domain.repository.DeviceConnectorRepository devices;
     private final ExecutionJournal journal;
     private final StepLeaseService leases;
     private final cc.guyimaple.project.agent.registry.service.AgentConnectorService instances;
@@ -93,9 +94,15 @@ final class AgentStepExecutor implements StepExecutor {
         }
         var model = (Map<?, ?>) snapshot.get("model");
         if (!Boolean.TRUE.equals(model.get("localAcp"))) verifyModel(a.ownerId(), model);
-        // 已确认的文本委派不继承普通交互助手的设备和网络工具。
-        var restricted = snapshot.get("policy") instanceof Map<?, ?> policy && Boolean.TRUE.equals(policy.get("textOnly"));
+        // 动态计划（含升级前已入队的运行）及文本委派均不继承普通助手的设备和网络工具。
+        var restricted = run.getVersionSnapshot().containsKey("dynamic")
+                || run.getVersionSnapshot().get("policy") instanceof Map<?, ?> policy && Boolean.TRUE.equals(policy.get("textOnly"));
         var agent = restricted ? instances.textOnly(connectorId, null) : instances.resolve(connectorId);
+        // 网关绑定连接代次后再核对确认时的版本，拒绝停用后重新启用的旧委派。
+        if (snapshot.get("policy") instanceof Map<?,?> policy && policy.get("acpDevice") instanceof String device) {
+            devices.findByOwnerIdAndDeviceId(a.ownerId(), Long.valueOf(device))
+                    .filter(d -> d.isEnabled() && d.getVersion().toString().equals(policy.get("acpVersion"))).orElseThrow();
+        }
         UUID execution = UUID.randomUUID();
         var session = "run:" + a.runId() + (run.getGraphReady() == null ? "" : ":step:" + a.stepId());
         var context = new RunContext(a.ownerId(), new UUID(0, run.getTaskId()), execution,

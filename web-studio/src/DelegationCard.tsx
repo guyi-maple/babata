@@ -9,7 +9,7 @@ import { AgentMarkdown } from './AgentMarkdown'
 
 type Card = {
   id: string; digest: string; revision: number; objective: string; input: string; executorName: string
-  executorRef: string; state: 'PENDING' | 'SUBMITTED' | 'REJECTED'; taskId?: string; runId?: string
+  scope?: string; conflict?: string; schedule?: string; executorRef: string; state: 'PENDING' | 'SUBMITTED' | 'REJECTED'; taskId?: string; runId?: string
 }
 type Outcome = { state: string; text?: string; taskId: string; usedTokens: number }
 
@@ -39,7 +39,10 @@ function OutcomeView({ card, go }: { card: Card; go: Go }) {
       <Button type="link" onClick={() => go('tasks', 'run-' + id)}>查看运行与成果</Button>
     </div>
     {(offline || q.isError) && <small>事件连接中断，正在重新查询任务。</small>}
-    {result?.state === 'SUCCEEDED' && result.text && <AgentMarkdown text={result.text} />}
+    {result?.state === 'SUCCEEDED' && result.text &&
+      (card.scope === 'ACP' ? <pre>{result.text}</pre> : <AgentMarkdown text={result.text} />)}
+    {card.scope === 'ACP' && result?.state === 'WAITING_EVENT' &&
+      <p>设备执行结果待核实，请在原电脑核对回执和工作区，勿重复提交。</p>}
     {result?.state === 'FAILED' && <p>执行失败，请查看运行详情。</p>}
   </>
 }
@@ -64,16 +67,20 @@ export function DelegationCard({ id, go }: { id: string; go: Go }) {
   })
   return <article className="delegation" aria-label="任务提案">
     <strong>{card.objective}</strong>
-    <small title={card.executorRef}>{card.executorName} · 一次执行 · 仅文本，不调用设备或外部工具</small>
+    <small title={card.executorRef}>{card.scope === 'CONTROL' ? '变更任务' :
+      <>{card.executorName} · {card.schedule || '一次执行'}{card.scope !== 'PUBLISHED' && card.scope !== 'RECRUIT' && card.scope !== 'ACP' && ' · 仅文本，不调用设备或外部工具'}</>}</small>
     <details open={card.state === 'PENDING'}><summary>查看委派输入</summary><pre>{card.input}</pre></details>
     {card.state === 'PENDING' && <>
       <div className="row">
-        <Button type="primary" disabled={!!busy} onClick={() => decide(true)}>确认执行</Button>
+        {card.conflict && <span role="alert">{card.conflict}</span>}
+        <Button type="primary" disabled={!!busy || !!card.conflict} onClick={() => decide(true)}>确认执行</Button>
         <Button disabled={!!busy} onClick={() => decide(false)}>拒绝执行</Button>
       </div>
       {q.isError && <small>提交状态未知，请重新读取提案。</small>}
     </>}
-    {card.state === 'REJECTED' && <span>已拒绝，未创建任务。</span>}
+    {card.state === 'REJECTED' && <span>{card.scope === 'CONTROL' ? '已拒绝，任务未变更。' : '已拒绝，未创建任务。'}</span>}
+    {card.state === 'SUBMITTED' && !card.runId &&
+      <Button type="link" onClick={() => go('tasks', 'task-' + card.taskId)}>任务 {card.taskId} · 查看状态与历史</Button>}
     {card.state === 'SUBMITTED' && card.runId && <OutcomeView card={card} go={go} />}
   </article>
 }

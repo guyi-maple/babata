@@ -21,4 +21,7 @@ public interface TaskRepository extends JpaRepository<TaskEntity, Long> {
 
     /** 仅返回归属当前账户的指定记录。 */
     Optional<TaskEntity> findByOwnerIdAndId(Long ownerId, Long id);
+    /** 最多读取两个同名任务，避免把有歧义的名称当成唯一引用。 */
+    List<TaskEntity> findTop2ByOwnerIdAndObjective(Long owner, String objective);
+
 }

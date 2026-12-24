@@ -17,7 +17,7 @@ class DynamicPlanTest {
 
     private Map<String,Object> snapshot() {
         return Map.of("dynamic",Map.of("planner",AGENT,"evaluator",AGENT,
-                        "candidates",List.of("comfy.image@1","video.compose@1")),
+                        "candidates",List.of(AGENT,"comfy.image@1","video.compose@1")),
                 "plan",List.of(Map.of("ref",AGENT,"model",Map.of())),"input",Map.of("text","clip"),
                 "policy",Map.of("tokenBudget",8000,"timeoutSeconds",60,"maxSteps",32));
     }
@@ -44,10 +44,22 @@ class DynamicPlanTest {
         var rows = new HashMap<String,TaskStepEntity>();
         for (int round=1;round<=4;round++) {
             String prefix = "v"+round+"_";
-            rows.put(prefix+"planner",completed(PLAN));
+            rows.put(prefix+"planner",completed("""
+                    {"steps":[{"stepId":"review","ref":"agent:1@2","dependsOn":[],"input":"review","deliverable":"notes"}]}
+                    """));
             rows.put(prefix+"evaluate",completed("{\"decision\":\"REPLAN\",\"reason\":\"retry\"}"));
             if (round<4) assertEquals("v"+(round+1)+"_planner",DynamicPlan.build(snapshot(),rows).getLast().get("id"));
         }
-        assertThrows(IllegalArgumentException.class,()->DynamicPlan.build(snapshot(),rows));
+        var wait = DynamicPlan.build(snapshot(),rows).getLast();
+        assertEquals("USER_INPUT", wait.get("ref"));
+        assertEquals("v4_confirm", wait.get("id"));
+    }
+
+    @Test
+    void refusesRepeatedRenderAfterRename() {
+        var rows = Map.of("v1_planner", completed(PLAN),
+                "v1_evaluate", completed("{\"decision\":\"REPLAN\",\"reason\":\"retry\"}"),
+                "v2_planner", completed(PLAN.replace("clip","changed")));
+        assertThrows(IllegalArgumentException.class, () -> DynamicPlan.build(snapshot(),rows));
     }
 }
