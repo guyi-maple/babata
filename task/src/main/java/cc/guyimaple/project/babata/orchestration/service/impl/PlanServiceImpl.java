@@ -450,7 +450,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
                 node.put("quota",limit(policy,"maxCalls",64,64));
                 continue;
             }
-            if (c==null || !Set.of("PROVIDER","TOOL","DEVICE").contains(c.kind())
+            if (c==null || !Set.of("PROVIDER","TOOL","DEVICE","RESOURCE").contains(c.kind())
                     || !"AVAILABLE".equals(c.status()) || !"PUBLISHED".equals(c.publication())
                     || grant==null || !grant.isEnabled() || !grant.getBinding().equals(c.binding())
                     || grant.getRemaining()<counts.get(c.ref()).size()) throw new AccessDeniedException("Capability unavailable");

@@ -229,8 +229,13 @@ public class DelegationServiceImpl implements TaskClient {
                 created.setObjective(content.objective());
                 created.setExecutorRef(ref);
                 created.setState(TaskState.ACTIVE);
+                var selected = search.resolve(ref);
+                if (!binding.equals(selected.binding())) throw new TaskConflict();
+                boolean manual = selected.resourceTarget() != null && selected.requiresApproval();
+                // 审批等待与实际请求分别计时，重领时仅使用原快照决定操作键。
                 created.setPolicySnapshot(Map.of("binding",binding,"publication",Long.toString(revision),
-                        "timeoutSeconds",search.resolve(ref).policy().timeoutSeconds(),"proposal",Long.toString(id)));
+                        "requiresApproval",manual,"timeoutSeconds",selected.policy().timeoutSeconds() + (manual ? 600 : 0),
+                        "proposal",Long.toString(id)));
                 task = records.save(created).getId();
                 row.setRunId(tasks.bind(task,null,content));
             }
@@ -533,5 +538,13 @@ public class DelegationServiceImpl implements TaskClient {
     @Transactional
     public String configure(ConfigurationTurn turn) {
         return configurations.suggest(turn);
+    }
+
+    private final cc.guyimaple.project.babata.task.service.ResourceInvocations resourceInvocations;
+
+    /** 独立于提案只读事务执行工具，调用记录由网关短事务维护。 */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request) {
+        return resourceInvocations.tool(request);
     }
 }

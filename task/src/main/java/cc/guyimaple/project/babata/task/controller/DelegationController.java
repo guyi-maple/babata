@@ -66,4 +66,12 @@ public class DelegationController {
         verify(key);
         return tasks.configure(turn);
     }
+
+    /** 仅接受通过服务校验的会话工具请求。 */
+    @PostMapping("/resource-tool")
+    public tools.jackson.databind.JsonNode resourceTool(@RequestHeader(value = "X-Babata-Service", defaultValue = "") String key,
+                                                       @RequestBody tools.jackson.databind.JsonNode request) {
+        verify(key);
+        return tasks.resourceTool(request);
+    }
 }

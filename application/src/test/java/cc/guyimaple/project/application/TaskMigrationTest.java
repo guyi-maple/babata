@@ -52,6 +52,13 @@ class TaskMigrationTest {
             }
             try (var factory = mapping(postgres)
                     .managedClass(cc.guyimaple.project.babata.task.domain.entity.ConfigurationEventEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.resource.domain.entity.CapabilityDefinitionEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.resource.domain.entity.ResourceAccessBindingEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.resource.domain.entity.ResourceCapabilityBindingEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.resource.domain.entity.ResourceDefinitionEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.resource.domain.entity.ResourceEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.resource.domain.entity.ResourceHealthEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.task.domain.entity.GatewayCallEntity.class)
                     .managedClass(SchedulerGateEntity.class).managedClass(ArchiveEntryEntity.class)
                     .managedClass(TaskRunEntity.class).managedClass(TaskProposalEntity.class)
                     .managedClass(ModelConnectorEntity.class).managedClass(ModelRevisionEntity.class)

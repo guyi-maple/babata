@@ -29,6 +29,7 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
+import cc.guyimaple.project.babata.capability.resource.ResourceFailure;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,7 +69,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 使用临时 PostgreSQL 和模拟身份端点验证账户隔离及业务接口。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@org.springframework.context.annotation.Import({MappingFixture.class,ReceiptFixture.class,ArbitraryFixture.class,ConversationTestConfiguration.class})
+@org.springframework.context.annotation.Import({ResourceDriverFixture.class,MappingFixture.class,ReceiptFixture.class,ArbitraryFixture.class,ConversationTestConfiguration.class})
 class SecurityIntegrationTest {
     private static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:17");
     private static final String ISSUER = "https://issuer.example.test";
@@ -148,10 +149,10 @@ class SecurityIntegrationTest {
                 var action = text.startsWith("执行已选流程 ") ? mapper.readTree(text.substring("执行已选流程 ".length()))
                         : text.startsWith("取消单轮 ") ? Map.of("action","manage","task",text.split(" ")[1],
                         "operation","CANCEL_RUN","runId",text.split(" ")[2]) : switch (text) {
-                    case "立即测试","定时测试","事件测试","缺失输入","配置测试","独立能力","异步测试" -> {
+                    case "资源查询","立即测试","定时测试","事件测试","缺失输入","配置测试","独立能力","异步测试" -> {
                         var catalog = mapper.readTree(messages.get(0).get("content").asString()
                                 .split("BABATA_CATALOG=")[1].split("BABATA_CHOICES=")[0]);
-                        var name = text.equals("独立能力") ? "current.time@1" : text.equals("异步测试")
+                        var name = text.equals("资源查询") ? "/test.weather@1" : text.equals("独立能力") ? "current.time@1" : text.equals("异步测试")
                                 ? ":current.time@2" : ":"+ArbitraryFixture.CODE+"@7";
                         var target = catalog.values().stream().filter(c -> c.get("ref").asString().endsWith(name))
                                 .findFirst().orElseThrow();
@@ -162,7 +163,7 @@ class SecurityIntegrationTest {
                         };
                         yield Map.of("action",text.equals("配置测试") ? "configure" : "propose",
                                 "ref",target.get("ref").asString(),"objective",text,"trigger",trigger,
-                                "input",text.equals("缺失输入") || text.equals("独立能力") || text.equals("异步测试") ? Map.of() : Map.of("value",7));
+                                "input",text.equals("资源查询") || text.equals("缺失输入") || text.equals("独立能力") || text.equals("异步测试") ? Map.of() : Map.of("value",7));
                     }
                     case "委派 office 电脑", "委派未指定电脑" -> {
                         var candidates = mapper.readTree(messages.get(0).get("content").asString().split("BABATA_CHOICES=")[1]);
@@ -317,6 +318,8 @@ class SecurityIntegrationTest {
                 ? "," + System.getenv("BABATA_MODEL_URL") : ""));
         keys.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         keys.start();
+        servers = new ResourceServers();
+        props.add("babata.resources.allowed-targets", servers::targets);
         props.add("spring.datasource.url", DB::getJdbcUrl);
         props.add("spring.datasource.username", DB::getUsername);
         props.add("spring.datasource.password", DB::getPassword);
@@ -330,6 +333,7 @@ class SecurityIntegrationTest {
         // 先停止周期任务，避免关闭临时数据库后仍有轮询线程申请连接。
         scheduler.shutdown();
         if (keys != null) keys.stop(0);
+        if (servers != null) servers.close();
         DB.close();
     }
 
@@ -1621,6 +1625,7 @@ class SecurityIntegrationTest {
     private org.springframework.context.ConfigurableApplicationContext standalone(Class<?> type, int taskPort) {
         return new org.springframework.boot.builder.SpringApplicationBuilder(type)
                 .run("--babata.tasks.enabled=false", "--server.port=0", "--server.address=127.0.0.1",
+                        "--babata.resources.allowed-targets=" + servers.targets(),
                         "--babata.task-sdk.url=http://127.0.0.1:" + taskPort, "--babata.task-sdk.secret=" + SDK_SECRET,
                         "--spring.datasource.url=" + DB.getJdbcUrl(), "--spring.datasource.username=" + DB.getUsername(),
                         "--spring.datasource.password=" + DB.getPassword(), "--babata.oidc.issuer=" + ISSUER,
@@ -3868,4 +3873,497 @@ class SecurityIntegrationTest {
             waits.deliver();
     }
 
+    private HttpResponse<String> resourceChange(String token, String path, String method, long revision, String body)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/" + path))
+                .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                .header("If-Match", "\"" + revision + "\"")
+                .method(method, HttpRequest.BodyPublishers.ofString(body)).build();
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    private void resourceWrite(String token, String path, String method, long revision, String body, int status)
+            throws Exception {
+        var response = resourceChange(token, path, method, revision, body);
+        if (status >= 400) {
+            assertError(response, status);
+        } else {
+            assertEquals(status, response.statusCode(), response.body());
+            assertEquals(revision + 1, JsonMapper.builder().build().readTree(response.body()).get("revision").asLong());
+        }
+    }
+
+    /** 验证两个资源类型共用同一离线驱动、跨账户隔离和绑定修改的原子性。 */
+    @Test
+    void resourceRegistryLifecycle() throws Exception {
+        var owner = jwt("resource-owner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var other = jwt("resource-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var json = JsonMapper.builder().build();
+        var type = """
+                {"typeKey":"test.first","version":1,"allowedDrivers":["fixture","missing"],
+                 "configSchema":{"type":"object","properties":{"size":{"type":"integer"}},"required":["size"]}}
+                """;
+        var capability = """
+                {"capabilityKey":"test.read","description":"只读","version":1,"effect":"READ",
+                 "inputSchema":{"type":"object"},"outputSchema":{"type":"object"}}
+                """;
+        api(owner, "resource-definitions", type.replace("integer", "invalid"), 400);
+        api(owner, "resource-definitions", type.replace("\"type\":\"integer\"", "\"$ref\":\"https://invalid.test/\""), 400);
+        var capId = json.readTree(api(owner, "capability-definitions", capability, 200)).get("id").asString();
+        var foreign = json.readTree(api(other, "capability-definitions", capability, 200)).get("id").asString();
+        api(owner, "capability-definitions", capability, 409);
+        assertEquals(1, json.readTree(api(owner, "capability-definitions?capabilityKey=test.read&version=1", null, 200)).size());
+        for (var kind : List.of("first", "second")) {
+            var declaration = type.replace("first", kind);
+            var def = json.readTree(api(owner, "resource-definitions", declaration, 200)).get("id").asString();
+            api(owner, "resource-definitions", declaration, 409);
+            var draft = """
+                    {"name":"%s","definitionId":"%s","labels":{"site":"lab"},"config":{"size":1}}
+                    """.formatted(kind, def);
+            api(other, "resources", draft, 404);
+            assertTrue(api(owner, "resources", draft.replace("\"size\":1", ""), 400).contains("config"));
+            var row = json.readTree(api(owner, "resources", draft, 200));
+            assertEquals("DRAFT", row.get("state").asString());
+            assertEquals(0, row.get("revision").asLong());
+            var path = "resources/" + row.get("id").asString();
+            api(other, path, null, 404);
+            api(owner, "resources", draft, 409);
+            assertEquals("MISSING_BINDING", json.readTree(api(owner, path, null, 200)).path("configurationStatus").asString());
+            resourceWrite(other, path, "DELETE", 0, "", 404);
+            var enable = "{\"state\":\"ENABLED\"}";
+            resourceWrite(owner, path, "PATCH", 0, enable, 409);
+            var endpoint = path + "/access-binding";
+            var access = """
+                    {"mode":"DIRECT","driverKey":"fixture","endpoint":{"url":"https://offline.invalid/state"}}
+                    """;
+            resourceWrite(owner, endpoint, "PUT", 0, access.replace("https://", "https://user:pass@"), 400);
+            resourceWrite(owner, endpoint, "PUT", 0, access.replace("fixture", "missing"), 200);
+            var operation = path + "/capabilities/" + capId;
+            var bind = """
+                    {"operation":"read","mapping":{}}
+                    """;
+            resourceWrite(owner, path + "/capabilities/" + foreign, "PUT", 1, bind, 404);
+            resourceWrite(owner, operation, "PUT", 1, bind.replace("{}", "{\"script\":true}"), 400);
+            resourceWrite(owner, operation, "PUT", 1, bind, 200);
+            resourceWrite(owner, path, "PATCH", 2, enable, 400);
+            // 两个入口替换竞争同一修订，失败者不能留下第二条入口或推进版本。
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var a = pool.submit(() -> resourceChange(owner, endpoint, "PUT", 2, access));
+                var b = pool.submit(() -> resourceChange(owner, endpoint, "PUT", 2, access.replace("state", "alt")));
+                var codes = List.of(a.get().statusCode(), b.get().statusCode());
+                assertTrue(codes.containsAll(List.of(200, 409)), codes.toString());
+            }
+            resourceWrite(owner, path, "PATCH", 3, enable, 200);
+            resourceWrite(owner, operation, "PUT", 4, bind.replace("read", "write"), 400);
+            resourceWrite(owner, operation, "DELETE", 4, "", 409);
+            resourceWrite(owner, path, "PATCH", 3, enable, 409);
+            var detail = json.readTree(api(owner, path, null, 200));
+            assertEquals("read", detail.at("/capabilities/0/operation").asString());
+            assertTrue(detail.at("/accessBinding/enabled").asBoolean());
+            assertEquals("UNPUBLISHED", detail.path("publication").asString());
+            assertEquals("COMPLETE", detail.path("configurationStatus").asString());
+            // 同键的新版本不改变旧实例固定的定义。
+            api(owner, "resource-definitions", declaration.replace("\"version\":1", "\"version\":2"), 200);
+            assertEquals(def, json.readTree(api(owner, path, null, 200)).path("definitionId").asString());
+            resourceWrite(owner, path, "PATCH", 4, "{\"definitionId\":\"99\"}", 400);
+            var filter = "resources?label.site=lab&state=ENABLED&typeKey=test." + kind + "&capabilityId=" + capId;
+            assertEquals(1, json.readTree(api(owner, filter, null, 200)).size());
+            assertEquals(0, json.readTree(api(other, filter, null, 200)).size());
+            resourceWrite(owner, path, "PATCH", 4, "{\"state\":\"DISABLED\"}", 200);
+            resourceWrite(owner, operation, "DELETE", 5, "", 200);
+            resourceWrite(owner, path, "DELETE", 6, "", 200);
+            resourceWrite(owner, path, "PATCH", 7, enable, 409);
+            assertEquals("ARCHIVED", json.readTree(api(owner, path, null, 200)).get("state").asString());
+        }
+        assertEquals(1, json.readTree(api(owner, "resource-definitions?limit=1&cursor=1", null, 200)).size());
+    }
+
+    private static ResourceServers servers;
+    @Autowired cc.guyimaple.project.babata.capability.resource.service.ResourceExecution resourceExecution;
+
+    private String directAccess(String path) {
+        var transport = path.equals("/mcp") ? ",\"transport\":\"streamable-http\"" : "";
+        return """
+                {"mode":"DIRECT","driverKey":"%s","endpoint":{"url":"%s"%s}}
+                """.formatted(path.equals("/mcp") ? "mcp" : "http", servers.url(path), transport);
+    }
+
+    private long directResource(String token, String path, String name, String operation, String mapping) throws Exception {
+        return directResource(token, path, name, operation, mapping, "READ", "LOW");
+    }
+
+    private long directResource(String token, String path, String name, String operation, String mapping,
+                                String effect, String risk) throws Exception {
+        var json = JsonMapper.builder().build();
+        var def = json.readTree(api(token, "resource-definitions", """
+                {"typeKey":"test.%s","version":1,"allowedDrivers":["http","mcp"],"configSchema":{"type":"object"}}
+                """.formatted(name), 200));
+        var draft = json.readTree(api(token, "resources", """
+                {"name":"%s","definitionId":"%s"}
+                """.formatted(name, def.path("id").asString()), 200));
+        String base = "resources/" + draft.path("id").asString();
+        resourceWrite(token, base + "/access-binding", "PUT", 0, directAccess(path), 200);
+        long cap = json.readTree(api(token, "capability-definitions", """
+                {"capabilityKey":"test.%s","version":1,"description":"测试","effect":"%s","risk":"%s",
+                 "inputSchema":{"type":"object","properties":{"status":{"type":"string"}}},
+                 "outputSchema":{"type":"object","required":["%s"]}}
+                """.formatted(name, effect, risk, path.equals("/mcp") ? "ids" : "celsius"), 200)).get("id").asLong();
+        resourceWrite(token, base + "/capabilities/" + cap, "PUT", 1,
+                "{\"operation\":\"" + operation + "\",\"mapping\":" + mapping + "}", 200);
+        resourceWrite(token, base, "PATCH", 2, "{\"state\":\"ENABLED\"}", 200);
+        return draft.path("id").asLong();
+    }
+
+    private long directCapability(String token, String path) throws Exception {
+        return JsonMapper.builder().build().readTree(api(token, path, null, 200)).at("/capabilities/0/capabilityId").asLong();
+    }
+
+    private long directOwner(String subject, String token) {
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(token), List.of()));
+        return accounts.findByIssuerAndOidcSubject(ISSUER, subject).orElseThrow().getId();
+    }
+
+    /** 验证 HEAD 不发起业务读取、迁移后拒绝旧修订以及网络和输出错误分类。 */
+    @Test
+    void directHttpResource() throws Exception {
+        var token = jwt("http-owner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var other = jwt("http-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var json = JsonMapper.builder().build();
+        int readsBefore = servers.reads.get();
+        long id = directResource(token, "/state", "temperature", "GET", "{}");
+        String base = "resources/" + id;
+        long cap = directCapability(token, base);
+        api(other, base + "/probe", "{}", 404);
+        var probe = json.readTree(api(token, base + "/probe", "{}", 200));
+        assertEquals("READY", probe.path("status").asString(), probe.toString());
+        assertEquals(readsBefore, servers.reads.get());
+        assertEquals("READY", json.readTree(api(token, base, null, 200)).at("/health/status").asString());
+        try {
+            long owner = directOwner("http-owner", token);
+            var empty = json.createObjectNode();
+            assertEquals(26, resourceExecution.invoke(owner, id, 3, cap, empty).path("celsius").asInt());
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    () -> resourceExecution.invoke(owner + 1, id, 3, cap, empty));
+            assertEquals("INVALID_INPUT", assertThrows(ResourceFailure.class,
+                    () -> resourceExecution.invoke(owner, id, 3, cap, json.readTree("{\"url\":\"bad\"}"))).getMessage());
+            String endpoint = base + "/access-binding";
+            resourceWrite(token, endpoint, "PUT", 3, directAccess("/other"), 200);
+            assertEquals("UNKNOWN", json.readTree(api(token, base, null, 200)).at("/health/status").asString());
+            assertEquals("STALE_BINDING", assertThrows(ResourceFailure.class,
+                    () -> resourceExecution.invoke(owner, id, 3, cap, empty)).getMessage());
+            assertEquals(18, resourceExecution.invoke(owner, id, 4, cap, empty).path("celsius").asInt());
+            long revision = 4;
+            for (var item : Map.of("/bad","INVALID_OUTPUT", "/auth","AUTH_FAILED", "/redirect","REDIRECT_DENIED",
+                    "/huge","RESULT_TOO_LARGE", "/unlisted","ACCESS_DENIED").entrySet()) {
+                resourceWrite(token, endpoint, "PUT", revision++, directAccess(item.getKey()), 200);
+                long expected = revision;
+                assertEquals(item.getValue(), assertThrows(ResourceFailure.class,
+                        () -> resourceExecution.invoke(owner, id, expected, cap, empty)).getMessage());
+                if (item.getKey().equals("/auth"))
+                    assertEquals("AUTH_FAILED", json.readTree(api(token, base + "/probe", "{}", 200)).path("status").asString());
+            }
+            resourceWrite(token, endpoint, "PUT", revision++, directAccess("/pending"), 200);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var pending = pool.submit(() -> api(token, base + "/probe", "{}", 409));
+                assertTrue(servers.pending.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                resourceWrite(token, endpoint, "PUT", revision++, directAccess("/slow"), 200);
+                servers.resume.countDown();
+                pending.get();
+            }
+            resourceWrite(token, base, "PATCH", revision++, "{\"config\":{\"timeoutMs\":150}}", 200);
+            var slow = json.readTree(api(token, base + "/probe", "{}", 200));
+            assertEquals("TIMEOUT", slow.path("errorCode").asString());
+            assertEquals("UNREACHABLE", slow.path("status").asString());
+            resourceWrite(token, base, "PATCH", revision, "{\"state\":\"DISABLED\"}", 200);
+            api(token, base + "/probe", "{}", 409);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** 验证初始化、候选发现、受控映射、结构化输出、协议错误和会话释放。 */
+    @Test
+    void directMcpResource() throws Exception {
+        var token = jwt("mcp-owner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var json = JsonMapper.builder().build();
+        var mapping = "{\"rename\":{\"status\":\"state\"},\"constants\":{\"limit\":5}}";
+        int callsBefore = servers.calls.get();
+        int closedBefore = servers.closed.get();
+        long id = directResource(token, "/mcp", "orders", "list_orders", mapping);
+        String base = "resources/" + id;
+        long cap = directCapability(token, base);
+        var probe = json.readTree(api(token, base + "/probe", "{}", 200));
+        assertEquals("READY", probe.path("status").asString(), probe.toString());
+        assertEquals("list_orders", probe.at("/candidates/0").asString());
+        assertEquals(0, servers.calls.get() - callsBefore);
+        assertEquals(1, servers.closed.get() - closedBefore);
+        try {
+            long owner = directOwner("mcp-owner", token);
+            var input = json.readTree("{\"status\":\"pending\"}");
+            assertEquals("O-1", resourceExecution.invoke(owner, id, 3, cap, input).at("/ids/0").asString());
+            assertEquals("INVALID_OUTPUT", assertThrows(ResourceFailure.class,
+                    () -> resourceExecution.invoke(owner, id, 3, cap, json.readTree("{\"status\":\"text\"}"))).getMessage());
+            assertEquals("MCP_ERROR", assertThrows(ResourceFailure.class,
+                    () -> resourceExecution.invoke(owner, id, 3, cap, json.readTree("{\"status\":\"error\"}"))).getMessage());
+            resourceWrite(token, base + "/capabilities/" + cap, "PUT", 3, "{\"operation\":\"missing\",\"mapping\":{}}", 200);
+            assertEquals("UNKNOWN_OPERATION", assertThrows(ResourceFailure.class,
+                    () -> resourceExecution.invoke(owner, id, 4, cap, input)).getMessage());
+            assertEquals(3, servers.calls.get() - callsBefore);
+            assertEquals(5, servers.closed.get() - closedBefore);
+            // 在发现工具与实际投递之间禁用资源，旧会话只允许清理。
+            resourceWrite(token, base + "/capabilities/" + cap, "PUT", 4,
+                    "{\"operation\":\"list_orders\",\"mapping\":" + mapping + "}", 200);
+            servers.pauseList = true;
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var call = pool.submit(() -> {
+                    try {
+                        directOwner("mcp-owner", token);
+                        return assertThrows(ResourceFailure.class, () -> resourceExecution.invoke(owner, id, 5, cap, input));
+                    } finally {
+                        SecurityContextHolder.clearContext();
+                    }
+                });
+                assertTrue(servers.listing.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                resourceWrite(token, base, "PATCH", 5, "{\"state\":\"DISABLED\"}", 200);
+                servers.listed.countDown();
+                assertEquals("STALE_BINDING", call.get().getMessage());
+                assertEquals(3, servers.calls.get() - callsBefore);
+                assertEquals(6, servers.closed.get() - closedBefore);
+            } finally {
+                servers.pauseList = false;
+            }
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private tools.jackson.databind.JsonNode resourceCandidate(String token, String name) throws Exception {
+        return gatewayJson.readTree(api(token, "capabilities/search?q=test." + name, null, 200)).get(0);
+    }
+
+    private String resourceRequest(long resource, String name, String id, String input) {
+        return """
+                {"resourceId":"%s","capability":"test.%s@1","invocationId":"%s","input":%s}
+                """.formatted(resource, name, id, input);
+    }
+
+    /** 同一操作键并发提交只投递一次，迁址后仍可回读旧结果，额度按账户隔离。 */
+    @Test
+    void m3HttpReplay() throws Exception {
+        var owner = jwt("m3-http", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var other = jwt("m3-other", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        long id = directResource(owner, "/state", "readings", "GET", "{}");
+        String path = "resources/" + id;
+        var c = resourceCandidate(owner, "readings");
+        assertEquals("RESOURCE", c.path("kind").asString());
+        assertFalse(c.toString().contains("127.0.0.1"));
+        String request = resourceRequest(id, "readings", "same", "{}");
+        api(owner, "invocations", request, 403);
+        api(other, "invocations", request, 404);
+        api(other, path + "/capabilities", null, 404);
+        assertEquals("[]", api(owner, path + "/capabilities", null, 200));
+        publishCapability(owner, c, 0, 2);
+        assertEquals(1, gatewayJson.readTree(api(owner, path + "/capabilities", null, 200)).size());
+        api(owner, "invocations", request.replace("{}", "{\"url\":\"other\"}"), 400);
+        api(owner, "invocations", request.replace("\"input\"", "\"endpoint\":\"other\",\"input\""), 400);
+        int before = servers.reads.get();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> api(owner, "invocations", request, 200));
+            var second = pool.submit(() -> api(owner, "invocations", request, 200));
+            assertEquals(gatewayJson.readTree(first.get()).get("traceId"), gatewayJson.readTree(second.get()).get("traceId"));
+        }
+        String receipt = api(owner, "invocations/same", null, 200);
+        var view = gatewayJson.readTree(receipt);
+        assertEquals(26, view.at("/output/celsius").asInt(), receipt);
+        assertTrue(view.has("durationMs"));
+        assertEquals(before + 1, servers.reads.get());
+        assertEquals(1, gatewayJson.readTree(api(owner, PUBLICATIONS, null, 200)).at("/0/remaining").asInt());
+        api(other, "invocations/same", null, 404);
+        api(owner, "invocations", request.replace("{}", "{\"status\":\"different\"}"), 409);
+        resourceWrite(owner, path + "/access-binding", "PUT", 3, directAccess("/other"), 200);
+        assertEquals(receipt, api(owner, "invocations", request, 200));
+        api(owner, "invocations", request.replace("same", "next"), 409);
+        assertEquals("[]", api(owner, path + "/capabilities", null, 200));
+        var updated = resourceCandidate(owner, "readings");
+        publishCapability(owner, updated, 1, 1);
+        assertEquals(18, gatewayJson.readTree(api(owner, "invocations", request.replace("same", "next"), 200))
+                .at("/output/celsius").asInt());
+        assertEquals("[]", api(owner, path + "/capabilities", null, 200));
+        api(owner, "invocations", request.replace("same", "last"), 403);
+        assertEquals(before + 2, servers.reads.get());
+    }
+
+    /** 使用真实 Spring AI 回调验证搜索、会话隔离、重放和撤权。 */
+    @Test
+    void m3Callbacks() throws Exception {
+        var token = jwt("m3-tools", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var other = jwt("m3-tools-other", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        long id = directResource(token, "/state", "air", "GET", "{}");
+        var c = resourceCandidate(token, "air");
+        publishCapability(token, c, 0, 4);
+        int before = servers.reads.get();
+        try {
+            long owner = directOwner("m3-tools", token);
+            var tools = new java.util.ArrayList<org.springframework.ai.tool.ToolCallback>();
+            context.publishEvent(new cc.guyimaple.project.agent.config.InteractiveTools(owner, () -> true, tools));
+            var search = tools.stream().filter(t -> "capability_search".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
+            var invoke = tools.stream().filter(t -> "capability_invoke".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
+            var found = gatewayJson.readTree(search.call("{\"query\":\"test.air\"}"));
+            assertFalse(found.toString().contains("binding"));
+            assertEquals(Long.toString(id), found.at("/0/resourceId").asString(), found.toString());
+            String request = resourceRequest(id, "air", found.at("/0/invocationId").asString(), "{}");
+            String receipt = invoke.call(request);
+            assertEquals(26, gatewayJson.readTree(receipt).at("/output/celsius").asInt(), receipt);
+            assertEquals(receipt, invoke.call(request));
+            var stale = gatewayJson.readTree(search.call("{}")).at("/0/invocationId").asString();
+            publishCapability(token, c, 1, 0);
+            assertEquals("[]", search.call("{}"));
+            assertTrue(invoke.call(resourceRequest(id, "air", stale, "{}")).contains("REJECTED"));
+            publishCapability(token, c, 2, 2);
+            assertTrue(invoke.call(resourceRequest(id, "air", stale, "{}")).contains("REJECTED"));
+            var next = gatewayJson.readTree(search.call("{}")).at("/0/invocationId").asString();
+            resourceWrite(token, "resources/" + id, "PATCH", 3, "{\"state\":\"DISABLED\"}", 200);
+            assertTrue(invoke.call(resourceRequest(id, "air", next, "{}")).contains("REJECTED"));
+            api(other, "resources", null, 200);
+            directOwner("m3-tools-other", other);
+            assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> invoke.call(request));
+            assertEquals(before + 1, servers.reads.get());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** 写操作必须确认，丢失业务回执后在第二个服务实例仍然只读对账。 */
+    @Test
+    void m3Approval() throws Exception {
+        var owner = jwt("m3-write", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var other = jwt("m3-write-other", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        String mapping = "{\"rename\":{\"status\":\"state\"},\"constants\":{\"limit\":5}}";
+        long id = directResource(owner, "/mcp", "changes", "list_orders", mapping, "WRITE", "HIGH");
+        var c = resourceCandidate(owner, "changes");
+        publishCapability(owner, c, 0, 3);
+        int before = servers.calls.get();
+        var request = resourceRequest(id, "changes", "one", "{\"status\":\"pending\"}");
+        var wait = gatewayJson.readTree(api(owner, "invocations", request, 200));
+        assertEquals("WAITING_USER", wait.path("status").asString());
+        var path = CALLS + "/" + wait.get("callId").asString();
+        var pending = api(owner, path, null, 200);
+        approveCapability(other, pending, 404);
+        resourceWrite(owner, "resources/" + id + "/access-binding", "PUT", 3,
+                directAccess("/mcp").replace("/mcp", "/mcp/moved"), 200);
+        approveCapability(owner, pending, 409);
+        assertEquals(before, servers.calls.get());
+        publishCapability(owner, resourceCandidate(owner, "changes"), 1, 3);
+        var reject = gatewayJson.readTree(api(owner, "invocations", request.replace("one", "reject"), 200));
+        String rejectPath = CALLS + "/" + reject.get("callId").asString();
+        var rejected = gatewayJson.readTree(api(owner, rejectPath, null, 200));
+        String decision = gatewayJson.writeValueAsString(Map.of("digest", rejected.get("digest"), "approved", false));
+        assertTrue(api(owner, rejectPath + "/decision", decision, 200).contains("REJECTED"));
+        assertTrue(approveCapability(owner, rejected.toString(), 200).contains("REJECTED"));
+        assertEquals(before, servers.calls.get());
+        var next = gatewayJson.readTree(api(owner, "invocations", request.replace("one", "two"), 200));
+        var call = api(owner, CALLS + "/" + next.get("callId").asString(), null, 200);
+        assertTrue(approveCapability(owner, call, 200).contains("SUCCEEDED"));
+        assertTrue(approveCapability(owner, call, 200).contains("SUCCEEDED"));
+        assertEquals(before + 1, servers.calls.get());
+        String uncertain = request.replace("one", "lost").replace("pending", "lost");
+        var lost = gatewayJson.readTree(api(owner, "invocations", uncertain, 200));
+        var confirmation = api(owner, CALLS + "/" + lost.get("callId").asString(), null, 200);
+        assertTrue(approveCapability(owner, confirmation, 200).contains("UNKNOWN_EFFECT"));
+        var original = port;
+        try (var fresh = standalone(cc.guyimaple.project.babata.bootstrap.task.TaskApplication.class, 0)) {
+            port = fresh.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+            assertTrue(api(owner, "invocations/lost", null, 200).contains("UNKNOWN_EFFECT"));
+            assertTrue(api(owner, "invocations", uncertain, 200).contains("UNKNOWN_EFFECT"));
+        } finally {
+            port = original;
+        }
+        assertEquals(before + 2, servers.calls.get());
+    }
+
+    /** 从自然语言提案运行资源步骤，撤权后排队任务不能使用新授权。 */
+    @Test
+    void m3Task() throws Exception {
+        var owner = jwt("m3-task", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(owner, "主助手");
+        var chat = bindBabata(owner);
+        directResource(owner, "/state", "weather", "GET", "{}");
+        var c = resourceCandidate(owner, "weather");
+        publishCapability(owner, c, 0, 3);
+        int before = servers.reads.get();
+        var task = confirmTurn(owner, chat, "资源查询");
+        assertTrue(worker.poll());
+        var history = gatewayJson.readTree(api(owner, "tasks/" + task + "/runs", null, 200));
+        assertEquals("SUCCEEDED", history.at("/0/state").asString(), history.toString());
+        assertEquals(before + 1, servers.reads.get());
+        // 同一资源也可作为工作流 CALL 节点，复用发布额度和网关回执。
+        String graph = """
+                {"schemaVersion":1,"entry":"a","policy":{"tokenBudget":4096,"maxCalls":1},
+                 "nodes":[{"id":"a","type":"CALL","ref":"%s","input":{}}],"edges":[]}
+                """.formatted(c.get("ref").asString());
+        var action = "执行已选流程 " + gatewayJson.writeValueAsString(Map.of("action","plan","objective","查询资源",
+                "plan", gatewayJson.readTree(graph), "input", Map.of()));
+        confirmTurn(owner, chat, action);
+        String run = gatewayJson.readTree(api(owner, lastProposal(owner, chat), null, 200)).get("runId").asString();
+        assertTrue(graphs.advance());
+        assertTrue(worker.poll());
+        assertTrue(graphs.advance());
+        assertEquals("SUCCEEDED", gatewayJson.readTree(api(owner, "runs/" + run, null, 200)).get("state").asString());
+        assertEquals(before + 2, servers.reads.get());
+        var stale = confirmTurn(owner, chat, "资源查询");
+        publishCapability(owner, c, 1, 0);
+        publishCapability(owner, c, 2, 2);
+        assertTrue(worker.poll());
+        assertFalse(api(owner, "tasks/" + stale + "/runs", null, 200).contains("SUCCEEDED"));
+        assertEquals(before + 2, servers.reads.get());
+    }
+
+    /** 独立会话进程经已认证的 SDK 申请高风险读取，模型无法自行确认。 */
+    @Test
+    void m3RemoteToolApproval() throws Exception {
+        var token = jwt("m3-remote", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        long id = directResource(token, "/other", "remote", "GET", "{}", "READ", "HIGH");
+        publishCapability(token, resourceCandidate(token, "remote"), 0, 2);
+        api(token, "delegations/resource-tool", "{\"action\":\"search\"}", 404);
+        int before = servers.reads.get();
+        try (var app = standalone(cc.guyimaple.project.babata.bootstrap.conversation.ConversationApplication.class, port)) {
+            long owner = directOwner("m3-remote", token);
+            var tools = new java.util.ArrayList<org.springframework.ai.tool.ToolCallback>();
+            app.publishEvent(new cc.guyimaple.project.agent.config.InteractiveTools(owner, () -> true, tools));
+            var search = tools.stream().filter(t -> "capability_search".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
+            var invoke = tools.stream().filter(t -> "capability_invoke".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
+            var candidate = gatewayJson.readTree(search.call("{}")).get(0);
+            String input = resourceRequest(id, "remote", candidate.get("invocationId").asString(), "{}");
+            var waiting = gatewayJson.readTree(invoke.call(input));
+            assertEquals("WAITING_USER", waiting.path("status").asString(), waiting.toString());
+            assertFalse(waiting.has("digest"));
+            assertEquals(before, servers.reads.get());
+            var call = api(token, CALLS + "/" + waiting.get("callId").asString(), null, 200);
+            assertTrue(approveCapability(token, call, 200).contains("SUCCEEDED"));
+            assertEquals(18, gatewayJson.readTree(invoke.call(input)).at("/output/celsius").asInt());
+            assertEquals(before + 1, servers.reads.get());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** 跨 HTTP 请求取消正在等待的读取，已发生的调用不退还额度或重新投递。 */
+    @Test
+    void m3Cancel() throws Exception {
+        var owner = jwt("m3-cancel", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        long id = directResource(owner, "/cancel", "delay", "GET", "{}");
+        publishCapability(owner, resourceCandidate(owner, "delay"), 0, 1);
+        var request = resourceRequest(id, "delay", "cancel-once", "{}");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var call = pool.submit(() -> api(owner, "invocations", request, 200));
+            assertTrue(servers.cancelledRead.await(4, java.util.concurrent.TimeUnit.SECONDS));
+            var pending = gatewayJson.readTree(api(owner, "invocations/cancel-once", null, 200));
+            api(owner, CALLS + "/" + pending.get("callId").asString() + "/cancel", "{}", 200);
+            assertEquals("CANCELLED", gatewayJson.readTree(call.get()).get("status").asString());
+            assertTrue(api(owner, "invocations", request, 200).contains("CANCELLED"));
+            assertEquals(0, gatewayJson.readTree(api(owner, PUBLICATIONS, null, 200)).at("/0/remaining").asInt());
+        }
+    }
 }

@@ -29,3 +29,27 @@ databaseChangeLog:
         - sqlFile:
             path: changes/003-archive-source.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 004-resources
+      author: babata
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: changes/004-resources.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: 005-resource-health
+      author: babata
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: changes/005-resource-health.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: 006-resource-invocations
+      author: babata
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: changes/006-resource-invocations.sql
+            relativeToChangelogFile: true

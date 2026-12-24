@@ -28,4 +28,7 @@ public interface TaskClient {
 
     /** 通过可信会话提交配置建议，不允许模型自行签发许可。 */
     String configure(ConfigurationTurn turn);
+
+    /** 在可信会话内搜索资源或提交已经绑定的调用，不允许签发授权。 */
+    tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request);
 }

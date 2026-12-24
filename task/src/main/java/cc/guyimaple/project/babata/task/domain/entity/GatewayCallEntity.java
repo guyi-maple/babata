@@ -29,4 +29,12 @@ public class GatewayCallEntity extends SuperEntity {
     @lombok.ToString.Exclude
     private String result;
     private String reason;
+
+    private Long principalId;
+    private Long resourceId;
+    private Long capabilityDefinitionId;
+    private Long resourceRevision;
+    private String traceId;
+    private Long durationMs;
+    private String errorCode;
 }

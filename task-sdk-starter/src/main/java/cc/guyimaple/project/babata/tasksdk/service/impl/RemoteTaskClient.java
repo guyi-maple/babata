@@ -50,4 +50,9 @@ public class RemoteTaskClient implements TaskClient {
     public String configure(ConfigurationTurn turn) {
         return http.post().uri("/configure").body(turn).retrieve().body(String.class);
     }
+
+    /** 通过带服务凭据和用户令牌的连接传递资源工具请求。 */
+    public tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request) {
+        return http.post().uri("/resource-tool").body(request).retrieve().body(tools.jackson.databind.JsonNode.class);
+    }
 }

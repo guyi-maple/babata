@@ -18,7 +18,7 @@ public final class CapabilityBinding {
             String tool, CapabilityPolicy policy, Object... generation) {
         String binding = digest(owner, ref, kind, input, output, policy, deviceVersion, generation);
         return new CapabilityCandidate(ref, kind, name, description, input.deepCopy(), output.deepCopy(), status,
-                policy.permissions(), deviceId, deviceName, deviceVersion, tool, policy, binding, "UNPUBLISHED");
+                policy.permissions(), deviceId, deviceName, deviceVersion, tool, policy, binding, "UNPUBLISHED", null);
     }
 
     /** 对结构化参数生成摘要，避免字符串拼接引起的边界歧义。 */

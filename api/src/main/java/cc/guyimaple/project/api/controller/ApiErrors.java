@@ -74,6 +74,7 @@ public final class ApiErrors implements AuthenticationEntryPoint, AccessDeniedHa
         };
         Map<String, Object> details = switch (failure) {
             case ModelKeyUnavailable missing -> Map.of("reason", "MODEL_ENCRYPTION_KEY_MISSING");
+            case cc.guyimaple.project.api.InvalidField invalid -> Map.of("path", invalid.getPath());
             case MissingRequestHeaderException missing -> Map.of("header", missing.getHeaderName());
             case UpstreamFailure failed when failed.runId != null -> Map.of("runId", failed.runId);
             default -> Map.of();

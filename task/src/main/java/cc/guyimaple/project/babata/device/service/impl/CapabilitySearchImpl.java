@@ -39,6 +39,7 @@ public class CapabilitySearchImpl implements CapabilitySearch {
     @org.springframework.beans.factory.annotation.Value("${babata.models.allowed-base-urls}")
     private Set<String> allowed;
     private final OwnerContext owners;
+    private final cc.guyimaple.project.babata.capability.resource.service.ResourceCatalog resources;
     private final AgentConnectorRepository agents;
     private final AgentDefinitionRepository definitions;
     private final AgentVersionRepository versions;
@@ -76,6 +77,7 @@ public class CapabilitySearchImpl implements CapabilitySearch {
         if (goal == null || goal.isBlank()) throw new IllegalArgumentException();
         var text = goal.toLowerCase(Locale.ROOT);
         return catalog().stream().filter(c -> !"MODEL".equals(c.kind()))
+                .filter(c -> !"RESOURCE".equals(c.kind()) || "PUBLISHED".equals(c.publication()))
                 .sorted(Comparator.comparingInt((CapabilityCandidate c) -> rank(c, text))
                         .thenComparing(c -> !"AVAILABLE".equals(c.status())).thenComparing(CapabilityCandidate::ref))
                 .limit(20).toList();
@@ -109,6 +111,7 @@ public class CapabilitySearchImpl implements CapabilitySearch {
         addAgents(owner, bindings, results);
         addDevices(owner, bindings, results);
         addPlans(owner, results);
+        results.addAll(resources.candidates());
         var published = publications.findByOwnerId(owner).stream()
                 .collect(Collectors.toMap(GatewayPublicationEntity::getRef, Function.identity()));
         var refs = new HashSet<String>();

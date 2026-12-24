@@ -42,6 +42,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     private final TaskRepository records;
     private final TaskRunService runs;
     private final PlanService plans;
+    private final cc.guyimaple.project.babata.capability.resource.service.ResourceExecution resources;
 
     /** 已撤下的来源仍能查询和关闭历史授权。 */
     public List<Map<String,Object>> publications() {
@@ -127,7 +128,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         var candidate = target(ref,binding);
         validate(candidate,input,"INPUT");
         if (Set.of("TEAM","WORKFLOW").contains(candidate.kind())) return 0;
-        if (!Set.of("TOOL","PROVIDER","DEVICE").contains(candidate.kind())) throw new TaskConflict();
+        if (!Set.of("TOOL","PROVIDER","DEVICE","RESOURCE").contains(candidate.kind())) throw new TaskConflict();
         return revision(owners.currentId(),ref,binding,false);
     }
 
@@ -144,9 +145,11 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             throw new TaskConflict();
         var policy = (Map<?,?>) snapshot.get("policy");
         // 写入必须单独向账户展示实际参数，模型和后台执行身份不能代签。
-        boolean manual = graph && !"READ_ONLY".equals(policy.get("effect"));
+        boolean manual = attempt.executorRef().startsWith("resource/")
+                ? !Boolean.FALSE.equals(policy.get("requiresApproval"))
+                : graph && !"READ_ONLY".equals(policy.get("effect"));
         var key = graph ? (manual ? "plan/" : "reserved/graph/")+run.getId()+"/"+policy.get("operation")
-                : "reserved/"+attempt.idempotencyKey();
+                : manual ? "plan/" + run.getId() + "/" + attempt.stepId() : "reserved/"+attempt.idempotencyKey();
         var receipt = transactions.execute(tx -> {
             var body = JSON.createObjectNode().put("ref",attempt.executorRef()).put("binding",(String)policy.get("binding"));
             body.set("input",JSON.readTree((String)policy.get("input")));
@@ -192,10 +195,19 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             return view(old);
         }
         long revision = revision(owner,ref,binding,true);
-        validate(target(ref,binding),input,"INPUT");
+        var candidate = target(ref,binding);
+        validate(candidate,input,"INPUT");
         var row = new GatewayCallEntity();
         row.setOwnerId(owner);
         row.setOperationKey(key);
+        if (candidate.resourceTarget() != null) {
+            var target = candidate.resourceTarget();
+            row.setPrincipalId(owner);
+            row.setResourceId(Long.valueOf(target.resourceId()));
+            row.setCapabilityDefinitionId(Long.valueOf(target.capabilityId()));
+            row.setResourceRevision(target.revision());
+            row.setTraceId(UUID.randomUUID().toString());
+        }
         row.setRef(ref);
         row.setBinding(binding);
         row.setRevision(revision);
@@ -229,6 +241,10 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 return null;
             }
             var c = target(row.getRef(),row.getBinding());
+            if (c.resourceTarget() != null && c.requiresApproval()
+                    && !(SecurityContextHolder.getContext().getAuthentication() instanceof
+                    org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken))
+                throw new TaskConflict();
             var input = JSON.readTree(row.getPayload());
             validate(c,input,"INPUT");
             // 只有显式发布的能力扣减额度，默认工具仍须通过上面的账户、指纹和输入校验。
@@ -245,7 +261,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                     row.setStatus("ACCEPTED");
                     return null;
                 }
-                case "TOOL","PROVIDER","DEVICE" -> {
+                case "TOOL","PROVIDER","DEVICE","RESOURCE" -> {
                     row.setStatus("DISPATCHING");
                     return row;
                 }
@@ -302,6 +318,8 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             if ("WAITING_USER".equals(current.getStatus()) && (cancel || expired))
                 current.setStatus(expired ? "EXPIRED" : "CANCELLED");
             if ("DISPATCHING".equals(current.getStatus()) && expired) unknown(current);
+            if (cancel && current.getResourceId() != null && "DISPATCHING".equals(current.getStatus()))
+                current.setReason("CANCEL_REQUESTED");
             if (current.getRunId()!=null && "ACCEPTED".equals(current.getStatus())) {
                 if (cancel) runs.cancel(owner,current.getRunId());
                 var run = tasks.status(current.getRunId());
@@ -336,6 +354,10 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     }
 
     private void unknown(GatewayCallEntity row) {
+        if (row.getResourceId() != null && row.getErrorCode() == null) {
+            row.setErrorCode("UNKNOWN_EFFECT");
+            row.setDurationMs(Math.max(0, java.time.Duration.between(row.getDecidedAt(), clock.instant()).toMillis()));
+        }
         row.setStatus("UNKNOWN_EFFECT");
         row.setReason("RECONCILIATION_REQUIRED");
     }
@@ -354,6 +376,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             if (cancel) throw new TaskConflict();
             return view(row);
         }
+        if (candidate.resourceTarget() != null) return dispatchResource(row, candidate);
         ProviderReceipt receipt;
         try {
             var input = JSON.readTree(row.getPayload());
@@ -403,10 +426,48 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         }
     }
 
+    private boolean resourceActive(GatewayCallEntity row) {
+        if (calls.findByOwnerIdAndIdAndStatusAndReasonIsNull(row.getOwnerId(), row.getId(), "DISPATCHING").isEmpty())
+            throw new cc.guyimaple.project.babata.capability.resource.ResourceFailure("CANCELLED");
+        return active(row) && clock.instant().isBefore(row.getDeadline());
+    }
+
+    private Map<String,Object> dispatchResource(GatewayCallEntity row, CapabilityCandidate candidate) {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        try {
+            // 发送发生在独立线程中，显式携带已冻结的授权与租约检查，禁止再次解析新目标。
+            var output = resources.dispatch(row.getOwnerId(), row.getResourceId(), row.getResourceRevision(),
+                    row.getCapabilityDefinitionId(), JSON.readTree(row.getPayload()),
+                    () -> resourceActive(row)
+                            && (!(auth instanceof TaskAuthentication task) || task.active())
+                            && (!(auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt)
+                            || jwt.getToken().getExpiresAt() != null && clock.instant().isBefore(jwt.getToken().getExpiresAt())));
+            validate(candidate, output, "OUTPUT");
+            return store(row, ProviderReceipt.success(output));
+        } catch (RuntimeException failure) {
+            String code = failure instanceof cc.guyimaple.project.babata.capability.resource.ResourceFailure error
+                    ? error.getMessage() : "UNAVAILABLE";
+            boolean uncertain = !"READ_ONLY".equals(candidate.policy().effect())
+                    && !Set.of("BUSY","ACCESS_DENIED","INVALID_INPUT","RESOURCE_DISABLED","DRIVER_UNAVAILABLE",
+                    "UNKNOWN_OPERATION","UNSUPPORTED_ACCESS_MODE").contains(code);
+            String status = "CANCELLED".equals(code) ? "CANCELLED" : "FAILED";
+            return store(row, uncertain ? null : new ProviderReceipt(status, null, null), code);
+        }
+    }
+
     private Map<String,Object> store(GatewayCallEntity row, ProviderReceipt receipt) {
+        return store(row, receipt, null);
+    }
+
+    private Map<String,Object> store(GatewayCallEntity row, ProviderReceipt receipt, String error) {
         return transactions.execute(tx -> {
             var current = locked(row.getOwnerId(),row.getId());
             if (!pending(current)) return view(current);
+            if (current.getResourceId() != null) {
+                current.setDurationMs(Math.max(0, java.time.Duration.between(current.getDecidedAt(), clock.instant()).toMillis()));
+                current.setErrorCode(error != null ? error : receipt == null ? "UNKNOWN_EFFECT"
+                        : "SUCCEEDED".equals(receipt.status()) ? null : receipt.status());
+            }
             if (receipt==null || receipt.status()==null || current.getExternalId()!=null && receipt.operationId()!=null
                     && !current.getExternalId().equals(receipt.operationId())) {
                 unknown(current);
@@ -433,6 +494,13 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     private Map<String,Object> view(GatewayCallEntity row) {
         var result = new LinkedHashMap<String,Object>();
         result.put("id",row.getId().toString());
+        if (row.getResourceId() != null) {
+            result.put("resourceId", row.getResourceId().toString());
+            result.put("resourceRevision", row.getResourceRevision());
+            result.put("traceId", row.getTraceId());
+            result.put("errorCode", row.getErrorCode());
+            result.put("durationMs", row.getDurationMs());
+        }
         result.put("ref",row.getRef());
         result.put("binding",row.getBinding());
         result.put("revision",row.getRevision());

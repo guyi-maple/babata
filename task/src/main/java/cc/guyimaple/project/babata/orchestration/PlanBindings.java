@@ -187,6 +187,7 @@ public final class PlanBindings {
         validate(c,args,"INPUT");
         return Map.of("kind","capability","ref",c.ref(),"text",args.toString(),"policy",
                 Map.of("binding",c.binding(),"publication",node.get("publication"),"input",args.toString(),
-                       "effect",c.policy().effect(),"operation",CapabilityBinding.digest(c.ref(),args)));
+                       "effect",c.policy().effect(),"operation",CapabilityBinding.digest(c.ref(),args),
+                       "requiresApproval",c.requiresApproval()));
     }
 }

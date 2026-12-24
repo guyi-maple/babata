@@ -22,4 +22,6 @@ public interface GatewayCallRepository extends JpaRepository<GatewayCallEntity, 
     List<GatewayCallEntity> findByOwnerIdAndRefAndRevisionAndStatusAndRunIdIsNotNull(
             Long owner, String ref, long revision, String status);
 
+    /** 发送与等待期间确认调用仍处于可投递状态，取消标记由数据库跨实例共享。 */
+    Optional<GatewayCallEntity> findByOwnerIdAndIdAndStatusAndReasonIsNull(Long owner, Long id, String status);
 }

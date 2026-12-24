@@ -69,6 +69,17 @@ class BabataPlanner {
                 || "TOOL".equals(candidate.path("kind").asString("")) && "DEFAULT".equals(publication);
     }
 
+    private boolean unambiguous(tools.jackson.databind.JsonNode candidate, String source) {
+        if (!"RESOURCE".equals(candidate.path("kind").asString())) return true;
+        var ref = candidate.path("ref").asString();
+        if (source.contains(ref)) return true;
+        String suffix = ref.substring(ref.lastIndexOf('/'));
+        var matches = catalog.values().stream().filter(c -> "RESOURCE".equals(c.path("kind").asString())
+                && c.path("ref").asString().endsWith(suffix)).toList();
+        return matches.size() == 1 || source.contains(candidate.path("name").asString())
+                && matches.stream().filter(c -> source.contains(c.path("name").asString())).count() == 1;
+    }
+
     PlannerReply resolve(long conversationId, long messageId, String output, List<Choice> choices, String source) {
         // 不把模型生成的 ID 当作账户、消息或用户决定。仅允许本轮服务端下发的候选。
         try {
@@ -96,8 +107,9 @@ class BabataPlanner {
                     return new PlannerReply("请核对能力配置与授权 " + ref + " · " + status + " · "
                             + c.path("publication").asString() + "。" + data.path("text").asString(""),null);
                 if (!data.hasNonNull("input") || data.has("steps") || data.has("tokenBudget")
-                        || !plan && !java.util.Set.of("TOOL","PROVIDER","DEVICE").contains(kind))
+                        || !plan && !java.util.Set.of("TOOL","PROVIDER","DEVICE","RESOURCE").contains(kind))
                     return new PlannerReply("请核对执行目标、输入和触发条件。",null);
+                if (!unambiguous(c, source)) return new PlannerReply("请指定要使用的资源。", null);
                 if ("DEVICE".equals(kind) && !source.contains(ref)) {
                     var named = catalog.values().stream().filter(d -> "DEVICE".equals(d.path("kind").asString()))
                             .filter(d -> source.contains(d.path("device").asString()))
@@ -117,8 +129,8 @@ class BabataPlanner {
                 var available = new java.util.HashSet<String>();
                 choices.stream().filter(c -> c.deviceId()==null).forEach(c -> available.add(c.ref()));
                 for (var c : catalog) {
-                    if ("AVAILABLE".equals(c.path("status").asString("")) && callable(c)
-                            && java.util.Set.of("PROVIDER","TOOL").contains(c.path("kind").asString("")))
+                    if ("AVAILABLE".equals(c.path("status").asString("")) && callable(c) && unambiguous(c, source)
+                            && java.util.Set.of("PROVIDER","TOOL","RESOURCE").contains(c.path("kind").asString("")))
                         available.add(c.path("ref").asString());
                 }
                 var refs = new java.util.ArrayList<String>();

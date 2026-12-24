@@ -32,11 +32,14 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 @Import({AgentConnectorServiceImpl.class, ModelConfiguration.class, SecurityConfiguration.class, CapabilityDispatcherImpl.class})
 @ComponentScan({"cc.guyimaple.project.api", "cc.guyimaple.project.agent.controller",
         "cc.guyimaple.project.babata.security.controller", "cc.guyimaple.project.babata.model.controller",
-        "cc.guyimaple.project.babata.capability.controller"})
+        "cc.guyimaple.project.babata.capability.controller",
+        "cc.guyimaple.project.babata.capability.resource"})
 @EntityScan({"cc.guyimaple.project.agent.domain.entity", "cc.guyimaple.project.babata.model.domain.entity",
-        "cc.guyimaple.project.babata.security.domain.entity", "cc.guyimaple.project.babata.capability.domain.entity"})
+        "cc.guyimaple.project.babata.security.domain.entity", "cc.guyimaple.project.babata.capability.domain.entity",
+        "cc.guyimaple.project.babata.capability.resource.domain.entity"})
 @EnableJpaRepositories({"cc.guyimaple.project.agent.domain.repository", "cc.guyimaple.project.babata.model.domain.repository",
-        "cc.guyimaple.project.babata.security.domain.repository", "cc.guyimaple.project.babata.capability.domain.repository"})
+        "cc.guyimaple.project.babata.security.domain.repository", "cc.guyimaple.project.babata.capability.domain.repository",
+        "cc.guyimaple.project.babata.capability.resource.domain.repository"})
 public class AgentConfiguration {
     @Bean
     ChatClientAgentFactory chatClientAgentFactory(ModelConnectorService models, CapabilityDispatcher dispatcher,
