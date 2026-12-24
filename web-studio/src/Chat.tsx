@@ -1,3 +1,4 @@
+import { useRuntimeModel } from './useRuntimeModel'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Input, Popover, Select, Spin } from 'antd'
@@ -7,8 +8,6 @@ import {
   Bot,
   Boxes,
   ChartNoAxesColumn,
-  Check,
-  ChevronRight,
   Search,
   FileText,
   Lightbulb,
@@ -25,7 +24,6 @@ import {
   useList,
   type AgentConnector,
   type Chat,
-  type ModelConnector,
   type Msg,
   type Totals,
   type Version,
@@ -71,26 +69,20 @@ export function ChatView({
   const controller = useRef<AbortController | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
   const agents = useList<AgentConnector>('connectors/agents', 15000)
-  const models = useList<ModelConnector>('connectors/models')
   const chats = useList<Chat>('conversations')
   const stored = chats.data?.find((c) => c.id === conversation)
   const ready = agents.data?.filter((a) => a.available) ?? []
   const requested = /^new:([1-9]\d*)$/.exec(initial)?.[1] ?? ''
-  const binding = useQuery({
-    queryKey: ['conversations/babata'],
-    queryFn: () => api<{ connectorId?: string }>('conversations/babata'),
-  })
-  const mainId = binding.data?.connectorId
-  const main = conversation ? stored?.babata : !!mainId && (!selected && !requested || selected === 'babata')
-  const connectorId = stored?.agentConnectorId || (main ? mainId : selected) || (requested
-    ? ready.find(a => a.automatic && a.agentId === requested)?.id : ready[0]?.id)
+  const main = stored?.babata ?? (selected === 'babata' || (!conversation && !selected && !requested))
+  const connectorId = main ? 'babata' : stored?.agentConnectorId || selected || (requested
+    ? ready.find(a => a.automatic && a.agentId === requested)?.id : '')
   const agent = agents.data?.find((a) => a.id === connectorId)
   const unavailable = agent && !agent.enabled ? '连接器已停用'
     : agent?.toolId && !agent.available ? '设备或 ACP 工具不可用' : ''
   const versions = useList<Version>(agent?.agentId ? 'agents/' + agent.agentId + '/versions' : '')
   const version = versions.data?.find((v) => v.id === (stored?.agentVersionId || agent?.agentVersionId))
-  const modelMissing = version && !models.isPending && !models.data?.some(m =>
-    m.id === version.configuration.modelConnectorId && m.enabled)
+  const runtime = useRuntimeModel(agent)
+  const { binding, models, missing: modelMissing } = runtime
   const path = 'conversations/' + conversation
   const messages = useList<Msg>(conversation ? path + '/messages' : '')
   const totals = useQuery({
@@ -102,7 +94,6 @@ export function ChatView({
   const history = messages.data || []
   const active = !!pending
   const empty = !history.length && !active
-  const hasAgent = !!conversation || !!ready.length
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' })
@@ -121,7 +112,7 @@ export function ChatView({
   }
   async function send(reuse = false) {
     const body = reuse ? retry?.body : text.trim()
-    if (!body || (main && modelMissing) || binding.isPending || active || !connectorId || !agent || unavailable || controller.current) return
+    if (!body || busy || modelMissing || binding.isPending || active || !connectorId || (!main && !agent) || unavailable || controller.current) return
     const key = reuse && retry ? retry.key : crypto.randomUUID()
     const abort = new AbortController()
     controller.current = abort
@@ -146,7 +137,7 @@ export function ChatView({
       }
       const terminal = await stream(
         'conversations/' + id + '/messages',
-        { text: body },
+        { text: body, ...runtime.request },
         key,
         abort.signal,
         update,
@@ -190,32 +181,23 @@ export function ChatView({
   return (
     <section className="chat">
       <div className="chatbar">
-        {hasAgent && (
-          <div className="row">
-            <Bot size={19} />
-            {conversation ? (
-              <strong>{main ? 'Babata' : agent?.name}</strong>
-            ) : (
-              <Select
-                aria-label="对话助手"
-                variant="borderless"
-                value={main ? 'babata' : connectorId}
-                onChange={select}
-                disabled={active}
-                options={[...(mainId ? [{ value: 'babata', label: 'Babata' }] : []),
-                  ...ready.map((a) => ({ value: a.id, label: a.name }))]}
-              />
-            )}
-            {!conversation && !main && agent?.implementation === 'builtin' && (
-              <Button disabled={active || !!busy} size="small" onClick={() => run('bind', async () => {
-                await api('conversations/babata/' + connectorId, { body: {} })
-                await binding.refetch()
-                select('babata')
-              })}>设为 Babata</Button>
-            )}
-            {version && <span className="version">V{version.versionNo}</span>}
-          </div>
-        )}
+        <div className="row">
+          <Bot size={19} />
+          {conversation ? (
+            <strong>{main ? 'Babata' : agent?.name}</strong>
+          ) : (
+            <Select
+              aria-label="对话助手"
+              variant="borderless"
+              value={main ? 'babata' : connectorId}
+              onChange={select}
+              disabled={active}
+              options={[{ value: 'babata', label: 'Babata' },
+                ...ready.map((a) => ({ value: a.id, label: a.name }))]}
+            />
+          )}
+          {version && <span className="version">V{version.versionNo}</span>}
+        </div>
         {main && <Button size="small" onClick={()=>go('tasks','config')}>配置提案</Button>}
         {usage && (
           <Popover
@@ -249,48 +231,20 @@ export function ChatView({
             <div className="halo">
               <img alt="" src="/mark.svg" />
             </div>
-            <h1>{hasAgent ? '今天想聊点什么？' : '欢迎来到 Babata'}</h1>
-            {!hasAgent ? (
-              <>
-                <p>完成以下步骤，开始与你的 AI 助手对话。</p>
-                <div className="steps">
-                  {(
-                    [
-                      ['models', Boxes, '连接模型', '创建模型连接器', !!models.data?.some((m) => m.available)],
-                      ['agents', Bot, '发布 Agent', '编写指令并选择模型', false],
-                      ['agent-connectors', Wrench, 'Agent 连接器', '选择内置版本或本地 ACP 工具', false],
-                    ] as const
-                  ).map(([page, Icon, label, sub, ok]) => (
-                    <button className="step" key={page} onClick={() => go(page)}>
-                      <b className="tile">
-                        <Icon />
-                      </b>
-                      <span>
-                        <strong>{label}</strong>
-                        <small>{sub}</small>
-                      </span>
-                      {ok ? <Check color="#1b9664" /> : <ChevronRight />}
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                <p>{main ? unavailable || '告诉我你想完成什么，我会生成任务提案，等你确认后执行。也可以按编号查询已有任务。'
-                  : '选择已发布的内置助手并设为 Babata，即可通过对话委派任务。'}</p>
-                {main && modelMissing && <Button onClick={() => go('models')}>模型已停用，检查模型连接器</Button>}
-                {main && unavailable && <Button onClick={() => go('agent-connectors')}>检查连接器授权</Button>}
-                <div className="starters">
-                  {starters.map(([Icon, label, example]) => (
-                    <button key={label} onClick={() => setText(example)}>
-                      <Icon />
-                      {label}
-                      <ArrowUpRight size={15} />
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
+            <h1>今天想聊点什么？</h1>
+            <p>{main ? '告诉我你想完成什么，我会生成任务提案，等你确认后执行。也可以按编号查询已有任务。'
+              : '发送消息，开始与所选助手对话。'}</p>
+            {modelMissing && <Button onClick={() => go('models')}>请配置可用模型</Button>}
+            {unavailable && <Button onClick={() => go('agent-connectors')}>检查连接器授权</Button>}
+            <div className="starters">
+              {starters.map(([Icon, label, example]) => (
+                <button key={label} onClick={() => setText(example)}>
+                  <Icon />
+                  {label}
+                  <ArrowUpRight size={15} />
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           <div className="thread">
@@ -340,67 +294,68 @@ export function ChatView({
           </div>
         )}
       </div>
-      {hasAgent && (
-        <div className="composerWrap">
-          {error && (
-            <Alert
-              type="error"
-              title={error}
-              action={retry && <Button onClick={() => send(true)}>重试</Button>}
-            />
-          )}
-          <div className="composer">
-            <Input.TextArea
-              aria-label="消息"
-              placeholder="输入消息，Enter 发送，Shift + Enter 换行"
-              variant="borderless"
-              value={text}
-              autoSize={{ minRows: 2, maxRows: 7 }}
-              maxLength={16000}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  void send()
+      <div className="composerWrap">
+        {error && (
+          <Alert
+            type="error"
+            title={error}
+            action={retry && <Button onClick={() => send(true)}>重试</Button>}
+          />
+        )}
+        <div className="composer">
+          <Input.TextArea
+            aria-label="消息"
+            placeholder="输入消息，Enter 发送，Shift + Enter 换行"
+            variant="borderless"
+            value={text}
+            autoSize={{ minRows: 2, maxRows: 7 }}
+            maxLength={16000}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void send()
+              }
+            }}
+          />
+          <div className="row">
+            <span className="modelHint">
+              <Boxes size={15} />
+              {unavailable || (runtime.options.length ?
+                <Select aria-label="运行模型" variant="borderless" style={{ maxWidth: '50vw' }}
+                  disabled={active || !!busy} value={runtime.value} options={runtime.options}
+                  onChange={value => run('model', () => runtime.remember(value))} />
+                : agent?.toolId ? '本地 ACP · ' + agent.toolId : '未选择模型')}
+            </span>
+            {active ? (
+              <Button
+                shape="circle"
+                type="primary"
+                icon={<Square size={14} fill="currentColor" />}
+                aria-label="停止生成"
+                loading={!!busy}
+                onClick={() =>
+                  run('cancel', async () => {
+                    if (runId)
+                      await api('runs/' + runId + '/cancel', { body: {}, key: crypto.randomUUID() })
+                    else controller.current?.abort()
+                  })
                 }
-              }}
-            />
-            <div className="row">
-              <span className="modelHint">
-                <Boxes size={15} />
-                {unavailable || models.data?.find((m) => m.id === version?.configuration.modelConnectorId)?.name ||
-                  (agent?.toolId ? '本地 ACP · ' + agent.toolId : '未选择模型')}
-              </span>
-              {active ? (
-                <Button
-                  shape="circle"
-                  type="primary"
-                  icon={<Square size={14} fill="currentColor" />}
-                  aria-label="停止生成"
-                  loading={!!busy}
-                  onClick={() =>
-                    run('cancel', async () => {
-                      if (runId)
-                        await api('runs/' + runId + '/cancel', { body: {}, key: crypto.randomUUID() })
-                      else controller.current?.abort()
-                    })
-                  }
-                />
-              ) : (
-                <Button
-                  type="primary"
-                  shape="circle"
-                  aria-label="发送消息"
-                  icon={<ArrowUp size={21} />}
-                  disabled={!!(main && modelMissing) || !hasAgent || !connectorId || !agent || !!unavailable || !text.trim()}
-                  onClick={() => send()}
-                />
-              )}
-            </div>
+              />
+            ) : (
+              <Button
+                type="primary"
+                shape="circle"
+                aria-label="发送消息"
+                icon={<ArrowUp size={21} />}
+                disabled={!!busy || modelMissing || !connectorId || (!main && !agent) || !!unavailable || !text.trim()}
+                onClick={() => send()}
+              />
+            )}
           </div>
-          <small>AI 生成的内容可能有误，请核实重要信息。</small>
         </div>
-      )}
+        <small>AI 生成的内容可能有误，请核实重要信息。</small>
+      </div>
     </section>
   )
 }

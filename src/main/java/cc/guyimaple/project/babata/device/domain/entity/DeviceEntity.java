@@ -26,6 +26,9 @@ public class DeviceEntity extends SuperEntity {
     private String refreshHash;
     private Instant expiresAt;
     private String sessionId;
+    // 每次连接重新探测，模型列表首项为设备会话默认值。
+    @JdbcTypeCode(SqlTypes.JSON)
+    private java.util.Map<String, List<String>> acpModels = java.util.Map.of();
     private Instant lastSeen;
     private boolean revoked;
     // null 表示客户端不支持网站配置，空列表表示允许全部网站。

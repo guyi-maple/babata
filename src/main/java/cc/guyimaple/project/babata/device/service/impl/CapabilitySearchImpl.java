@@ -196,10 +196,9 @@ public class CapabilitySearchImpl implements CapabilitySearch {
         var ids = visible.stream().map(AgentConnectorEntity::getAgentVersionId).collect(Collectors.toSet());
         var published = ids.isEmpty() ? Map.<Long, AgentVersionEntity>of() : versions.findAllById(ids).stream()
                 .filter(v -> v.getOwnerId() == owner).collect(Collectors.toMap(AgentVersionEntity::getId, Function.identity()));
-        // 历史绑定使用自己的模型修订；仅检查凭据存在性，禁止返回地址、密文及系统指令。
+        // 内部助手共用运行时模型；仅检查凭据存在性，禁止返回地址、密文及系统指令。
         var revisionIds = new HashSet<Long>();
         modelMap.values().forEach(m -> revisionIds.add(m.getRevisionId()));
-        published.values().forEach(v -> revisionIds.add(v.getModelRevisionId()));
         var ready = revisionIds.isEmpty() ? Map.<Long, Long>of() : revisions.findAllById(revisionIds).stream()
                 .filter(r -> r.getOwnerId() == owner && r.getApiKeyCiphertext() != null && modelProperties.getAllowedBaseUrls().contains(r.getBaseUrl()))
                 .collect(Collectors.toMap(ModelRevisionEntity::getId, ModelRevisionEntity::getConnectorId));
@@ -210,18 +209,20 @@ public class CapabilitySearchImpl implements CapabilitySearch {
                     new CapabilityPolicy("model",ref,List.of(),"INFERENCE","MEDIUM",List.of("model.invoke"),
                             "SYNC",90,false,false,false,"DEPENDENCY_ONLY")));
         }
+        boolean enabled = modelMap.values().stream().anyMatch(ModelConnectorEntity::isEnabled);
+        boolean available = modelMap.values().stream()
+                .anyMatch(m -> "AVAILABLE".equals(modelStatus(m, ready, m.getRevisionId())));
         for (var binding : visible) {
             var version = published.get(binding.getAgentVersionId());
             var definition = metadata.get(binding.getAgentId());
             if (version == null || !version.getAgentId().equals(definition.getId())) continue;
             var purpose = Objects.toString(definition.getDescription(), "").strip();
-            var status = binding.isEnabled() ? modelStatus(modelMap.get(version.getModelConnectorId()),
-                    ready, version.getModelRevisionId()) : "DISABLED";
+            var status = binding.isEnabled() && enabled ? (available ? "AVAILABLE" : "MISSING_CREDENTIAL") : "DISABLED";
             var ref = "agent-connector:" + binding.getId() + "@1";
             results.add(candidate(owner,ref,"AGENT",binding.getName(),purpose.isEmpty() ? "内置智能体文本对话" : purpose,
                     MESSAGE,TEXT,status,null,null,null,null,new CapabilityPolicy("agent",ref,List.of(),"INFERENCE",
                             "MEDIUM",List.of("agent.run","model.invoke"),"ASYNC",3600,true,true,true,"QUERY_RUN"),
-                    version.getId(),version.getModelRevisionId(),binding.getUpdateAt()));
+                    version.getId(),binding.getUpdateAt()));
         }
     }
 

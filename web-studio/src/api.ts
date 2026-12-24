@@ -24,13 +24,14 @@ export type AgentConnector = {
   agentId?: string
   agentVersionId?: string
   deviceConnectorId?: string
+  acpModels?: string[]
   toolId?: string
   enabled: boolean
   automatic: boolean
   available: boolean
 }
-export type Config = { instructions: string; modelConnectorId: string; capabilityRefs: string[] }
-export type Version = { id: string; modelRevisionId: string; versionNo: number; configuration: Config; publishedAt: string }
+export type Config = { instructions: string; capabilityRefs: string[] }
+export type Version = { id: string; versionNo: number; configuration: Config; publishedAt: string }
 export type ModelConnector = {
   id: string
   name: string
@@ -44,7 +45,7 @@ export type ModelConnector = {
   enabled: boolean
   timeoutSeconds: number
 }
-export type Chat = { babata?: boolean; id: string; title: string; agentConnectorId: string; agentId?: string; agentVersionId?: string; updatedAt: string }
+export type Chat = { babata: boolean; id: string; title: string; agentConnectorId: string | null; agentId?: string; agentVersionId?: string; updatedAt: string }
 export type Msg = { proposalId?: string; id: string; role: 'USER' | 'ASSISTANT'; body: string; status: string; runId: string }
 export type Totals = {
   completedTurns: number

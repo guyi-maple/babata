@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.agent.service.impl;
 
+import cc.guyimaple.project.babata.agent.domain.enums.AgentKind;
 import cc.guyimaple.project.babata.common.domain.AcpTool;
 import cc.guyimaple.project.babata.common.domain.AgentConnector;
 import cc.guyimaple.project.babata.agent.domain.AgentHandle;
@@ -54,12 +55,18 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
         var online = page.stream().anyMatch(c -> c.getDeviceConnectorId() != null) ? tools() : List.<AcpTool>of();
         return page.stream().map(c -> view(c, c.getDeviceConnectorId() != null
                 ? supports(online, c.getDeviceConnectorId(), c.getToolId())
-                : !c.isAutomatic() || c.getAgentVersionId().equals(current.get(c.getAgentId())))).toList();
+                : !c.isAutomatic() || c.getAgentVersionId().equals(current.get(c.getAgentId())), online)).toList();
     }
 
     private AgentConnectorView view(AgentConnectorEntity c, boolean ready) {
+        return view(c, ready, List.of());
+    }
+
+    private AgentConnectorView view(AgentConnectorEntity c, boolean ready, List<AcpTool> tools) {
+        var models = tools.stream().filter(t -> Objects.equals(c.getDeviceConnectorId(), t.deviceId())
+                && t.toolId().equals(c.getToolId())).findFirst().map(AcpTool::models).orElse(List.of());
         return new AgentConnectorView(c.getId(), c.getName(), c.getImplementation(), c.getAgentId(), c.getAgentVersionId(),
-                c.getDeviceConnectorId(), c.getToolId(), c.isAutomatic(), c.isEnabled(), c.isEnabled() && ready);
+                c.getDeviceConnectorId(), c.getToolId(), c.isAutomatic(), c.isEnabled(), c.isEnabled() && ready, models);
     }
 
     private boolean supports(List<AcpTool> tools, long id, String tool) {
@@ -77,7 +84,7 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
     @Transactional
     public AgentConnectorView create(AgentConnectorInput input) {
         var owner = owners.currentId();
-        if (input.name() == null || input.name().isBlank() || input.name().length() > 160)
+        if (input.name() == null || input.name().isBlank() || "Babata".equalsIgnoreCase(input.name().strip()) || input.name().length() > 160)
             throw new IllegalArgumentException();
         var name = input.name().strip();
         if ("builtin".equals(input.implementation()) && input.agentVersionId() != null
@@ -92,14 +99,15 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
         }
         if (!"local-acp".equals(input.implementation()) || input.agentVersionId() != null
                 || input.deviceConnectorId() == null || input.toolId() == null) throw new IllegalArgumentException();
-        if (!supports(tools(), input.deviceConnectorId(), input.toolId())) throw new NoSuchElementException();
+        var online = tools();
+        if (!supports(online, input.deviceConnectorId(), input.toolId())) throw new NoSuchElementException();
         var row = new AgentConnectorEntity();
         row.setOwnerId(owner);
         row.setName(name);
         row.setImplementation("local-acp");
         row.setDeviceConnectorId(input.deviceConnectorId());
         row.setToolId(input.toolId());
-        return view(instances.save(row), true);
+        return view(instances.save(row), true, online);
     }
 
     /** 停用后保留历史引用，禁止后续启动。 */
@@ -114,16 +122,19 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
         }
         row.setEnabled(enabled);
         if (!enabled) instances.findByOwnerIdAndSourceId(row.getOwnerId(),id).forEach(c -> c.setEnabled(false));
-        return view(row, row.getDeviceConnectorId() == null || supports(tools(), row.getDeviceConnectorId(), row.getToolId()));
+        if (row.getDeviceConnectorId() == null) return view(row, true);
+        var online = tools();
+        return view(row, supports(online, row.getDeviceConnectorId(), row.getToolId()), online);
     }
 
     /** 匹配在线工具，不允许在目标失效时改投其他设备。 */
     @Override
     public AgentConnectorView select(Long id) {
         var row = instances.findByOwnerIdAndId(owners.currentId(), id).filter(AgentConnectorEntity::isEnabled).orElseThrow();
-        if (row.getDeviceConnectorId() != null && !supports(tools(), row.getDeviceConnectorId(), row.getToolId()))
-            throw new NoSuchElementException();
-        return view(row, true);
+        if (row.getDeviceConnectorId() == null) return view(row, true);
+        var online = tools();
+        if (!supports(online, row.getDeviceConnectorId(), row.getToolId())) throw new NoSuchElementException();
+        return view(row, true, online);
     }
 
     /** 解析指定发布版本的自动连接器，并校验当前账户和启用状态。 */
@@ -141,27 +152,34 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
         if (!devices.cancel(new RunIdentificationRef(owners.currentId(), id))) runtime.cancel(id);
     }
 
-    /** 解析运行时依赖，设备通道仅在本地实现中使用。 */
+    /** 仅为外部助手绑定经过账户校验的设备。 */
     @Override
-    public AgentConnector resolve(Long id) {
-        var row = instances.findByOwnerIdAndId(owners.currentId(), id).filter(AgentConnectorEntity::isEnabled).orElseThrow();
-        if (row.getDeviceConnectorId() != null) {
-            return devices.bind(row.getOwnerId(), row.getDeviceConnectorId(), row.getToolId());
-        }
-        var handle = runtime.resolve(new AgentVersionRef(row.getOwnerId(), row.getAgentId(), row.getAgentVersionId()));
-        return adapt(handle);
+    public AgentConnector external(Long id) {
+        var row = instances.findByOwnerIdAndId(owners.currentId(), id)
+                .filter(c -> c.isEnabled() && c.getDeviceConnectorId() != null).orElseThrow();
+        return devices.bind(row.getOwnerId(), row.getDeviceConnectorId(), row.getToolId());
     }
 
-    /** 只解析已启用的本账户内置连接器，禁止 ACP 及动态设备工具进入文本任务。 */
+    /** 主助手没有用户定义或版本，使用系统保留标识和规划器指令。 */
     @Override
-    public AgentConnector textOnly(Long id, String planningInstructions) {
+    public AgentConnector babata(Long revision, String instructions) {
+        var ref = new AgentVersionRef(owners.currentId(), 0L, 0L);
+        return adapt(factory.textOnly(new ResolvedAgentDefinition(ref,
+                AgentKind.CHAT_CLIENT,
+                revision, instructions, List.of())));
+    }
+
+    /** 以指定修订装配内部助手，受限执行禁用动态工具。 */
+    @Override
+    public AgentConnector internal(Long id, Long revision, boolean restricted) {
         var target = select(id);
         if (target.agentVersionId() == null) throw new NoSuchElementException();
         var snapshot = registry.version(target.agentId(), target.agentVersionId());
         var ref = new AgentVersionRef(owners.currentId(), target.agentId(), target.agentVersionId());
-        var instructions = planningInstructions == null ? snapshot.configuration().instructions() : planningInstructions;
-        return adapt(factory.textOnly(new ResolvedAgentDefinition(ref, snapshot.kind(),
-                snapshot.modelRevisionId(), instructions, List.of())));
+        var config = snapshot.configuration();
+        var definition = new ResolvedAgentDefinition(ref, snapshot.kind(), revision,
+                config.instructions(), restricted ? List.of() : config.capabilityRefs());
+        return adapt(restricted ? factory.textOnly(definition) : factory.build(definition));
     }
 
     private AgentConnector adapt(AgentHandle handle) {
@@ -181,7 +199,7 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
         };
     }
 
-    /** 在来源锁内复用创建校验，派生实例不会获得不同的工具或模型版本。 */
+    /** 在来源锁内复用创建校验，派生实例不会获得不同的工具或助手版本。 */
     @Transactional
     public AgentConnectorView derive(Long sourceId, String name) {
         var owner = owners.currentId();

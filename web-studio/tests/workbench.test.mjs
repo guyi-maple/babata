@@ -75,6 +75,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     version: 1,
     payloadHash: 'digest',
   }
+  let selectedModel = '20'
   let until
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request()
@@ -83,8 +84,21 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     const body = req.postDataJSON()
     if (req.method() !== 'GET') writes.push(path)
     if (path === 'me') return json({ ownerId: req.headers().authorization })
+    if (path === 'conversations/babata') return json({ name: 'Babata', modelConnectorId: selectedModel })
+    if (path === 'conversations/model/21') {
+      selectedModel = '21'
+      return route.fulfill({ status: 204 })
+    }
+    if (path === 'connectors/models') return json(['20', '21'].map(id => ({
+      id, name: '平台模型' + id, modelKey: 'demo', available: true,
+    })))
+    if (path === 'connectors/agents') return json([
+      { id: '3', implementation: 'builtin', name: '内部助手', available: true, enabled: true },
+      { id: '4', implementation: 'local-acp', name: '可切换助手', toolId: 'a', available: true, enabled: true, acpModels: ['one', 'two'] },
+      { id: '5', implementation: 'local-acp', name: '固定助手', toolId: 'b', available: true, enabled: true, acpModels: [] },
+    ])
     if (path === 'conversations')
-      return json([{ id: '8', title: '管理已有任务', babata: true, agentConnectorId: '2' }])
+      return json([{ id: '8', title: '管理已有任务', babata: true, agentConnectorId: null }])
     if (path === 'conversations/8/messages')
       return json([{ id: '11', role: 'ASSISTANT', body: '请核对', proposalId: '15' }])
     if (path === 'delegations/15')
@@ -191,6 +205,26 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   })
   const button = (name) => page.getByRole('button', { name, exact: true })
   await page.goto(server.resolvedUrls.local[0])
+  const choose = async (label, text) => {
+    await page.getByLabel(label, { exact: true }).click()
+    await page.locator('.ant-select-item-option:visible').filter({ hasText: text }).click()
+  }
+  await expect(page.locator('.chatbar')).toContainText('Babata')
+  await choose('运行模型', '平台模型21')
+  await expect(page.locator('.modelHint')).toContainText('平台模型21')
+  await choose('对话助手', '内部助手')
+  await expect(page.locator('.modelHint')).toContainText('平台模型21')
+  await choose('对话助手', '固定助手')
+  await expect(page.getByLabel('运行模型')).toHaveCount(0)
+  await choose('对话助手', '可切换助手')
+  await choose('运行模型', 'two')
+  await button('任务中心').click()
+  await button('新建任务').click()
+  await choose('执行 Agent', '可切换助手')
+  await expect(page.getByRole('dialog')).toContainText('two')
+  await choose('执行 Agent', '内部助手')
+  await expect(page.getByRole('dialog')).toContainText('平台模型21')
+  await page.locator('.ant-modal-close').click()
   await button('管理已有任务').click()
   await expect(page.getByText('原要求 A → 新要求 B')).toBeVisible()
   await expect(button('确认执行')).toBeDisabled()
@@ -256,6 +290,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   await expect(page.locator('.chat')).toBeVisible()
   await expect(page.getByText('{unknown-format')).toHaveCount(0)
   assert.deepEqual(writes, [
+    'conversations/model/21',
     'capabilities/calls',
     'capabilities/calls/1/decision',
     'capabilities/calls',

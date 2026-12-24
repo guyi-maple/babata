@@ -423,20 +423,17 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [objective]
-              oneOf:
-                - required: [agentConnectorId]
-                - required: [agentId]
+              required: [objective, agentConnectorId]
               properties:
                 agentConnectorId:
-                  $ref: '#/components/schemas/Id'
-                agentId:
                   $ref: '#/components/schemas/Id'
                 options:
                   type: object
                   additionalProperties: false
                   description: cron 需要 IANA 时区，waitType 需要 correlation，等待和写入目标互斥
                   properties:
+                    modelConnectorId: {$ref: '#/components/schemas/Id'}
+                    acpModelId: {type: string, maxLength: 256}
                     cron: {type: string, description: Spring 六字段 Cron}
                     timezone: {type: string, example: Asia/Shanghai}
                     misfire: {type: string, enum: [SKIP, ONCE], default: SKIP}
@@ -967,6 +964,7 @@ components:
         automatic: {type: boolean}
         enabled: {type: boolean}
         available: {type: boolean, description: 是否可供新会话选择}
+        acpModels: {type: array, items: {type: string}, description: 设备声明的模型列表，空列表隐藏选择器}
         agentId: {type: string, nullable: true}
         agentVersionId: {type: string, nullable: true}
         deviceConnectorId: {type: string, nullable: true}

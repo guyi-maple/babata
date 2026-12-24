@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.model.service.impl;
 
+import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
 import cc.guyimaple.project.babata.model.connector.ModelConnector;
 import cc.guyimaple.project.babata.model.connector.OpenAiCompatibleConnector;
 import cc.guyimaple.project.babata.model.web.request.ModelConnectorInput;
@@ -16,7 +17,6 @@ import java.net.URI;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.List;
-import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 public class ModelConnectorServiceImpl implements ModelConnectorService {
     private final ModelRevisionRepository revisions;
     private final ModelConnectorRepository connectors;
+    private final AccountRepository accounts;
     private final Supplier<Long> owner;
     private final ProviderKeys keys;
     private final Set<String> allowed;
@@ -31,11 +32,13 @@ public class ModelConnectorServiceImpl implements ModelConnectorService {
     /** 固定允许的端点集合，并初始化提供方凭据保护组件。 */
     public ModelConnectorServiceImpl(ModelRevisionRepository revisions,
             ModelConnectorRepository connectors,
+            AccountRepository accounts,
             Supplier<Long> owner,
             String encryptionKey,
             Set<String> allowed) {
         this.revisions = revisions;
         this.connectors = connectors;
+        this.accounts = accounts;
         this.owner = owner;
         this.keys = new ProviderKeys(encryptionKey);
         this.allowed = Set.copyOf(allowed);
@@ -125,7 +128,10 @@ public class ModelConnectorServiceImpl implements ModelConnectorService {
     @Override
     @Transactional(readOnly = true)
     public List<ModelConnectorView> list(int limit, int offset) {
-        var page = connectors.findByOwnerIdOrderByCreateAtAscId(owner.get(), new OffsetPage(limit, offset));
+        return views(connectors.findByOwnerIdOrderByCreateAtAscId(owner.get(), new OffsetPage(limit, offset)));
+    }
+
+    private List<ModelConnectorView> views(List<ModelConnectorEntity> page) {
         if (page.isEmpty()) return List.of();
         var ids = page.stream().map(ModelConnectorEntity::getRevisionId).collect(Collectors.toSet());
         var configs = revisions.findAllById(ids).stream()
@@ -137,6 +143,16 @@ public class ModelConnectorServiceImpl implements ModelConnectorService {
     @Override
     public Long currentRevision(Long id) {
         var account = owner.get();
+        // 未明确选择时优先使用账户偏好，首次使用按创建顺序选择可用连接器。
+        if (id == null) {
+            var selected = accounts.findById(account).orElseThrow().selectedModelId();
+            var available = views(connectors.findByOwnerIdOrderByCreateAtAscId(account,
+                    org.springframework.data.domain.Pageable.unpaged())).stream()
+                    .filter(ModelConnectorView::available).toList();
+            // 偏好被停用后与对话选择器一致，使用第一个仍可用的模型。
+            return available.stream().filter(model -> model.id().equals(selected)).findFirst()
+                    .orElseGet(available::getFirst).revisionId();
+        }
         var connector = connectors.findByOwnerIdAndId(account, id).filter(ModelConnectorEntity::isEnabled).orElseThrow();
         return configured(account, connector.getRevisionId()).getId();
     }

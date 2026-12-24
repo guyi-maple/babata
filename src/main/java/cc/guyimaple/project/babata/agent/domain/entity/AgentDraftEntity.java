@@ -23,8 +23,6 @@ public class AgentDraftEntity extends SuperEntity {
 
     private Long ownerId;
 
-    private Long modelConnectorId;
-
     private String instructions;
 
     @JdbcTypeCode(SqlTypes.JSON)

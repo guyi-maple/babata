@@ -7,4 +7,4 @@ public record AgentConnectorView(@JsonFormat(shape=JsonFormat.Shape.STRING) Long
                 @JsonFormat(shape=JsonFormat.Shape.STRING) Long agentId,
                 @JsonFormat(shape=JsonFormat.Shape.STRING) Long agentVersionId,
                 @JsonFormat(shape=JsonFormat.Shape.STRING) Long deviceConnectorId,
-                String toolId, boolean automatic, boolean enabled, boolean available) {}
+                String toolId, boolean automatic, boolean enabled, boolean available, java.util.List<String> acpModels) {}

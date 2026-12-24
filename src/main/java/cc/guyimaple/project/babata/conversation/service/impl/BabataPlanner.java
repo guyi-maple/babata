@@ -37,9 +37,9 @@ class BabataPlanner {
                 未配置、未发布或缺授权时返回 {"action":"configure","ref":"候选引用","text":"所缺条件"}，只说明缺口。
                 优先复用已发布能力或组合计划。用户确需长期配置时使用 action=configuration，command 为配置意图。
                 例如 {"action":"configuration","command":{"kind":"SKILL","name":"名称","operation":"DRAFT","expected":0,"body":{"text":"纯文本"}}}。
-                其他 kind 和 body 为 AGENT {model:已有模型版本引用,instructions:文本,skill:可选已发布技能引用}、
+                其他 kind 和 body 为 AGENT {instructions:文本,skill:可选已发布技能引用}、
                 WORKFLOW {steps:内置文本助手引用数组,tokenBudget:整数}、CONNECTOR {implementation:builtin或local-acp,source:已有连接器引用}。
-                LIST 获取配置与模型引用。新建 expected 为 0，变更用当前修订。CHECK、TRIAL 只做隔离预检。
+                LIST 获取配置引用。新建 expected 为 0，变更用当前修订。CHECK、TRIAL 只做隔离预检。
                 用户逐项授权后才可建议 PUBLISH、BIND、DISABLE、ROLLBACK（附 rollbackTo），操作不附正文。
                 发布后用 BIND 返回的实际 ref 在后续委派中使用，必须另行确认执行。不可批准、授予权限、安装插件或接收密钥。
                 文本助手可用 {"action":"delegate","ref":"完整引用","objective":"目标","input":"任务和原文"}。

@@ -20,11 +20,14 @@ public interface AgentConnectorService {
     AgentConnectorView select(Long id);
     /** 按原智能体及版本选择对应的默认实例。 */
     AgentConnectorView publishedConnector(Long agentId, Long versionId);
-    /** 按实例选择适配器，固定目标并重新检查权限。 */
-    AgentConnector resolve(Long id);
+    /** 绑定在线设备的外部 Agent。 */
+    AgentConnector external(Long id);
 
-    /** 固定内置版本，规划时使用受限指令，执行时保留发布指令，均不挂载外部工具。 */
-    AgentConnector textOnly(Long id, String planningInstructions);
+    /** 使用系统规划指令构造无工具主助手。 */
+    AgentConnector babata(Long revision, String instructions);
+
+    /** 使用运行时模型执行已发布的内部助手，受限任务禁用工具。 */
+    AgentConnector internal(Long id, Long revision, boolean restricted);
 
     /** 向当前账户的设备或内置运行转发取消请求。 */
     void cancel(java.util.UUID id);

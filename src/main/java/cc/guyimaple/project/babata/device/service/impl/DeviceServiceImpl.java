@@ -268,6 +268,18 @@ public class DeviceServiceImpl implements DeviceService {
             if (d.isRevoked() || !clock.instant().isBefore(d.getExpiresAt())
                     || !digest((String) data.get("access")).equals(d.getAccessHash())) throw new TaskConflict();
             reportSites(d, data);
+            // 连接代次变更时重建设备模型列表。
+            var models = new HashMap<String,List<String>>();
+            if (data.get("acpModels") instanceof Map<?,?> reported) {
+                reported.forEach((key,value) -> {
+                    if (!(key instanceof String scope) || !AcpGateway.supports(scope)
+                            || !(value instanceof List<?> ids) || ids.size() > 256
+                            || ids.stream().anyMatch(v -> !(v instanceof String s) || s.isBlank() || s.length() > 256))
+                        throw new IllegalArgumentException();
+                    models.put(scope, ids.stream().map(String.class::cast).distinct().toList());
+                });
+            }
+            d.setAcpModels(models);
             d.setSessionId(session);
             d.setAccessHash(null);
         } else check(d, session);

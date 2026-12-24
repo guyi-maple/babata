@@ -39,20 +39,21 @@ async function seed(page: Page) {
   const api = await login(page)
   const name = '验收' + Date.now()
   const connector = await api('connectors/models',{ name, baseUrl:'http://127.0.0.1:18999/v1', apiKey:'test-only-secret', modelKey:'demo', maxTokens:512 })
+  await api('conversations/model/' + connector.id, {})
   const agent = await api('agents', { name })
   const publish = async (instructions:string, version:number) => {
-    await api('agents/' + agent.id + '/draft', {modelConnectorId:connector.id, instructions,
+    await api('agents/' + agent.id + '/draft', {instructions,
       capabilityRefs:[]}, {version})
     return api('agents/' + agent.id + '/publish', {}, {version:version+1})
   }
   const first = await publish('原始指令',0)
   const instance = await api('connectors/agents', {name: '固定-' + name, implementation: 'builtin', agentVersionId: first.id})
   const ref = 'agent-connector:' + instance.id + '@1'
-  return {api, name, agent, ref, publish}
+  return {api, name, agent, ref, publish, agentConnectorId: instance.id}
 }
 
 test('任务中心 · 手动、定时、刷新恢复、工具调用和越权拒绝', async ({page,browser}, info) => {
-  const {api,name,agent} = await seed(page)
+  const {api,name,agent,agentConnectorId} = await seed(page)
   await page.reload()
   const click = (label:string) => button(page,label).click()
   await click('Agent 连接器')
@@ -60,7 +61,7 @@ test('任务中心 · 手动、定时、刷新恢复、工具调用和越权拒�
   const modal = page.getByRole('dialog')
   const pinned = '指定版本-' + agent.id
   await modal.getByLabel('连接器名称').fill(pinned)
-  await modal.getByLabel('内置 Agent', {exact:true}).click()
+  await modal.getByLabel('内部 Agent', {exact:true}).click()
   await page.locator('.ant-select-item-option').filter({hasText:name}).click()
   await modal.getByLabel('发布版本').click()
   await page.locator('.ant-select-item-option').filter({hasText:'V1'}).click()
@@ -97,7 +98,7 @@ test('任务中心 · 手动、定时、刷新恢复、工具调用和越权拒�
     await visitor('tasks/' + task.id + '/runs', undefined, {code:404})
     await visitor('runs/' + run.runId, undefined, {code:404})
   } finally { await other.close() }
-  const recurring = await api('tasks', {agentId:agent.id,objective:'定时验收'+name,options:{cron:'0 0 9 * * *',timezone:'Asia/Shanghai'}})
+  const recurring = await api('tasks', {agentConnectorId,objective:'定时验收'+name,options:{cron:'0 0 9 * * *',timezone:'Asia/Shanghai'}})
   await page.reload()
   await click('全部任务')
   await page.getByText('定时验收'+name).click()
@@ -233,11 +234,11 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
 })
 
 test('受控重试保留历史，超时发布对账后只调用一次', async ({page}) => {
-  const {api,name,agent} = await seed(page)
+  const {api,name,agentConnectorId} = await seed(page)
   await page.reload()
   const click = (label:string) => button(page,label).click()
   const create = async (label:string, config:object) => {
-    const task = await api('tasks',{agentId:agent.id,objective:label+name,...config})
+    const task = await api('tasks',{agentConnectorId,objective:label+name,...config})
     const path = 'tasks/'+task.id+'/runs'
     const {runId} = await api(path,{text:'模拟正文'},{key:label})
     return {runId,path}
@@ -272,8 +273,7 @@ test('受控重试保留历史，超时发布对账后只调用一次', async ({
 })
 
 test('Babata · 澄清、确认、刷新恢复和账户隔离', async ({ page, browser }) => {
-  const { api, ref } = await seed(page)
-  await api('conversations/babata/' + ref.split(/[:@]/)[1], {})
+  await seed(page)
   await page.reload()
   await button(page, '任务中心').click()
   await button(page, '对话创建任务').click()
@@ -306,7 +306,7 @@ test('Babata · 澄清、确认、刷新恢复和账户隔离', async ({ page, b
   const other = await browser.newPage()
   try {
     const visitor = await login(other, 'visitor')
-    expect(await visitor('conversations/babata')).toEqual({})
+    expect(await visitor('conversations/babata')).toEqual({name:'Babata'})
     await expect(other.getByRole('article', { name: '任务提案' })).toHaveCount(0)
   } finally {
     await other.close()

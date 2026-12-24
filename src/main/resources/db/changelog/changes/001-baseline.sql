@@ -63,6 +63,7 @@ CREATE TABLE device (
     refresh_hash TEXT,
     expires_at TIMESTAMPTZ NOT NULL,
     session_id TEXT,
+    acp_models JSONB NOT NULL DEFAULT '{}',
     last_seen TIMESTAMPTZ,
     revoked BOOLEAN NOT NULL,
     version BIGINT NOT NULL,
@@ -154,14 +155,12 @@ CREATE TABLE agent_draft (
     id BIGINT PRIMARY KEY,
     agent_id BIGINT NOT NULL,
     owner_id BIGINT NOT NULL,
-    model_connector_id BIGINT NOT NULL,
     instructions TEXT NOT NULL,
     capability_refs JSONB NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT agent_draft_agent_id_key UNIQUE (agent_id),
-    CONSTRAINT agent_draft_owner_id_agent_id_fkey FOREIGN KEY (owner_id, agent_id) REFERENCES agent_definition(owner_id, id),
-    CONSTRAINT agent_draft_owner_id_model_connector_id_fkey FOREIGN KEY (owner_id, model_connector_id) REFERENCES model_connector(owner_id, id)
+    CONSTRAINT agent_draft_owner_id_agent_id_fkey FOREIGN KEY (owner_id, agent_id) REFERENCES agent_definition(owner_id, id)
 );
 
 CREATE TABLE agent_version (
@@ -170,19 +169,15 @@ CREATE TABLE agent_version (
     agent_id BIGINT NOT NULL,
     version_no INTEGER NOT NULL,
     kind TEXT NOT NULL,
-    model_connector_id BIGINT NOT NULL,
     instructions TEXT NOT NULL,
     capability_refs JSONB NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL,
-    model_revision_id BIGINT NOT NULL,
     CONSTRAINT agent_version_kind_check CHECK (kind = 'CHAT_CLIENT'),
     CONSTRAINT agent_version_version_no_check CHECK (version_no > 0),
     CONSTRAINT agent_version_agent_id_version_no_key UNIQUE (agent_id, version_no),
     CONSTRAINT agent_version_owner_id_agent_id_id_key UNIQUE (owner_id, agent_id, id),
-    CONSTRAINT agent_version_owner_id_agent_id_fkey FOREIGN KEY (owner_id, agent_id) REFERENCES agent_definition(owner_id, id),
-    CONSTRAINT agent_version_owner_id_model_connector_id_model_revision_i_fkey FOREIGN KEY (owner_id, model_connector_id, model_revision_id) REFERENCES model_connector_revision(owner_id, connector_id, id),
-    CONSTRAINT agent_version_owner_id_model_connector_id_fkey FOREIGN KEY (owner_id, model_connector_id) REFERENCES model_connector(owner_id, id)
+    CONSTRAINT agent_version_owner_id_agent_id_fkey FOREIGN KEY (owner_id, agent_id) REFERENCES agent_definition(owner_id, id)
 );
 
 CREATE TABLE agent_connector (
@@ -215,17 +210,6 @@ CREATE UNIQUE INDEX agent_connector_custom ON agent_connector (owner_id, name)
 CREATE UNIQUE INDEX agent_connector_default ON agent_connector (owner_id, agent_version_id)
     WHERE automatic;
 
-CREATE TABLE assistant_binding (
-    id BIGINT PRIMARY KEY,
-    owner_id BIGINT NOT NULL,
-    connector_id BIGINT NOT NULL,
-    create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    CONSTRAINT assistant_binding_owner_id_key UNIQUE (owner_id),
-    CONSTRAINT assistant_binding_owner_id_connector_id_fkey FOREIGN KEY (owner_id, connector_id) REFERENCES agent_connector(owner_id, id),
-    CONSTRAINT assistant_binding_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
-);
-
 -- 对话与消息
 
 CREATE TABLE conversation (
@@ -237,8 +221,9 @@ CREATE TABLE conversation (
     version BIGINT DEFAULT 0 NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL,
-    agent_connector_id BIGINT NOT NULL,
+    agent_connector_id BIGINT,
     babata BOOLEAN DEFAULT false NOT NULL,
+    CONSTRAINT conversation_execution_target CHECK (babata = (agent_connector_id IS NULL)),
     CONSTRAINT conversation_owner_id_id_key UNIQUE (owner_id, id),
     CONSTRAINT conversation_owner_id_agent_connector_id_fkey FOREIGN KEY (owner_id, agent_connector_id) REFERENCES agent_connector(owner_id, id),
     CONSTRAINT conversation_owner_id_agent_id_agent_version_id_fkey FOREIGN KEY (owner_id, agent_id, agent_version_id) REFERENCES agent_version(owner_id, agent_id, id),

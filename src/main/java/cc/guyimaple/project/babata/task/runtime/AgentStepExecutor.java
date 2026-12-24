@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.task.runtime;
 
+import cc.guyimaple.project.babata.agent.service.AgentConnectorService;
 import cc.guyimaple.project.babata.security.auth.TaskAuthentication;
 import cc.guyimaple.project.babata.common.domain.AgentInput;
 import cc.guyimaple.project.babata.agent.domain.AgentRuntime;
@@ -34,7 +35,7 @@ final class AgentStepExecutor implements StepExecutor {
     private final cc.guyimaple.project.babata.task.service.CapabilityGateway gateway;
     private final ExecutionJournal journal;
     private final StepLeaseService leases;
-    private final cc.guyimaple.project.babata.agent.service.AgentConnectorService instances;
+    private final AgentConnectorService instances;
     private final TaskStepRepository steps;
     private final TaskRunRepository runs;
     private final ModelConnectorRepository connectors;
@@ -51,7 +52,7 @@ final class AgentStepExecutor implements StepExecutor {
         try {
             SecurityContextHolder.setContext(context);
             // 按运行快照分流，新增提供方不需要在调度器登记名称。
-            if (!attempt.executorRef().startsWith("agent:") && !attempt.executorRef().startsWith("agent-connector:"))
+            if (!attempt.executorRef().startsWith("agent-connector:"))
                 try {
                     return gateway.executeApproved(attempt);
                 } catch (cc.guyimaple.project.babata.common.exception.TaskConflict | java.util.NoSuchElementException denied) {
@@ -97,22 +98,16 @@ final class AgentStepExecutor implements StepExecutor {
         var snapshot = run.getVersionSnapshot();
         var ref = step.getExecutorRef();
         if (run.getGraphReady() != null) snapshot = step.getInput();
-        Long connectorId;
-        if (ref.startsWith("agent-connector:") && ref.endsWith("@1")) {
-            connectorId = Long.valueOf(ref.substring("agent-connector:".length(), ref.indexOf('@')));
-            if (!connectorId.toString().equals(snapshot.get("agentConnectorId"))) throw new IllegalStateException();
-        } else {
-            long agentId = Long.parseLong(ref.substring("agent:".length(), ref.indexOf('@')));
-            long versionId = Long.parseLong((String) snapshot.get("agentVersionId"));
-            if (!ref.equals("agent:" + agentId + "@" + versionId)) throw new IllegalStateException();
-            connectorId = instances.publishedConnector(agentId, versionId).id();
-        }
+        var connectorId = Long.valueOf((String) snapshot.get("agentConnectorId"));
+        if (!ref.equals("agent-connector:" + connectorId + "@1")) throw new IllegalStateException();
         var model = (Map<?, ?>) snapshot.get("model");
         if (!Boolean.TRUE.equals(model.get("localAcp"))) verifyModel(a.ownerId(), model);
         // 动态计划及文本委派均不继承普通助手的设备和网络工具。
         var restricted = run.getVersionSnapshot().containsKey("dynamic")
                 || run.getVersionSnapshot().get("policy") instanceof Map<?, ?> policy && Boolean.TRUE.equals(policy.get("textOnly"));
-        var agent = restricted ? instances.textOnly(connectorId, null) : instances.resolve(connectorId);
+        var external = Boolean.TRUE.equals(model.get("localAcp"));
+        var agent = external ? instances.external(connectorId)
+                : instances.internal(connectorId, Long.valueOf((String) model.get("modelRevisionId")), restricted);
         // 网关绑定连接代次后再核对确认时的版本，拒绝停用后重新启用的旧委派。
         if (snapshot.get("policy") instanceof Map<?,?> policy && policy.get("acpDevice") instanceof String device) {
             devices.findByOwnerIdAndDeviceId(a.ownerId(), Long.valueOf(device))
@@ -129,7 +124,9 @@ final class AgentStepExecutor implements StepExecutor {
         var session = "run:" + a.runId() + (run.getGraphReady() == null ? "" : ":step:" + a.stepId());
         var context = new RunContext(a.ownerId(), new UUID(0, run.getTaskId()), execution,
                 new UUID(0, a.stepId()), session, execution.toString(), run.getDeadline(), a.idempotencyKey());
-        var input = new AgentInput(a.idempotencyKey(), (String) step.getInput().get("text"));
+        var acpModel = external && snapshot.get("policy") instanceof Map<?,?> policy
+                ? (String) policy.get("acpModelId") : null;
+        var input = new AgentInput(a.idempotencyKey(), (String) step.getInput().get("text"), java.util.List.of(), acpModel);
         return new PreparedStep(agent, input, context);
     }
 

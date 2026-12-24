@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,8 @@ type acpTool struct {
 	// Codex 只在隔离的空目录生成候选，文件写入由本地一次性许可控制。
 	Codex    bool
 	Approval string
+	model    string
+	probe    func([]string)
 }
 
 func loadACP(path string) (map[string]acpTool, error) {
@@ -123,6 +126,7 @@ func (a *acpSlot) handle(ctx context.Context, w *worker, f frame, send func(stri
 		}
 		// 工程写入仅供持久任务使用，交互轮次没有步骤业务键。
 		key, _ := in["conversationId"].(string)
+		tool.model, _ = in["acpModelId"].(string)
 		result := tool.execute(run, key, text, func(s string) { emit("delta", s) })
 		a.Lock()
 		defer a.Unlock()
@@ -130,6 +134,60 @@ func (a *acpSlot) handle(ctx context.Context, w *worker, f frame, send func(stri
 		emit(result, "")
 	}()
 	return true
+}
+
+type modelOption struct {
+	ID, Category, Type, CurrentValue string
+	Options                          []struct {
+		Value   string
+		Options []struct{ Value string }
+	}
+}
+
+// 读取 ACP 模型配置，展开分组并将当前选项放在首位。
+func modelChoices(options []modelOption) (string, []string) {
+	var ids []string
+	add := func(id string) {
+		if strings.TrimSpace(id) != "" && len(id) <= 256 && !slices.Contains(ids, id) && len(ids) < 256 {
+			ids = append(ids, id)
+		}
+	}
+	first := func(current string) []string {
+		if i := slices.Index(ids, current); i > 0 {
+			ids[0], ids[i] = ids[i], ids[0]
+		}
+		return ids
+	}
+	for _, opt := range options {
+		if opt.Type != "select" || opt.ID == "" || (opt.Category != "model" && opt.ID != "model") {
+			continue
+		}
+		for _, v := range opt.Options {
+			add(v.Value)
+			for _, child := range v.Options {
+				add(child.Value)
+			}
+		}
+		if len(ids) > 0 {
+			return opt.ID, first(opt.CurrentValue)
+		}
+	}
+	return "", nil
+}
+
+// 只建立新会话，探测阶段不提交提示或授予权限。
+func (t acpTool) discover(ctx context.Context) (ids []string) {
+	if t.Codex {
+		dir, err := os.MkdirTemp("", "babata-probe-")
+		if err != nil {
+			return nil
+		}
+		defer os.RemoveAll(dir)
+		t.Cwd = dir
+	}
+	t.probe = func(values []string) { ids = values }
+	t.run(ctx, "", func(string) {})
+	return ids
 }
 
 // ACP v1 使用按行分隔的 JSON-RPC。客户端不授予文件、终端或自动审批权限。
@@ -161,6 +219,7 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 			SessionID       string
 			ProtocolVersion int
 			StopReason      string
+			ConfigOptions   []modelOption
 		}
 		Error  json.RawMessage
 		Params struct {
@@ -260,6 +319,25 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 				if session == "" {
 					return "failed"
 				}
+				config, ids := modelChoices(m.Result.ConfigOptions)
+				if t.probe != nil {
+					t.probe(ids)
+					return "completed"
+				}
+				if t.model != "" {
+					if !slices.Contains(ids, t.model) {
+						return "failed"
+					}
+					params := data{"sessionId": session, "configId": config, "value": t.model}
+					if request(5, "session/set_config_option", params) != nil {
+						return "failed"
+					}
+					expected = 5
+					continue
+				}
+				fallthrough
+			case 5:
+				expected = 2
 				if mode := t.sessionMode(); mode != "" {
 					if request(3, "session/set_mode", data{"sessionId": session, "modeId": mode}) != nil {
 						return "failed"

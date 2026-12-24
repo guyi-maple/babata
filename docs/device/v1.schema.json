@@ -25,6 +25,8 @@
   "oneOf":[
     {"properties":{"type":{"const":"HELLO"},"payload":{"required":["access","capabilities","version"],
       "properties":{"access":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"},"capabilities":{"$ref":"#/$defs/capabilities"},
+        "acpModels":{"type":"object","propertyNames":{"pattern":"^acp[.][a-z][a-z0-9_-]{0,47}@1$"},
+          "additionalProperties":{"type":"array","maxItems":256,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":256}}},
         "allowedSites":{"$ref":"#/$defs/sites"},"sitesLocked":{"type":"boolean"},"version":{"type":"string"}}}}},
     {"properties":{"type":{"const":"WELCOME"},"payload":{"required":["heartbeat","offline"]}}},
     {"properties":{"type":{"enum":["PING","PONG"]},"payload":{"maxProperties":0}}},
@@ -34,7 +36,7 @@
     {"properties":{"type":{"const":"SITES_RESULT"},"payload":{"required":["updateId","status"],"additionalProperties":false,
       "properties":{"updateId":{"$ref":"#/$defs/uuid"},"allowedSites":{"$ref":"#/$defs/sites"},"status":{"enum":["APPLIED","REJECTED"]}}}}},
     {"properties":{"type":{"const":"ACP_CALL"},"payload":{"required":["callId","capability","input","deadline"],"additionalProperties":false,
-      "properties":{"callId":{"$ref":"#/$defs/uuid"},"capability":{"type":"string","pattern":"^acp[.][a-z][a-z0-9_-]{0,47}@1$"},"input":{"type":"object"},"deadline":{"type":"string","format":"date-time"}}}}},
+      "properties":{"callId":{"$ref":"#/$defs/uuid"},"capability":{"type":"string","pattern":"^acp[.][a-z][a-z0-9_-]{0,47}@1$"},"input":{"type":"object","properties":{"acpModelId":{"type":["string","null"],"maxLength":256}}},"deadline":{"type":"string","format":"date-time"}}}}},
     {"properties":{"type":{"const":"ACP_CANCEL"},"payload":{"required":["callId"],"additionalProperties":false,
       "properties":{"callId":{"$ref":"#/$defs/uuid"}}}}},
     {"properties":{"type":{"const":"ACP_EVENT"},"payload":{"required":["callId","sequence","event"],"additionalProperties":false,

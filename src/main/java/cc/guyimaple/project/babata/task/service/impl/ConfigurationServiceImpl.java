@@ -11,7 +11,6 @@ import cc.guyimaple.project.babata.orchestration.domain.repository.PlanVersionRe
 import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
 import cc.guyimaple.project.babata.task.domain.repository.ConfigurationEventRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskRepository;
-import cc.guyimaple.project.babata.capability.service.CapabilitySearch;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.task.service.ConfigurationService;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +36,6 @@ public class ConfigurationServiceImpl implements ConfigurationService {
     private final TaskRepository tasks;
     private final PlanVersionRepository plans;
     private final PlanDefinitionRepository definitions;
-    private final CapabilitySearch catalog;
 
     private long owner() {
         // 任务工作线程的受限身份不能进入配置面。
@@ -60,9 +58,7 @@ public class ConfigurationServiceImpl implements ConfigurationService {
         if ("LIST".equals(command.operation())) {
             // 只暴露版本引用和可用性，不将指令、密钥或凭据地址带回模型。
             var configs = events.current(owner).stream().limit(30).map(this::summary).toList();
-            var models = catalog.search("model:",20).stream().filter(c -> "MODEL".equals(c.kind()))
-                    .map(c -> List.of(c.name(),c.ref(),c.status())).toList();
-            return JSON.writeValueAsString(Map.of("configurations",configs,"models",models));
+            return JSON.writeValueAsString(Map.of("configurations",configs));
         }
         if ("AUTHORIZE".equals(command.operation()) || "REVOKE".equals(command.operation()) || command.permit()!=null)
             return "助手不能授予或恢复权限，请由账户本人决定。";

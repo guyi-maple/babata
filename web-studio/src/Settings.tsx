@@ -70,7 +70,7 @@ export function Models({ go }: { go: Go }) {
             </Popconfirm>
           </div>
         ))}
-        {!models.data.length && <div className="empty">添加连接器后，即可在 Agent 工作室选择模型。</div>}
+        {!models.data.length && <div className="empty">添加连接器后，即可在对话和新建任务时选择模型。</div>}
       </div>
       {!!models.data.length && (
         <Button type="link" onClick={() => go('agents')}>

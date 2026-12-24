@@ -1,12 +1,14 @@
 package cc.guyimaple.project.babata.task.service.impl;
 
+import cc.guyimaple.project.babata.task.runtime.ModelSnapshot;
+import cc.guyimaple.project.babata.agent.service.AgentConnectorService;
+import cc.guyimaple.project.babata.model.service.ModelConnectorService;
 import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
 import cc.guyimaple.project.babata.task.web.response.RunStatus;
 import cc.guyimaple.project.babata.task.web.response.StepAttachment;
 import cc.guyimaple.project.babata.task.web.response.StepStatus;
 import cc.guyimaple.project.babata.task.web.request.TaskOptions;
 import cc.guyimaple.project.babata.task.domain.enums.TaskState;
-import cc.guyimaple.project.babata.agent.domain.entity.AgentVersionEntity;
 import cc.guyimaple.project.babata.task.domain.entity.CheckpointEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
@@ -14,7 +16,6 @@ import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskTriggerEntity;
 import cc.guyimaple.project.babata.common.exception.TaskConflict;
 import cc.guyimaple.project.babata.common.pagination.OffsetPage;
-import cc.guyimaple.project.babata.agent.domain.repository.AgentDefinitionRepository;
 import cc.guyimaple.project.babata.agent.domain.repository.AgentVersionRepository;
 import cc.guyimaple.project.babata.model.domain.repository.ModelConnectorRepository;
 import cc.guyimaple.project.babata.model.domain.repository.ModelRevisionRepository;
@@ -58,8 +59,8 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
     private static final String MANUAL = "MANUAL";
     private static final String CONNECTOR = "agent-connector:";
     private final cc.guyimaple.project.babata.agent.domain.repository.AgentConnectorRepository instances;
-    private static final String AGENT = "agent:";
 
+    private final AgentConnectorService agentConnectors;
     private final OwnerContext owners;
     private final cc.guyimaple.project.babata.task.domain.repository.ArchiveEntryRepository archive;
     private final TaskRepository tasks;
@@ -67,25 +68,37 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
     private final CheckpointRepository checkpoints;
-    private final AgentDefinitionRepository agents;
     private final AgentVersionRepository versions;
+    private final ModelConnectorService runtimeModels;
     private final ModelConnectorRepository connectors;
     private final ModelRevisionRepository revisions;
 
     /** 校验目标和已发布版本后，同时创建任务与唯一的手动触发器。 */
     @Override
-    public long create(long agentId, String objective, Long tokenBudget, TaskOptions options, boolean connector) {
+    public long create(long connectorId, String objective, Long tokenBudget, TaskOptions options) {
         if (tokenBudget != null && (tokenBudget < 1 || tokenBudget > 131072)) throw new IllegalArgumentException();
-        if (agentId <= 0 || objective == null || objective.isBlank() || objective.length() > 2000) {
+        if (connectorId <= 0 || objective == null || objective.isBlank() || objective.length() > 2000) {
             throw new IllegalArgumentException();
         }
         var owner = owners.currentId();
-        if (connector) {
-            var target = instances.findByOwnerIdAndId(owner, agentId).filter(c -> c.isEnabled()).orElseThrow();
-            // 外部进程没有可预留的模型计量接口，不能静默忽略明确指定的预算。
-            if (target.getDeviceConnectorId() != null && tokenBudget != null) throw new IllegalArgumentException();
-        } else published(owner, agentId);
+        var target = agentConnectors.select(connectorId);
         var policy = new HashMap<String, Object>();
+        // 创建时固定设备选项或平台修订，定时触发与重试均复用该选择。
+        if (target.deviceConnectorId() != null) {
+            if (tokenBudget != null || options != null && options.modelConnectorId() != null)
+                throw new IllegalArgumentException();
+            var choices = target.acpModels();
+            String selected = options == null ? null : options.acpModelId();
+            if (selected == null && !choices.isEmpty()) selected = choices.getFirst();
+            if (selected != null) {
+                if (!choices.contains(selected)) throw new IllegalArgumentException();
+                policy.put("acpModelId", selected);
+            }
+        } else {
+            if (options != null && options.acpModelId() != null) throw new IllegalArgumentException();
+            var revision = runtimeModels.currentRevision(options == null ? null : options.modelConnectorId());
+            policy.put("modelRevisionId", revision.toString());
+        }
         policy.put("timeoutSeconds", 3600);
         if (tokenBudget != null) policy.put("tokenBudget", Math.toIntExact(tokenBudget));
         policy.put("allowOverlap", false);
@@ -94,7 +107,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var task = new TaskEntity();
         task.setOwnerId(owner);
         task.setObjective(objective);
-        task.setExecutorRef((connector ? CONNECTOR : AGENT) + agentId);
+        task.setExecutorRef(CONNECTOR + connectorId);
         task.setState(TaskState.DRAFT.transitionTo(TaskState.ACTIVE));
         task.setPolicySnapshot(policy);
         tasks.save(task);
@@ -170,34 +183,34 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
             log.finishIfDue(task);
             return run.getId();
         }
-        if (task.getState() != TaskState.ACTIVE || !(task.getExecutorRef().startsWith(AGENT) || task.getExecutorRef().startsWith(CONNECTOR))
+        if (task.getState() != TaskState.ACTIVE || !task.getExecutorRef().startsWith(CONNECTOR)
                 || triggers.findByOwnerIdAndTaskIdAndType(owner, taskId, MANUAL)
                         .filter(TaskTriggerEntity::isEnabled).isEmpty()
                 || !overlap && runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner, taskId, TERMINAL).isPresent()) {
             throw new TaskConflict();
         }
 
-        // 连接器的目标不可变；旧任务仍在每次触发时选择当前发布版本。
+        // 重新核对连接器启用状态，执行目标始终使用创建任务时选定的实例。
         var ref = task.getExecutorRef();
-        String executor;
-        Map<String,Object> snapshot;
-        if (ref.startsWith(CONNECTOR)) {
-            var instance = instances.findByOwnerIdAndId(owner, Long.valueOf(ref.substring(CONNECTOR.length())))
-                    .filter(c -> c.isEnabled()).orElseThrow(TaskConflict::new);
-            executor = ref + "@1";
-            snapshot = instance.getAgentId() == null
-                    ? Map.of("model", Map.of("localAcp", true), "objective", task.getObjective(),
-                            "policy", task.getPolicySnapshot(), "triggerVersion", task.getTriggerVersion(),
-                            "plan", List.of(Map.of("logicalStepId", "main", "executorRef", executor)))
-                    : snapshot(task, versions.findByOwnerIdAndAgentIdAndId(owner, instance.getAgentId(),
-                            instance.getAgentVersionId()).orElseThrow(), executor);
-            snapshot = new HashMap<>(snapshot);
-            snapshot.put("agentConnectorId", instance.getId().toString());
+        var instance = instances.findByOwnerIdAndId(owner, Long.valueOf(ref.substring(CONNECTOR.length())))
+                .filter(c -> c.isEnabled()).orElseThrow(TaskConflict::new);
+        var executor = ref + "@1";
+        var snapshot = new HashMap<String,Object>();
+        snapshot.put("objective", task.getObjective());
+        snapshot.put("policy", task.getPolicySnapshot());
+        snapshot.put("triggerVersion", task.getTriggerVersion());
+        snapshot.put("plan", List.of(Map.of("logicalStepId", "main", "executorRef", executor)));
+        if (instance.getAgentId() == null) {
+            snapshot.put("model", Map.of("localAcp", true));
         } else {
-            var agent = published(owner, Long.parseLong(ref.substring(AGENT.length())));
-            executor = ref + "@" + agent.getId();
-            snapshot = snapshot(task, agent, executor);
+            var agent = versions.findByOwnerIdAndAgentIdAndId(owner, instance.getAgentId(),
+                    instance.getAgentVersionId()).orElseThrow();
+            snapshot.put("agentVersionId", agent.getId().toString());
+            // 能力引用用于失租后的重放判断，实际工具仍按账户权限装配。
+            snapshot.put("capabilityRefs", agent.getCapabilityRefs());
+            snapshot.put("model", modelSnapshot(task));
         }
+        snapshot.put("agentConnectorId", instance.getId().toString());
         var run = new TaskRunEntity();
         run.setOwnerId(owner);
         run.setTaskId(taskId);
@@ -220,23 +233,13 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         return run.getId();
     }
 
-    private AgentVersionEntity published(long owner, long agentId) {
-        var definition = agents.findByOwnerIdAndId(owner, agentId).orElseThrow();
-        if (definition.getCurrentVersionId() == null) throw new TaskConflict();
-        return versions.findByOwnerIdAndAgentIdAndId(owner, agentId, definition.getCurrentVersionId()).orElseThrow();
-    }
-
-    private Map<String, Object> snapshot(TaskEntity task, AgentVersionEntity agent, String executor) {
+    private Map<String, Object> modelSnapshot(TaskEntity task) {
         var owner = task.getOwnerId();
-        var model = connectors.findByOwnerIdAndId(owner, agent.getModelConnectorId()).orElseThrow();
-        var revision = revisions.findByOwnerIdAndId(owner, agent.getModelRevisionId()).orElseThrow();
+        var revisionId = Long.valueOf((String) task.getPolicySnapshot().get("modelRevisionId"));
+        var revision = revisions.findByOwnerIdAndId(owner, revisionId).orElseThrow();
+        var model = connectors.findByOwnerIdAndId(owner, revision.getConnectorId()).orElseThrow();
         if (!model.isEnabled() || revision.getApiKeyCiphertext() == null) throw new TaskConflict();
-        // 历史版本的工具选择仅用于展示，运行时按账户发现工具。
-        var refs = agent.getCapabilityRefs();
-        var policy = cc.guyimaple.project.babata.task.runtime.ModelSnapshot.of(model, revision);
-        return Map.of("agentVersionId", agent.getId().toString(), "model", policy, "capabilityRefs", refs,
-                "objective", task.getObjective(), "policy", task.getPolicySnapshot(), "triggerVersion", task.getTriggerVersion(),
-                "plan", List.of(Map.of("logicalStepId", "main", "executorRef", executor)));
+        return ModelSnapshot.of(model, revision);
     }
 
     private void enqueue(TaskRunEntity run, String executor, String text, Instant now) {

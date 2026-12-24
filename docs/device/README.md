@@ -4,13 +4,13 @@
 
 ## 能力上报与工具映射
 
-在「设备连接器」生成配对码。配对会创建与设备 ID 相同的 `device-hub` 实例，默认停用。核对名称、ID 和能力后启用。授权以整台设备为单位，后续新增的普通工具也会对内置 Agent 开放。仅启用可信设备。
+在「设备连接器」生成配对码。配对会创建与设备 ID 相同的 `device-hub` 实例，默认停用。核对名称、ID 和能力后启用。授权以整台设备为单位，后续新增的普通工具也会对内部 Agent 开放。仅启用可信设备。
 
 通过 `PUT /api/v1/connectors/devices/{id}` 提交 `{"enabled":true}` 或 `{"enabled":false}`。停用保留配对和心跳，停止新调用和网站设置下发。已发送的操作可能已生效。再次启用后需要重新获取工具。撤销会使凭据失效，重新配对产生新 ID，原 Agent 不会自动改绑。
 
 设备连接器与设备使用同一 ID，配对后按账户配置启用状态。
 
-客户端通过 HELLO 上报版本化能力列表，后续 CAPABILITIES_UPDATED 全量替换。列表最多 16 项，允许为空。启用连接器后，当前账户的内置 Agent 可使用该设备在线时声明的普通工具。撤下能力后停止投递，重新上报后自动恢复。设备与能力的组合具有唯一约束。
+客户端通过 HELLO 上报版本化能力列表，后续 CAPABILITIES_UPDATED 全量替换。列表最多 16 项，允许为空。启用连接器后，当前账户的内部 Agent 可使用该设备在线时声明的普通工具。撤下能力后停止投递，重新上报后自动恢复。设备与能力的组合具有唯一约束。
 
 ## 本地 ACP Agent
 
@@ -28,6 +28,8 @@ go run . -server http://127.0.0.1:8080 -acp-only -acp /absolute/path/to/tools.js
 1. 按终端提示完成配对。同时使用浏览器时去掉 `-acp-only` 并安装浏览器依赖。
 2. Worker 主动连接平台并上报 `acp.coding@1`。在「设备连接器」核对设备名和能力并启用实例。在「Agent 连接器」选择「添加 Agent 连接器」→「本地 ACP」，选择对应电脑及 coding。设备列表来自 GET `/api/v1/connectors/devices`，工具列表来自 GET `/api/v1/connectors/devices/{id}/acp-tools`。
 3. 从实例进入对话。每轮以新进程和新会话执行，随请求传入历史上下文。每台设备同时执行一个 ACP 请求。平台用 ACP_CALL 下发，Worker 按序返回 ACP_EVENT，取消使用 ACP_CANCEL。设备断线时请先核对本机结果再决定是否重试。
+
+设备连接前通过 `session/new` 探测模型类的 `configOptions`，将可选值按工具标识放入 HELLO 的 `acpModels`，当前值排在首位。未声明选项时隐藏模型切换。收到 `ACP_CALL` 时，Worker 校验 `input.acpModelId` 仍在新会话的选项内，通过 `session/set_config_option` 设置后才发送提示。已失效的选择会使调用失败。
 
 程序、参数和工作目录由本机配置决定。工具以 Worker 的系统权限运行，工作目录不提供沙箱隔离。只登记可信程序并使用最小权限账户。Worker 拒绝交互式权限请求。提示词、历史和回复会经过平台与所选设备，工具还可能使用自身配置的模型服务。
 

@@ -166,9 +166,7 @@ public class GraphServiceImpl implements GraphService {
         }
         if (type.equals("AGENT")) {
             String ref = node.get("ref").toString();
-            if (ref.startsWith("agent-connector:")) {
-                input.put("agentConnectorId", ref.substring("agent-connector:".length(), ref.indexOf('@')));
-            } else input.put("agentVersionId", ref.split("@")[1]);
+            input.put("agentConnectorId", ref.substring("agent-connector:".length(), ref.indexOf('@')));
             input.put("model", node.get("model"));
             checkpoint(run, add(run, rows, node, input, QUEUED));
             return true;

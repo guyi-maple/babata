@@ -189,6 +189,19 @@ func (w *worker) connect(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	// 在 WebSocket 握手前探测，避免浏览器启动耗尽平台首帧时限。
+	models := map[string][]string{}
+	for scope, tool := range w.acp {
+		probe, stop := context.WithTimeout(ctx, 8*time.Second)
+		ids := tool.discover(probe)
+		stop()
+		// 为 HELLO 其他字段保留空间，避免超过设备帧大小限制。
+		if len(ids) > 0 {
+			models[scope] = ids
+			if raw, _ := json.Marshal(models); len(raw) > 48000 {
+				delete(models, scope)
+			}
+		}
+	}
 	browser := w.optionalBrowser(ctx)
 	defer func() {
 		if browser != nil {
@@ -218,7 +231,7 @@ func (w *worker) connect(parent context.Context) {
 	}
 	var slot acpSlot
 	caps := w.capabilities(browser)
-	helloData := data{"access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
+	helloData := data{"acpModels": models, "access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
 	if browser != nil {
 		helloData["allowedSites"] = w.sites
 		helloData["sitesLocked"] = w.locked

@@ -1,12 +1,11 @@
 package cc.guyimaple.project.babata.orchestration.service.impl;
 
+import cc.guyimaple.project.babata.model.service.ModelConnectorService;
 import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
 import cc.guyimaple.project.babata.task.domain.enums.TaskState;
 import cc.guyimaple.project.babata.capability.domain.dto.PlanCall;
 import cc.guyimaple.project.babata.orchestration.domain.dto.PlanNode;
-import cc.guyimaple.project.babata.agent.domain.entity.AgentVersionEntity;
 import cc.guyimaple.project.babata.model.domain.entity.ModelConnectorEntity;
-import cc.guyimaple.project.babata.model.domain.entity.ModelRevisionEntity;
 import cc.guyimaple.project.babata.orchestration.domain.entity.PlanDefinitionEntity;
 import cc.guyimaple.project.babata.orchestration.domain.entity.PlanVersionEntity;
 import cc.guyimaple.project.babata.task.domain.entity.GatewayPublicationEntity;
@@ -22,7 +21,6 @@ import cc.guyimaple.project.babata.orchestration.planner.PlanBindings;
 import cc.guyimaple.project.babata.orchestration.planner.PlanCompiler;
 import cc.guyimaple.project.babata.orchestration.planner.TeamGraph;
 import cc.guyimaple.project.babata.capability.provider.BuiltinTool;
-import cc.guyimaple.project.babata.agent.domain.repository.AgentVersionRepository;
 import cc.guyimaple.project.babata.model.domain.repository.ModelConnectorRepository;
 import cc.guyimaple.project.babata.model.domain.repository.ModelRevisionRepository;
 import cc.guyimaple.project.babata.orchestration.domain.repository.PlanDefinitionRepository;
@@ -67,7 +65,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
     private final cc.guyimaple.project.babata.agent.domain.repository.AgentConnectorRepository instances;
-    private final AgentVersionRepository agents;
+    private final ModelConnectorService runtimeModels;
     private final ModelConnectorRepository connectors;
     private final ModelRevisionRepository revisions;
     private final CapabilityDispatcher capabilities;
@@ -140,9 +138,15 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     @Override
     public Map<String, Object> publish(String kind, long id, long version) {
         var def = locked(kind, id, version);
-        if (tasks.findByOwnerIdAndId(def.getOwnerId(), def.getTaskId()).orElseThrow()
-                .getPolicySnapshot().containsKey("boundVersion")) validateText(def.getBody());
-        var nodes = resolve(def.getOwnerId(), id, kind, def.getBody(), null);
+        var task = tasks.findByOwnerIdAndId(def.getOwnerId(), def.getTaskId()).orElseThrow();
+        var policy = new HashMap<>(task.getPolicySnapshot());
+        if (policy.containsKey("boundVersion")) validateText(def.getBody());
+        var nodes = resolve(def.getOwnerId(), id, kind, def.getBody(), null, (String) policy.get("modelRevisionId"));
+        // 首次发布包含内部节点的计划时固定任务模型，后台触发不依赖登录态。
+        nodes.stream().filter(n -> n.get("model") instanceof Map<?,?>)
+                .map(n -> object(n.get("model")).get("modelRevisionId")).filter(Objects::nonNull).findFirst()
+                .ifPresent(revision -> policy.put("modelRevisionId", revision));
+        task.setPolicySnapshot(policy);
         var row = new PlanVersionEntity();
         row.setOwnerId(def.getOwnerId());
         row.setDefinitionId(id);
@@ -250,7 +254,8 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         boolean team = "teams".equals(kind);
         if (team && (!input.keySet().equals(Set.of("text")) || !(input.get("text") instanceof String))) throw new IllegalArgumentException();
         var executable = version.getBody();
-        var plan = resolve(owner, id, kind, executable, team ? (String) input.get("text") : null);
+        var plan = resolve(owner, id, kind, executable, team ? (String) input.get("text") : null,
+                (String) task.getPolicySnapshot().get("modelRevisionId"));
         checkInput(plan,input);
         var policy = new HashMap<>(object(executable.get("policy")));
         policy.put("mode", "SYNC");
@@ -332,6 +337,11 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     }
 
     private List<Map<String, Object>> resolve(Long owner, long root, String kind, Map<String, Object> body, String text) {
+        return resolve(owner, root, kind, body, text, null);
+    }
+
+    private List<Map<String, Object>> resolve(Long owner, long root, String kind, Map<String, Object> body,
+                                               String text, String revisionId) {
         if (!(object(body.get("policy")).getOrDefault("allow",List.of()) instanceof List<?> allow))
             throw new IllegalArgumentException();
         if ("teams".equals(kind) && allow.stream().anyMatch(ref -> !(ref instanceof String name && BuiltinTool.isDefault(name))))
@@ -344,49 +354,31 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var refs = plan.stream().filter(n -> "AGENT".equals(n.get("type")))
                 .map(n -> n.get("ref").toString()).collect(Collectors.toSet());
         if (refs.isEmpty()) return plan;
-        var instanceIds = refs.stream().filter(r -> r.startsWith("agent-connector:"))
+        var instanceIds = refs.stream()
                 .map(r -> Long.valueOf(r.substring("agent-connector:".length(), r.indexOf('@')))).collect(Collectors.toSet());
-        var targets = new HashMap<String,Long>();
-        if (!instanceIds.isEmpty()) {
-            for (var c : instances.findAllById(instanceIds)) {
-                if (!owner.equals(c.getOwnerId()) || !c.isEnabled()) throw new NoSuchElementException();
-                targets.put("agent-connector:" + c.getId() + "@1", c.getAgentVersionId());
-            }
-            if (targets.size() != instanceIds.size()) throw new NoSuchElementException();
+        var external = new HashSet<String>();
+        var bindings = instances.findAllById(instanceIds);
+        if (bindings.size() != instanceIds.size()) throw new NoSuchElementException();
+        for (var c : bindings) {
+            if (!owner.equals(c.getOwnerId()) || !c.isEnabled()) throw new NoSuchElementException();
+            if (c.getDeviceConnectorId() != null) external.add("agent-connector:" + c.getId() + "@1");
         }
-        var ids = refs.stream().filter(r -> r.startsWith("agent:")).map(r -> Long.valueOf(r.split("@")[1]))
-                .collect(Collectors.toSet());
-        targets.values().stream().filter(Objects::nonNull).forEach(ids::add);
-        var members = new HashMap<String,AgentVersionEntity>();
-        if (!ids.isEmpty()) {
-            var byId = agents.findAllById(ids).stream().filter(a -> owner.equals(a.getOwnerId()))
-                    .collect(Collectors.toMap(AgentVersionEntity::getId, Function.identity()));
-            if (byId.size() != ids.size()) throw new NoSuchElementException();
-            byId.values().forEach(a -> members.put("agent:" + a.getAgentId() + "@" + a.getId(), a));
-            targets.forEach((ref, version) -> { if (version != null) members.put(ref, byId.get(version)); });
-        }
-        var modelIds = members.values().stream().map(AgentVersionEntity::getModelConnectorId).collect(Collectors.toSet());
-        var models = (modelIds.isEmpty() ? List.<ModelConnectorEntity>of() : connectors.findAllById(modelIds)).stream().filter(m -> owner.equals(m.getOwnerId()) && m.isEnabled())
-                .collect(Collectors.toMap(ModelConnectorEntity::getId, Function.identity()));
-        if (models.size() != modelIds.size()) throw new TaskConflict();
-        var revisionIds = members.values().stream().map(AgentVersionEntity::getModelRevisionId).collect(Collectors.toSet());
-        var configs = (revisionIds.isEmpty() ? List.<ModelRevisionEntity>of() : revisions.findAllById(revisionIds)).stream()
-                .filter(r -> owner.equals(r.getOwnerId()) && r.getApiKeyCiphertext() != null)
-                .collect(Collectors.toMap(ModelRevisionEntity::getId, Function.identity()));
-        if (configs.size() != revisionIds.size()) throw new TaskConflict();
+        // 内部节点共享任务模型，纯设备计划无需平台模型。
+        var revision = external.size() == refs.size() ? null : revisions.findByOwnerIdAndId(owner,
+                revisionId == null ? runtimeModels.currentRevision(null) : Long.valueOf(revisionId)).orElseThrow();
+        var model = revision == null ? null : connectors.findByOwnerIdAndId(owner, revision.getConnectorId())
+                .filter(ModelConnectorEntity::isEnabled).orElseThrow(TaskConflict::new);
         return plan.stream().map(node -> {
             if (!"AGENT".equals(node.get("type"))) return node;
-            if (targets.containsKey(node.get("ref")) && targets.get(node.get("ref")) == null) {
+            if (external.contains(node.get("ref"))) {
                 if (body.containsKey("tokenBudget") || object(body.get("policy")).containsKey("tokenBudget"))
                     throw new TaskConflict();
                 Map<String,Object> local = new HashMap<>(node);
                 local.put("model", Map.of("localAcp", true));
                 return local;
             }
-            var agent = Optional.ofNullable(members.get(node.get("ref"))).orElseThrow();
-            var model = models.get(agent.getModelConnectorId());
             Map<String, Object> fixed = new HashMap<>(node);
-            fixed.put("model", ModelSnapshot.of(model, configs.get(agent.getModelRevisionId())));
+            fixed.put("model", ModelSnapshot.of(model, revision));
             return fixed;
         }).toList();
     }

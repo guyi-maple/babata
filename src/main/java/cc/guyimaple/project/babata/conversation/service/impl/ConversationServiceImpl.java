@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.conversation.service.impl;
 
+import cc.guyimaple.project.babata.model.service.ModelConnectorService;
 import cc.guyimaple.project.babata.common.domain.AgentConnector;
 import cc.guyimaple.project.babata.common.domain.AgentInput;
 import cc.guyimaple.project.babata.common.domain.ChatTurn;
@@ -13,13 +14,11 @@ import cc.guyimaple.project.babata.conversation.web.response.ConversationUsage;
 import cc.guyimaple.project.babata.conversation.web.request.CreateConversation;
 import cc.guyimaple.project.babata.conversation.web.request.SendMessage;
 import cc.guyimaple.project.babata.delegation.web.response.Choice;
-import cc.guyimaple.project.babata.conversation.domain.entity.AssistantBindingEntity;
 import cc.guyimaple.project.babata.conversation.domain.entity.ConversationEntity;
 import cc.guyimaple.project.babata.conversation.domain.entity.ConversationTurnEntity;
 import cc.guyimaple.project.babata.conversation.domain.entity.MessageEntity;
 import cc.guyimaple.project.babata.conversation.exception.ConversationConflict;
 import cc.guyimaple.project.babata.common.pagination.OffsetPage;
-import cc.guyimaple.project.babata.conversation.domain.repository.AssistantBindingRepository;
 import cc.guyimaple.project.babata.conversation.domain.repository.ConversationRepository;
 import cc.guyimaple.project.babata.conversation.domain.repository.ConversationTurnRepository;
 import cc.guyimaple.project.babata.conversation.domain.repository.MessageRepository;
@@ -60,52 +59,46 @@ public class ConversationServiceImpl implements ConversationService {
     private final AgentConnectorService agents;
     private final TransactionTemplate tx;
     private final OwnerContext owners;
-    private final AssistantBindingRepository bindings;
+    private final ModelConnectorService models;
     private final AccountRepository accounts;
     private final DelegationService tasks;
 
-    /** 查询本账户显式固定的默认版本，不按列表顺序推测。 */
+    /** 返回系统主助手名称和账户模型选择。 */
     @Override
-    public Map<String, String> binding() {
-        return bindings.findByOwnerId(owners.currentId())
-                .map(b -> Map.of("connectorId", b.getConnectorId().toString())).orElseGet(Map::of);
+    public Map<String, String> babata() {
+        var selected = accounts.findById(owners.currentId()).orElseThrow().selectedModelId();
+        return selected == null ? Map.of("name", "Babata") : Map.of("name", "Babata", "modelConnectorId", selected.toString());
     }
 
-    /** 通过账户锁串行配置，排除外部 ACP 作为主助手。 */
+    /** 校验模型归属和可用性后串行更新账户偏好。 */
     @Transactional
     @Override
-    public void bind(long connectorId) {
-        var owner = owners.currentId();
-        accounts.findLockedById(owner).orElseThrow();
-        if (agents.select(connectorId).agentVersionId() == null) throw new IllegalArgumentException();
-        var row = bindings.findByOwnerId(owner).orElseGet(AssistantBindingEntity::new);
-        row.setOwnerId(owner);
-        row.setConnectorId(connectorId);
-        bindings.save(row);
+    public void selectModel(long connectorId) {
+        var account = accounts.findLockedById(owners.currentId()).orElseThrow();
+        models.currentRevision(connectorId);
+        account.getSettings().put("selectedModelId", Long.toString(connectorId));
     }
 
     /** 校验标题及版本归属后保存固定版本的会话。 */
     @Transactional
     @Override
     public Conversation create(CreateConversation input) {
-        boolean babata = input.agentId() == null && input.agentConnectorId() == null;
-        if (input.agentId() != null && input.agentConnectorId() != null
-                || input.agentId() == null && input.agentVersionId() != null
-                || input.title() != null && (input.title().isBlank() || input.title().length() > 160)) {
+        boolean babata = input.agentConnectorId() == null;
+        if (input.title() != null && (input.title().isBlank() || input.title().length() > 160)) {
             throw new IllegalArgumentException("Invalid conversation");
         }
         var owner = owners.currentId();
         // 创建时固定版本，后续激活其他版本不会改变历史会话。
-        var agent = babata ? agents.select(bindings.findByOwnerId(owner).orElseThrow(ConversationConflict::new).getConnectorId())
-                : input.agentConnectorId() == null ? agents.publishedConnector(input.agentId(), input.agentVersionId())
-                : agents.select(input.agentConnectorId());
+        var agent = babata ? null : agents.select(input.agentConnectorId());
         var row = new ConversationEntity();
         row.setOwnerId(owner);
         row.setBabata(babata);
-        row.setAgentConnectorId(agent.id());
-        row.setAgentId(agent.agentId());
-        row.setAgentVersionId(agent.agentVersionId());
-        row.setTitle(input.title() == null ? agent.name() : input.title());
+        if (!babata) {
+            row.setAgentConnectorId(agent.id());
+            row.setAgentId(agent.agentId());
+            row.setAgentVersionId(agent.agentVersionId());
+        }
+        row.setTitle(input.title() == null ? (babata ? "Babata" : agent.name()) : input.title());
         return view(conversations.saveAndFlush(row));
     }
 
@@ -292,9 +285,15 @@ public class ConversationServiceImpl implements ConversationService {
         try {
             var planner = new BabataPlanner(tasks);
             var choices = conversation.babata() ? planner.candidates() : List.<Choice>of();
-            agent = conversation.babata() ? agents.textOnly(conversation.agentConnectorId(), planner.instructions(choices, text))
-                    : agents.resolve(conversation.agentConnectorId());
-            var input = new AgentInput(id.toString(), text, history(owner, id));
+            boolean external = !conversation.babata() && conversation.agentVersionId() == null;
+            if (external) {
+                agent = agents.external(conversation.agentConnectorId());
+            } else {
+                var revision = models.currentRevision(message.modelConnectorId());
+                agent = conversation.babata() ? agents.babata(revision, planner.instructions(choices, text))
+                        : agents.internal(conversation.agentConnectorId(), revision, false);
+            }
+            var input = new AgentInput(id.toString(), text, history(owner, id), external ? message.acpModelId() : null);
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),
                     "conversation", UUID.randomUUID().toString(), Instant.now().plusSeconds(120), key);
             run = agent.start(input, context);

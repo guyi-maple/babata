@@ -1,3 +1,4 @@
+import { useRuntimeModel } from './useRuntimeModel'
 import { useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
@@ -94,16 +95,18 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
   const [form] = Form.useForm<Draft>()
   const timed = Form.useWatch('schedule', form) === 'cron'
   const target = Form.useWatch('agentConnectorId', form)
-  const local = agents.data?.some(a => a.id === target && a.toolId)
+  const agent = agents.data?.find(a => a.id === target)
+  const local = !!agent?.toolId
+  const runtime = useRuntimeModel(agent)
   const published = agents.data?.filter(a => a.available)
   const submit = (values: Draft) => run('create', async () => {
-    const options = { ...(timed ? { cron: values.cron, timezone: values.timezone } : {}) }
+    const options = { ...runtime.request, ...(timed ? { cron: values.cron, timezone: values.timezone } : {}) }
     const { id } = await api<Task>('tasks', { body: { agentConnectorId: values.agentConnectorId, objective: values.objective, tokenBudget: local ? undefined : values.tokenBudget ?? undefined, options } })
     await refresh('tasks')
     go('tasks', detail(id))
   }, '任务已创建')
   return <Modal title="新建任务" open onCancel={close} onOk={() => form.submit()} okText="创建任务"
-    confirmLoading={!!busy} okButtonProps={{ disabled: !published?.length }}>
+    confirmLoading={!!busy} okButtonProps={{ disabled: !published?.length || runtime.missing || runtime.binding.isPending }}>
     {agents.isError ? <Fail query={agents}/> : !published ? <Spin/> : !published.length ?
       <Button onClick={() => go('agent-connectors')}>前往 Agent 连接器</Button> :
       <Form form={form} layout="vertical" onFinish={submit} initialValues={{ schedule: 'manual',
@@ -114,6 +117,10 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
         <Form.Item name="agentConnectorId" label="执行 Agent" rules={[{ required: true }]}>
           <Select virtual={false} placeholder="选择 Agent 连接器" options={published.map(a => ({ value: a.id, label: a.name }))}/>
         </Form.Item>
+        {agent && (!local || !!runtime.options.length) && <Form.Item label="任务模型">
+          <Select aria-label="任务模型" value={runtime.value} options={runtime.options}
+            placeholder="请先配置可用模型" onChange={runtime.choose}/>
+        </Form.Item>}
         <Form.Item name="schedule" label="触发方式"><Select options={[
           { value:'manual', label:'手动 · 单次运行' }, { value:'cron', label:'定时 · 持续运行' }]}/></Form.Item>
         {timed && <>
@@ -188,7 +195,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
       {active && (!t.policy.publication || t.policy.type === "MANUAL") && <Button disabled={!!busy} onClick={launch}>立即运行</Button>}
     </div>}
     {!t.policy.retired && t.state === 'PAUSED' && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
-    {active && !t.policy.gatewayCall && !t.policy.acpDevice && (t.executor.startsWith('agent:') || t.executor.startsWith('agent-connector:')) && <div className="panel taskStart">
+    {active && !t.policy.gatewayCall && !t.policy.acpDevice && t.executor.startsWith('agent-connector:') && <div className="panel taskStart">
       <label htmlFor="run-input">本次输入</label>
       {t.policy.target && <p>原审批目标  {t.policy.target}</p>}
       <Input.TextArea id="run-input" rows={3} value={text} maxLength={32000} placeholder={t.objective}

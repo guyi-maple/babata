@@ -18,7 +18,6 @@ import cc.guyimaple.project.babata.task.domain.repository.TaskProposalRepository
 import cc.guyimaple.project.babata.task.domain.repository.TaskRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
 import cc.guyimaple.project.babata.agent.service.AgentConnectorService;
-import cc.guyimaple.project.babata.agent.service.AgentRegistry;
 import cc.guyimaple.project.babata.capability.service.CapabilitySearch;
 import cc.guyimaple.project.babata.model.service.ModelConnectorService;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
@@ -54,7 +53,6 @@ public class DelegationServiceImpl implements DelegationService {
     private final cc.guyimaple.project.babata.task.service.ConfigurationService configurations;
     private final CapabilitySearch search;
     private final AgentConnectorService connectors;
-    private final AgentRegistry registry;
     private final ModelConnectorService models;
 
     /** 列出内置文本助手和显式绑定的在线 ACP，保留设备身份供核对。 */
@@ -281,7 +279,7 @@ public class DelegationServiceImpl implements DelegationService {
             long connector = Long.parseLong(target.ref().split("[:@]")[1]);
             var selected = connectors.select(connector);
             if (!target.deviceId().equals(Objects.toString(selected.deviceConnectorId()))) throw new TaskConflict();
-            var taskId = tasks.create(connector, content.objective(), null, null, true);
+            var taskId = tasks.create(connector, content.objective(), null, null);
             var policy = records.findByOwnerIdAndId(owner, taskId).orElseThrow().getPolicySnapshot();
             policy.put("acpDevice", target.deviceId());
             policy.put("acpTrigger", "MANUAL:proposal-" + id);
@@ -294,13 +292,13 @@ public class DelegationServiceImpl implements DelegationService {
                 || !"IMMEDIATE".equals(content.trigger().type())) throw new TaskConflict();
         var ref = requireChoice(content.executorRef()).ref();
         long connector = Long.parseLong(ref.substring("agent-connector:".length(), ref.indexOf('@')));
-        // 使用发布时固定的模型修订复核地址白名单及凭据能否解析，全程不发起推理。
         var selected = connectors.select(connector);
         if (selected.agentVersionId() == null) throw new TaskConflict();
-        models.forTask(registry.version(selected.agentId(), selected.agentVersionId()).modelRevisionId());
-        var taskId = tasks.create(connector, content.objective(), null, null, true);
+        var taskId = tasks.create(connector, content.objective(), null, null);
         // 在首次快照前收窄工具范围，后续从任务中心手动启动也不能扩大权限。
         var task = records.findByOwnerIdAndId(owner, taskId).orElseThrow();
+        // 只校验本任务实际冻结的模型修订，避免并发切换导致二次选择。
+        models.forTask(Long.valueOf((String) task.getPolicySnapshot().get("modelRevisionId")));
         task.getPolicySnapshot().put("textOnly", true);
         long runId = tasks.start(taskId, "proposal-" + id, content.input());
         proposals.recordSubmission(id, decision.revision(), decision.digest(), taskId);

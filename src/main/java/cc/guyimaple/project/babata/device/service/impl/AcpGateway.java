@@ -55,13 +55,14 @@ public class AcpGateway {
         var instances = access.instances(owner);
         var online = devices.findByOwnerIdOrderById(owner).stream().filter(access::online)
                 .filter(d -> instances.containsKey(d.getId()) && instances.get(d.getId()).isEnabled())
-                .collect(Collectors.toMap(DeviceEntity::getId, DeviceEntity::getName));
+                .collect(Collectors.toMap(DeviceEntity::getId, d -> d));
         if (online.isEmpty()) return List.of();
         return capabilities.findByOwnerId(owner).stream()
                 .filter(c -> c.isDeclared() && online.containsKey(c.getDeviceId())
                         && supports(c.getScope()))
-                .map(c -> new AcpTool(c.getDeviceId(), online.get(c.getDeviceId()),
-                        c.getScope().substring(4, c.getScope().length() - 2))).toList();
+                .map(c -> new AcpTool(c.getDeviceId(), online.get(c.getDeviceId()).getName(),
+                        c.getScope().substring(4, c.getScope().length() - 2),
+                        online.get(c.getDeviceId()).getAcpModels().getOrDefault(c.getScope(), List.of()))).toList();
     }
 
     /** 固定账户、连接代次与调用方授权期限，禁止跨设备切换。 */
@@ -80,6 +81,9 @@ public class AcpGateway {
             /** 每台设备串行执行本地 Agent，超时后不自动重发。 */
             public RunHandle start(AgentInput input, RunContext context) {
                 if (context.ownerId() != owner || !valid.getAsBoolean() || !allowed(binding)) throw new TaskConflict();
+                // 拒绝过期选项，不能静默改用设备默认模型。
+                if (input.acpModelId() != null && !device.getAcpModels().getOrDefault(binding.scope(), List.of())
+                        .contains(input.acpModelId())) throw new TaskConflict();
                 var call = new AcpPending(active, binding, context, input);
                 long millis = Duration.between(clock.instant(), context.deadline()).toMillis();
                 if (millis <= 0 || JSON.writeValueAsBytes(input).length > 60000) throw new TaskConflict();

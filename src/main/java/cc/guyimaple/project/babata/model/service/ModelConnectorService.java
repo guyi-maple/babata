@@ -16,7 +16,7 @@ public interface ModelConnectorService {
     /** 分页加载实例及其当前修订，隐藏密钥。 */
     List<ModelConnectorView> list(int limit, int offset);
 
-    /** 校验账户归属与可用性，返回发布时固定的修订标识。 */
+    /** 校验账户归属与可用性，未指定连接器时按账户偏好选择当前修订。 */
     Long currentRevision(Long id);
 
     /** 按已发布修订构造普通推理连接器。 */

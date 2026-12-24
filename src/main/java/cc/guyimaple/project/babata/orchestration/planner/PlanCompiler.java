@@ -47,7 +47,7 @@ public final class PlanCompiler {
             }
             return pool.stream().map(ref -> {
                 var node = new HashMap<String,Object>(Map.of("id",ref,"ref",ref,"path","input.text","parents",Map.of()));
-                if (ref.startsWith("agent:") || ref.startsWith("agent-connector:")) {
+                if (ref.startsWith("agent-connector:")) {
                     agent(node);
                     node.put("type","AGENT");
                 } else node.put("type","CALL");
@@ -277,7 +277,7 @@ public final class PlanCompiler {
 
     private static String agent(Map<String, Object> raw) {
         var ref = string(raw, "ref");
-        require(ref.matches("agent:[1-9][0-9]{0,18}@[1-9][0-9]{0,18}|agent-connector:[1-9][0-9]{0,18}@1"));
+        require(ref.matches("agent-connector:[1-9][0-9]{0,18}@1"));
         return ref;
     }
 

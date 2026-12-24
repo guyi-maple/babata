@@ -50,7 +50,7 @@ public class AgentConfiguration {
     AgentRegistry agentRegistry(AgentDefinitionRepository definitions, AgentDraftRepository drafts,
                                 AgentVersionRepository versions, AgentConnectorRepository connectors, OwnerContext owners, ModelConnectorService models,
                                 List<AgentFactory> factories) {
-        return new AgentRegistryImpl(definitions, drafts, versions, connectors, owners::currentId, models::currentRevision,
+        return new AgentRegistryImpl(definitions, drafts, versions, connectors, owners::currentId, () -> models.currentRevision(null),
                 factories);
     }
 }

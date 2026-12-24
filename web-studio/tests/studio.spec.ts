@@ -49,7 +49,7 @@ test('登录、配置、发布、调试和流式对话', async ({ page }, testIn
   await expect(page.getByText('版本已发布')).toBeVisible()
   await page.getByRole('tab', { name: '版本历史' }).click()
   await expect(page.getByText('当前版本')).toBeVisible()
-  await page.getByRole('tab', { name: '模型与指令' }).click()
+  await page.getByRole('tab', { name: '系统指令' }).click()
   await fill('系统指令', '测试第二版')
   await click('保存草稿')
   await expect(page.getByText('草稿已保存')).toBeVisible()

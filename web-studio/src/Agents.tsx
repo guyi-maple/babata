@@ -1,3 +1,4 @@
+import { useRuntimeModel } from './useRuntimeModel'
 import { AgentMarkdown } from './AgentMarkdown'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -9,7 +10,6 @@ import {
   useList,
   type Agent,
   type Config,
-  type ModelConnector,
   type Version,
 } from './api'
 import { Fail, Header, time, useAction } from './ui'
@@ -24,7 +24,7 @@ export function Agents({ go }: { go: Go }) {
   if (agents.isError) return <Fail query={agents} />
   return (
     <>
-      <Header title="Agent 工作室" sub="选择模型连接器和工具，编写指令，发布你的专属助手。">
+      <Header title="Agent 工作室" sub="编写指令并发布内部助手，使用时可切换模型。">
         <Button type="primary" icon={<Plus size={16} />} onClick={() => create(true)}>
           创建 Agent
         </Button>
@@ -102,8 +102,6 @@ export function Agents({ go }: { go: Go }) {
 
 function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => void }) {
   const path = 'agents/' + initial.id
-  const models = useList<ModelConnector>('connectors/models')
-  const available = models.data?.filter((m) => m.available) ?? []
   const versions = useList<Version>(path + '/versions')
   const [rev, bump] = useState(0)
   const state = useQuery({
@@ -118,6 +116,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
   })
   const { run, busy } = useAction()
   const [tab, select] = useState('draft')
+  const runtime = useRuntimeModel()
   const [dirty, mark] = useState(false)
   const [form] = Form.useForm<Config>()
   const [question, ask] = useState('')
@@ -126,10 +125,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
   const agent = state.data?.agent || initial
   const current = versions.data?.find((v) => v.id === agent.currentVersionId)
   const config = state.data?.draft || current?.configuration
-  const selected = models.data?.find((m) => m.id === config?.modelConnectorId)
-  const changed = current && selected?.id === current.configuration.modelConnectorId &&
-    selected?.revisionId !== current.modelRevisionId
-  const error = [models, versions, state].find((q) => q.isError)
+  const error = [ versions, state].find((q) => q.isError)
   const reload = async () => {
     mark(false)
     setAnswer(undefined)
@@ -148,7 +144,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
       {holder}
       {error ? (
         <Fail query={error} />
-      ) : !state.data || !models.data || !versions.data ? (
+      ) : !state.data || !versions.data ? (
         <Spin />
       ) : (
         <>
@@ -156,84 +152,67 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
             activeKey={tab}
             onChange={select}
             items={[
-              { key: 'draft', label: '模型与指令' },
+              { key: 'draft', label: '系统指令' },
               { key: 'versions', label: '版本历史' },
               { key: 'debug', label: '调试' },
             ]}
           />
           <div hidden={tab !== 'draft'}>
-            {!available.length ? (
-              <Alert
-                title="需要先创建并启用模型连接器"
-                action={<Button onClick={() => go('models')}>模型连接器</Button>}
-              />
-            ) : (
-              <Form
-                form={form}
-                key={rev}
-                preserve={false}
-                layout="vertical"
-                initialValues={config || { modelConnectorId: available[0]?.id, capabilityRefs: [] }}
-                onValuesChange={() => mark(true)}
+            <Form
+              form={form}
+              key={rev}
+              preserve={false}
+              layout="vertical"
+              initialValues={config || { capabilityRefs: [] }}
+              onValuesChange={() => mark(true)}
+            >
+              <Form.Item
+                label="系统指令"
+                name="instructions"
+                rules={[{ required: true, whitespace: true, message: '请填写系统指令' }]}
               >
-                {changed && <Alert type="info" title="连接器配置已更新，重新发布后生效。" />}
-                <Form.Item label="模型连接器" name="modelConnectorId" rules={[{ required: true }]}>
-                  <Select
-                    options={models.data.map((m) => ({
-                      value: m.id,
-                      label: m.name + ' · ' + m.modelKey,
-                      disabled: !m.available,
-                    }))}
-                  />
-                </Form.Item>
-                <Form.Item
-                  label="系统指令"
-                  name="instructions"
-                  rules={[{ required: true, whitespace: true, message: '请填写系统指令' }]}
+                <Input.TextArea maxLength={32000} rows={6} placeholder="描述助手的角色、目标和工作方式…" />
+              </Form.Item>
+              <p>可调用的能力取决于账户授权和设备在线状态。</p>
+              <div className="row end">
+                <Button
+                  disabled={!!busy}
+                  onClick={() =>
+                    run(
+                      'save',
+                      async () => {
+                        await save()
+                        await reload()
+                      },
+                      '草稿已保存',
+                    )
+                  }
                 >
-                  <Input.TextArea maxLength={32000} rows={6} placeholder="描述助手的角色、目标和工作方式…" />
-                </Form.Item>
-                <p>可调用的能力取决于账户授权和设备在线状态。</p>
-                <div className="row end">
-                  <Button
-                    disabled={!!busy}
-                    onClick={() =>
-                      run(
-                        'save',
-                        async () => {
-                          await save()
-                          await reload()
-                        },
-                        '草稿已保存',
-                      )
-                    }
-                  >
-                    保存草稿
-                  </Button>
-                  <Button
-                    type="primary"
-                    disabled={!!busy || (!dirty && !agent.hasDraft && !changed)}
-                    onClick={() =>
-                      run(
-                        'publish',
-                        async () => {
-                          const latest = dirty || !agent.hasDraft ? await save() : agent
-                          try {
-                            await api(path + '/publish', { body: {}, revision: latest.version })
-                          } finally {
-                            if (dirty || latest.hasDraft) await reload()
-                          }
-                          select('versions')
-                        },
-                        '版本已发布',
-                      )
-                    }
-                  >
-                    发布版本
-                  </Button>
-                </div>
-              </Form>
-            )}
+                  保存草稿
+                </Button>
+                <Button
+                  type="primary"
+                  disabled={!!busy || (!dirty && !agent.hasDraft)}
+                  onClick={() =>
+                    run(
+                      'publish',
+                      async () => {
+                        const latest = dirty || !agent.hasDraft ? await save() : agent
+                        try {
+                          await api(path + '/publish', { body: {}, revision: latest.version })
+                        } finally {
+                          if (dirty || latest.hasDraft) await reload()
+                        }
+                        select('versions')
+                      },
+                      '版本已发布',
+                    )
+                  }
+                >
+                  发布版本
+                </Button>
+              </div>
+            </Form>
           </div>
           {tab === 'versions' && (
             <div className="list">
@@ -249,8 +228,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                     <strong>V{v.versionNo} </strong>
                     {v.id === agent.currentVersionId && <Tag color="green">当前版本</Tag>}
                     <p>
-                      {time(v.publishedAt)} ·{' '}
-                      {models.data?.find((m) => m.id === v.configuration.modelConnectorId)?.name}
+                      {time(v.publishedAt)}
                     </p>
                     <details>
                       <summary>查看指令</summary>
@@ -313,6 +291,9 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                     value: v.id,
                   }))}
                 />
+                <Select aria-label="调试模型" value={runtime.value} options={runtime.options}
+                  placeholder="请先配置可用模型" disabled={!!busy}
+                  onChange={value => run('model', () => runtime.remember(value))} />
                 <Input.TextArea
                   placeholder="输入调试消息"
                   rows={3}
@@ -324,7 +305,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                   <Button
                     type="primary"
                     icon={<Send size={15} />}
-                    disabled={!question.trim()}
+                    disabled={runtime.missing || runtime.binding.isPending || !!busy || !question.trim()}
                     loading={!!busy}
                     onClick={() =>
                       run('debug', async () => {

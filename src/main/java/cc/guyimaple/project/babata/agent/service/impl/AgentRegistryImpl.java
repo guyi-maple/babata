@@ -25,7 +25,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.NoSuchElementException;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -36,7 +35,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     private final AgentConnectorRepository connectors;
     private final AgentVersionRepository versions;
     private final Supplier<Long> owner;
-    private final Function<Long, Long> currentRevision;
+    private final Supplier<Long> currentRevision;
     private final List<AgentFactory> factories;
 
     /** 绑定账户和模型查询，并复制已注册的智能体工厂。 */
@@ -44,7 +43,7 @@ public class AgentRegistryImpl implements AgentRegistry {
             AgentDraftRepository drafts,
             AgentVersionRepository versions, AgentConnectorRepository connectors,
             Supplier<Long> owner,
-            Function<Long, Long> currentRevision,
+            Supplier<Long> currentRevision,
             List<AgentFactory> factories) {
         this.definitions = definitions;
         this.drafts = drafts;
@@ -98,7 +97,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     @Override
     public AgentDefinition create(NewAgent input) {
         var kind = input.kind() == null ? AgentKind.CHAT_CLIENT : input.kind();
-        if (input.name() == null || input.name().isBlank() || input.name().length() > 100
+        if (input.name() == null || input.name().isBlank() || "Babata".equalsIgnoreCase(input.name().strip()) || input.name().length() > 100
                 || (input.description() != null && input.description().length() > 2000)) {
             throw new IllegalArgumentException("Invalid agent");
         }
@@ -121,7 +120,7 @@ public class AgentRegistryImpl implements AgentRegistry {
     }
 
     private AgentDraft configuration(AgentDraftEntity draft) {
-        return new AgentDraft(draft.getModelConnectorId(), draft.getInstructions(), draft.getCapabilityRefs());
+        return new AgentDraft(draft.getInstructions(), draft.getCapabilityRefs());
     }
 
     /** 读取所属账户的草稿并还原能力引用列表。 */
@@ -130,17 +129,15 @@ public class AgentRegistryImpl implements AgentRegistry {
         return configuration(drafts.findByOwnerIdAndAgentId(owner.get(), id).orElseThrow());
     }
 
-    /** 锁定定义并验证模型和工具后新增或更新草稿。 */
+    /** 锁定定义并校验配置后新增或更新草稿。 */
     @Transactional
     @Override
     public AgentDefinition save(Long id, long expected, AgentDraft draft) {
         var account = owner.get();
         var definition = lock(account, id, expected);
-        currentRevision.apply(draft.modelConnectorId());
         var row = drafts.findByOwnerIdAndAgentId(account, id).orElseGet(AgentDraftEntity::new);
         row.setAgentId(id);
         row.setOwnerId(account);
-        row.setModelConnectorId(draft.modelConnectorId());
         row.setInstructions(draft.instructions());
         row.setCapabilityRefs(draft.capabilityRefs());
         drafts.save(row);
@@ -155,7 +152,6 @@ public class AgentRegistryImpl implements AgentRegistry {
         var definition = lock(account, id, expected);
         var draft = drafts.findByOwnerIdAndAgentId(account, id).orElseThrow(AgentConflict::new);
         var config = configuration(draft);
-        var revision = currentRevision.apply(config.modelConnectorId());
         // 从最后发布的版本递增，回滚激活指针不会重用版本号。
         var latest = versions.findByOwnerIdAndAgentIdOrderByVersionNoDesc(account, id, new OffsetPage(1, 0));
         var snapshot = new AgentVersionEntity();
@@ -163,8 +159,6 @@ public class AgentRegistryImpl implements AgentRegistry {
         snapshot.setOwnerId(account);
         snapshot.setAgentId(id);
         snapshot.setKind(definition.getKind());
-        snapshot.setModelRevisionId(revision);
-        snapshot.setModelConnectorId(config.modelConnectorId());
         snapshot.setInstructions(config.instructions());
         snapshot.setCapabilityRefs(config.capabilityRefs());
         // 先落库不可变快照，再切换外键并删除草稿，任一步失败均回滚。
@@ -176,21 +170,21 @@ public class AgentRegistryImpl implements AgentRegistry {
         return published(snapshot);
     }
 
-    /** 锁定定义并重新校验目标快照的模型。 */
+    /** 锁定定义并核对目标快照归属。 */
     @Transactional
     @Override
     public AgentDefinition activate(Long id, Long version, long expected) {
         var account = owner.get();
         var definition = lock(account, id, expected);
-        currentRevision.apply(version(id, version).configuration().modelConnectorId());
+        version(id, version);
         definition.setCurrentVersionId(version);
         return view(definition, drafts.findByOwnerIdAndAgentId(account, id).isPresent());
     }
 
     private PublishedAgent published(AgentVersionEntity row) {
-        var config = new AgentDraft(row.getModelConnectorId(), row.getInstructions(), row.getCapabilityRefs());
+        var config = new AgentDraft(row.getInstructions(), row.getCapabilityRefs());
         return new PublishedAgent(row.getId(), row.getAgentId(), row.getVersionNo(), AgentKind.valueOf(row.getKind()),
-                row.getModelRevisionId(), config, row.getCreateAt());
+                config, row.getCreateAt());
     }
 
     /** 按版本号倒序分页并将实体还原为发布快照。 */
@@ -217,7 +211,7 @@ public class AgentRegistryImpl implements AgentRegistry {
         var snapshot = version(ref.agentId(), ref.versionId());
         var draft = snapshot.configuration();
         var definition = new ResolvedAgentDefinition(ref, snapshot.kind(),
-                snapshot.modelRevisionId(), draft.instructions(), draft.capabilityRefs());
+                currentRevision.get(), draft.instructions(), draft.capabilityRefs());
         return factory(definition.kind()).build(definition);
     }
 }

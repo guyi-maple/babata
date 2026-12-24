@@ -70,12 +70,12 @@ public class TaskController {
         progress.purge(id(task),namespace,key);
     }
 
-    /** 绑定当前账户内的已发布智能体，返回启用的手动任务标识。 */
+    /** 校验连接器及运行选项，返回手动任务标识。 */
     @PostMapping("/tasks")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, String> create(@RequestBody JsonNode body) {
         var budget = body.path("tokenBudget");
-        String target = body.has("agentConnectorId") ? "agentConnectorId" : "agentId";
+        String target = "agentConnectorId";
         if (body.has("tokenBudget") && (!budget.isIntegralNumber() || !budget.canConvertToLong())) {
             throw new IllegalArgumentException();
         }
@@ -86,7 +86,7 @@ public class TaskController {
         }
         long id = service.create(id(body.get(target).asString()), body.get("objective").asString(),
                 body.has("tokenBudget") ? budget.asLong() : null,
-                body.has("options") ? json.treeToValue(body.get("options"), TaskOptions.class) : null, body.has("agentConnectorId"));
+                body.has("options") ? json.treeToValue(body.get("options"), TaskOptions.class) : null);
         return Map.of("id", Long.toString(id));
     }
 

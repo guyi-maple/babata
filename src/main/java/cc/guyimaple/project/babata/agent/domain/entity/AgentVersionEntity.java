@@ -27,10 +27,6 @@ public class AgentVersionEntity extends SuperEntity {
 
     private String kind;
 
-    private Long modelConnectorId;
-
-    private Long modelRevisionId;
-
     private String instructions;
 
     @JdbcTypeCode(SqlTypes.JSON)

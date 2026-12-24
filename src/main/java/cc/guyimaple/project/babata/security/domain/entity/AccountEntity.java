@@ -22,7 +22,13 @@ public class AccountEntity extends SuperEntity {
     private String timezone = "UTC";
 
     @JdbcTypeCode(SqlTypes.JSON)
-    private String settings = "{}";
+    private java.util.Map<String, Object> settings = new java.util.HashMap<>();
 
     private long version;
+
+    /** 从账户设置读取运行时模型，未选择时由模型服务解析默认值。 */
+    public Long selectedModelId() {
+        var value = settings.get("selectedModelId");
+        return value == null ? null : Long.valueOf(value.toString());
+    }
 }

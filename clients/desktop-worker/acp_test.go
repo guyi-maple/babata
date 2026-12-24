@@ -18,6 +18,9 @@ func TestACPChild(t *testing.T) {
 	enc := json.NewEncoder(os.Stdout)
 	methods := []string{"initialize", "session/new", "session/prompt"}
 	engineering := os.Getenv("B3_FIXTURE") != ""
+	if os.Getenv("ACP_MODELS") == "1" {
+		methods = []string{"initialize", "session/new", "session/set_config_option", "session/prompt"}
+	}
 	if engineering {
 		methods = []string{"initialize", "session/new", "session/set_mode", "session/prompt"}
 	}
@@ -35,8 +38,19 @@ func TestACPChild(t *testing.T) {
 			}
 			enc.Encode(data{"jsonrpc": "2.0", "id": 3, "result": data{}})
 		}
+		if method == "session/set_config_option" {
+			params := req["params"].(data)
+			if params["configId"] != "llm" || params["value"] != "second" || params["sessionId"] != "one" {
+				os.Exit(7)
+			}
+			enc.Encode(data{"jsonrpc": "2.0", "id": req["id"], "result": data{}})
+		}
 		if i == 1 {
-			enc.Encode(data{"jsonrpc": "2.0", "id": 2, "result": data{"sessionId": "one"}})
+			result := data{"sessionId": "one"}
+			if os.Getenv("ACP_MODELS") == "1" {
+				result["configOptions"] = []data{{"id": "llm", "type": "select", "category": "model", "currentValue": "first", "options": []data{{"options": []data{{"value": "second"}, {"value": "first"}}}}}}
+			}
+			enc.Encode(data{"jsonrpc": "2.0", "id": 2, "result": result})
 		}
 	}
 	enc.Encode(data{"jsonrpc": "2.0", "method": "session/request_permission", "id": 7})
@@ -88,5 +102,29 @@ func TestACPRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cancelled")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestACPModelSelection(t *testing.T) {
+	t.Setenv("BABATA_ACP_FIXTURE", "1")
+	exe, _ := os.Executable()
+	tool := acpTool{Command: exe, Args: []string{"-test.run=^TestACPChild$"}, Cwd: t.TempDir()}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if len(tool.discover(ctx)) != 0 {
+		t.Fatal("unexpected models")
+	}
+	t.Setenv("ACP_MODELS", "1")
+	ids := tool.discover(ctx)
+	if len(ids) != 2 || ids[0] != "first" || ids[1] != "second" {
+		t.Fatal(ids)
+	}
+	tool.model = "second"
+	if result := tool.run(ctx, "test", func(string) {}); result != "completed" {
+		t.Fatal(result)
+	}
+	tool.model = "removed"
+	if result := tool.run(ctx, "test", func(string) {}); result != "failed" {
+		t.Fatal(result)
 	}
 }

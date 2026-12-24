@@ -300,7 +300,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             if (tasks.status(run).planVersion()!=revision) throw new TaskConflict();
             return run;
         }
-        long task = tasks.create(id,"能力调用 "+c.ref(),null,null,true);
+        long task = tasks.create(id,"能力调用 "+c.ref(),null,null);
         var policy = records.findByOwnerIdAndId(row.getOwnerId(),task).orElseThrow().getPolicySnapshot();
         policy.put("gatewayCall",row.getId().toString());
         if ("AGENT".equals(c.kind())) policy.put("textOnly",true);

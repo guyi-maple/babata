@@ -25,7 +25,7 @@ export default function AgentConnectors({ go }: { go: Go }) {
         <div className="grow">
           <strong>{c.name}</strong>
           <p>{c.toolId ? '本地 ACP · ' + c.toolId + ' · 设备 ' + c.deviceConnectorId
-            : (c.automatic ? '自动创建' : '内置 Agent') + ' · 版本 ID ' + c.agentVersionId}</p>
+            : (c.automatic ? '自动创建' : '内部 Agent') + ' · 版本 ID ' + c.agentVersionId}</p>
         </div>
         {!c.available && <Tag>{!c.enabled ? '已停用' : c.toolId ? '设备或工具不可用' : '历史版本'}</Tag>}
         <Button disabled={!!busy} onClick={() => run(c.id, async () => {
@@ -62,7 +62,7 @@ function Create({ close }: { close: () => void }) {
       }, '连接器已创建')}>
       <Form.Item name="name" label="连接器名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={160}/></Form.Item>
       <Form.Item name="implementation" label="实现方式"><Select options={[
-        { label: '内置 Agent', value: 'builtin' }, { label: '本地 ACP', value: 'local-acp' },
+        { label: '内部 Agent', value: 'builtin' }, { label: '本地 ACP', value: 'local-acp' },
       ]}/></Form.Item>
       {failed && <Fail query={failed}/>}
       {local ? <>
@@ -74,7 +74,7 @@ function Create({ close }: { close: () => void }) {
         </Form.Item>
         <Alert type="warning" title="仅显示已配对并上报 ACP 工具的在线电脑。对话内容会发送到所选电脑，工具使用本机权限运行。"/>
       </> : <>
-        <Form.Item name="agentId" label="内置 Agent" rules={required}>
+        <Form.Item name="agentId" label="内部 Agent" rules={required}>
           <Select onChange={() => form.resetFields(['agentVersionId'])} options={agents.data?.filter(a=>a.currentVersionId).map(a=>({value:a.id,label:a.name}))}/>
         </Form.Item>
         <Form.Item name="agentVersionId" label="发布版本" rules={required}>

@@ -112,7 +112,7 @@ export function Devices() {
     })
   return (
     <>
-      <Header title="设备连接器" sub="配对后请核对设备和能力再启用。启用后，内置 Agent 可调用该设备声明的普通工具，本地 ACP 工具可供绑定。">
+      <Header title="设备连接器" sub="配对后请核对设备和能力再启用。启用后，内部 Agent 可调用该设备声明的普通工具，本地 ACP 工具可供绑定。">
         <Button type="primary" icon={<Plus size={16} />} loading={busy === 'pair'} onClick={pair}>
           配对设备
         </Button>

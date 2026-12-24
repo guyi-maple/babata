@@ -61,7 +61,7 @@ class ConfigurationRuntime {
     String check(long owner, String kind, Map<String,Object> body, List<ConfigurationEventEntity> current) {
         var allowed = switch (kind) {
             case "SKILL" -> Set.of("text");
-            case "AGENT" -> Set.of("model","instructions","skill");
+            case "AGENT" -> Set.of("instructions","skill");
             case "WORKFLOW" -> Set.of("steps","tokenBudget");
             case "CONNECTOR" -> Set.of("implementation","source");
             default -> throw new IllegalArgumentException();
@@ -74,16 +74,8 @@ class ConfigurationRuntime {
                 yield "TEXT_ONLY";
             }
             case "AGENT" -> {
-                if (!body.containsKey("model")) {
-                    instructions(body,current);
-                    throw new NoSuchElementException();
-                }
-                var model = field(body,"model",100);
-                if (!model.matches("model:[1-9][0-9]*@[1-9][0-9]*")) throw new IllegalArgumentException();
                 instructions(body,current);
-                var target = catalog.resolveAll(Set.of(model)).stream().findFirst().orElseThrow();
-                if (!"AVAILABLE".equals(target.status())) throw new NoSuchElementException();
-                yield target.binding();
+                yield "TEXT_ONLY";
             }
             case "WORKFLOW" -> {
                 // 编译真实图并校验入口与预算，但不创建任务、消费额度或请求模型。
@@ -140,12 +132,10 @@ class ConfigurationRuntime {
         String ref;
         switch (kind) {
             case "AGENT" -> {
-                var model = (String)body.get("model");
                 var agent = agents.create(new NewAgent(name,"受限文本配置",null));
                 var saved = agents.save(agent.id(),agent.version(),
-                        new AgentDraft(id(model),instructions(body,current),List.of()));
+                        new AgentDraft(instructions(body,current),List.of()));
                 var published = agents.publish(agent.id(),saved.version());
-                if (!model.endsWith("@"+published.modelRevisionId())) throw new TaskConflict();
                 ref = "agent-connector:" + connectors.publishedConnector(agent.id(),published.id()).id() + "@1";
             }
             case "CONNECTOR" -> ref = "agent-connector:" + connectors.derive(id((String)body.get("source")),name).id() + "@1";
