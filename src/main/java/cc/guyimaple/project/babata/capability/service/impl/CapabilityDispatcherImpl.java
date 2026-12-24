@@ -32,9 +32,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class CapabilityDispatcherImpl implements CapabilityDispatcher {
+    private static final String TEAM_SCOPE = "team.invoke";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final List<String> CODES = List.copyOf(BuiltinTool.catalog().keySet());
-    private final List<cc.guyimaple.project.babata.capability.service.PlanTransform> transforms;
     private final TransactionTemplate transactions;
     private final AccountRepository accounts;
     private final CapabilityRepository capabilities;
@@ -49,9 +49,8 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         var owner = owners.currentId();
         var rows = capabilities.findByOwnerIdAndVersionNoAndCodeIn(owner, 1, CODES);
         if (rows.size() != CODES.size()) {
-            // 并发首次访问时锁定账户并复查，避免重复插入。
-            accounts.findLockedById(owner).orElseThrow();
-            rows = new ArrayList<>(capabilities.findByOwnerIdAndVersionNoAndCodeIn(owner, 1, CODES));
+            // TODO 若首次并发加载频繁触发唯一键冲突（409），再考虑提前初始化工具目录。
+            rows = new ArrayList<>(rows);
             var missing = new ArrayList<CapabilityEntity>();
             for (var code : CODES) {
                 if (rows.stream().anyMatch(row -> code.equals(row.getCode()))) continue;
@@ -69,20 +68,19 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         return result;
     }
 
-    /** 按编排定义及版本登记本地服务调用。 */
+    /** 按团队定义和版本登记调用能力，限定本地只读访问。 */
     @Override
     @Transactional
-    public long registerPlan(long definition, int revision, String scope) {
+    public long registerTeam(long definition, int revision) {
         var owner = owners.currentId();
-        if (scope==null || scope.isBlank()) throw new IllegalArgumentException();
         var capability = new CapabilityEntity();
         capability.setOwnerId(owner);
-        capability.setCode(scope + "." + definition);
+        capability.setCode(TEAM_SCOPE + "." + definition);
         capability.setVersionNo(revision);
         var grant = new PermissionGrantEntity();
         grant.setOwnerId(owner);
         grant.setResourceId(capabilities.save(capability).getId());
-        grant.setScope(scope);
+        grant.setScope(TEAM_SCOPE);
         grant.setOrigin("local");
         grant.setApprovalMode("READ_ONLY");
         grant.setDataScope("private");
@@ -102,8 +100,8 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
             var grant = locked.stream().filter(g -> g.getId() == call.grant()).findFirst().orElseThrow();
             var resource = resources.stream().filter(c -> c.getId().equals(grant.getResourceId())).findFirst().orElseThrow();
             // 同一团队经多个路径被选中时，每条路径分别计费并记录调用。
-            if (!owner.equals(resource.getOwnerId()) || !resource.getCode().equals(call.scope()+"."+call.definition())
-                    || resource.getVersionNo()!=call.revision() || !grant.getScope().equals(call.scope())
+            if (!owner.equals(resource.getOwnerId()) || !resource.getCode().equals(TEAM_SCOPE+"."+call.definition())
+                    || resource.getVersionNo()!=call.revision() || !grant.getScope().equals(TEAM_SCOPE)
                     || !"local".equals(grant.getOrigin()) || !"private".equals(grant.getDataScope())
                     || !"READ_ONLY".equals(grant.getApprovalMode()) || grant.getRevokedAt()!=null
                     || !grant.getExpiresAt().isAfter(Instant.now()) || grant.getUsedCalls()>=grant.getMaxCalls())
@@ -113,31 +111,6 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
             recordPlan(owner,grant.getId(),resource.getId(),call.key(),Map.of("revision",call.revision()),
                     Map.of("status","ACCEPTED","runId",Long.toString(runId)));
         }
-    }
-
-    /** 在同一推进事务内复用授权行锁，每次调用前单独校验余额与有效期。 */
-    @Override
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public java.util.function.BiFunction<String, String, java.util.Map<String, Object>> extension(
-            long owner, long grantId, long definition, int revision, long runId,String scope,boolean async) {
-        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner, scope+"." + definition, revision)
-                .orElseThrow();
-        var grant = grants.findLockedByOwnerIdAndId(owner, grantId).orElseThrow();
-        return (node, value) -> {
-            if (!capability.getId().equals(grant.getResourceId()) || !scope.equals(grant.getScope())
-                    || !"local".equals(grant.getOrigin()) || !"private".equals(grant.getDataScope())
-                    || !"READ_ONLY".equals(grant.getApprovalMode()) || grant.getRevokedAt() != null
-                    || !grant.getExpiresAt().isAfter(Instant.now()) || grant.getUsedCalls() >= grant.getMaxCalls())
-                throw new AccessDeniedException("Extension unavailable");
-            grant.setUsedCalls(grant.getUsedCalls() + 1);
-            grant.setVersion(grant.getVersion() + 1);
-            var output = async ? Map.<String,Object>of("jobId",node) : transforms.stream().filter(t -> t.ref().equals(scope+"@1"))
-                    .findFirst().orElseThrow(() -> new AccessDeniedException("Provider unavailable")).apply(owner,value);
-            // 逻辑节点和运行号构成稳定的调用键，图锁与唯一键共同防止重复记账。
-            recordPlan(owner, grantId, capability.getId(), scope.split("[.]")[0]+":" + runId + ":" + node,
-                    java.util.Map.of("input",value), output);
-            return output;
-        };
     }
 
     private void recordPlan(long owner, long grant, long capability, String key, Object input, Object output) {

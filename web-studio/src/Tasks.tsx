@@ -9,27 +9,26 @@ import { useUpdates } from './useUpdates'
 import { labels, terminal } from './taskState'
 import type { Go } from './Workspace'
 import { Workbench, CallView } from './Workbench'
-import { Delivery, Attachment, Progress, useExpired, type Asset } from './DeliveryView'
-import { expired, attachmentPath } from './delivery'
+import { Delivery, Progress, useExpired } from './DeliveryView'
+import { expired } from './delivery'
 import './tasks.css'
 
 type Task = {
   id: string; objective: string; executor: string; version: number; state: string; nextFireAt?: string
-  spec?: unknown; policy: { namespace?:string; publication?: string; type?: string; retired?: boolean; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
+  spec?: unknown; policy: { namespace?:string; publication?: string; type?: string; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
 }
 type History = { planVersion?: number; triggerVersion?: number; runId: string; createdAt: string; state: string; usedTokens: number }
 type Run = History & {
   taskId: string; text?: string; deadline: string; planVersion: number; kind: string; agentVersionId?: string
   write: boolean; retryable: boolean; tokenBudget: number | null; reservedTokens: number
 }
-type Step = { stepId:string; attachments?: (Asset & {part:string})[]; logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
+type Step = { logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
 type Node = { confirmation?: string; id: string; type: string; parents: string[]; executor: string; state: string }
 type Approval = {
   id: string; runId: string; status: string; operation: string; target: string; expiresAt: string
-  version: number; payloadHash: string; text: string; calls: number; result?: string; history: string[]
-  grantId?: string; invocationId: string; risk: string
+  version: number; payloadHash: string; text: string;
 }
-const kind = (t: Task) => t.policy.retired ? '历史任务' : t.policy.cron ? '定时任务' : t.policy.event ? '事件任务' :
+const kind = (t: Task) => t.policy.cron ? '定时任务' : t.policy.event ? '事件任务' :
   t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' : '手动任务'
 const detail = (id: string) => 'task-' + id
 const runRoute = (id: string) => 'run-' + id
@@ -137,19 +136,6 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
   </Modal>
 }
 
-function Archive({ path }: { path: string }) {
-  const [offset, setOffset] = useState(0)
-  const route = path + '/archive?limit=50&offset=' + offset
-  const rows = useQuery({queryKey:[route], queryFn:() => api<{id:string; data:unknown}[]>(route)})
-  if (rows.isError) return <Fail query={rows}/>
-  return <div className="panel"><strong>来源已下线 · 历史记录只读</strong>
-    {rows.data?.map(row => <details key={row.id}><summary>记录 {row.id}</summary>
-      <pre>{JSON.stringify(row.data, null, 2)}</pre></details>)}
-    <Button disabled={!offset} onClick={() => setOffset(offset-50)}>上一页</Button>
-    <Button disabled={rows.data?.length !== 50} onClick={() => setOffset(offset+50)}>下一页</Button>
-  </div>
-}
-
 function TaskView({ id, go }: { id: string; go: Go }) {
   const path = 'tasks/' + id
   const task = useQuery({ queryKey:[path], queryFn:() => api<Task>(path), refetchInterval: 5000 })
@@ -174,7 +160,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     <Back go={go}/>
     <Header title={t.objective} sub={kind(t) + ' · ' + t.executor}>
       <div className="row"><State value={t.state}/>
-        {!t.policy.retired && (active || t.state === 'PAUSED') &&
+        {(active || t.state === 'PAUSED') &&
           <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
       </div>
     </Header>
@@ -184,7 +170,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     </div>
     {t.policy.gatewayCall && <Button onClick={()=>go('tasks','call-'+t.policy.gatewayCall)}>查看调用回执</Button>}
     {t.spec!=null && <details className="panel taskNote"><summary>当前要求、交付与停止条件</summary><Delivery value={t.spec}/></details>}
-    {!t.policy.retired && <Progress key={t.policy.namespace} id={id} namespace={t.policy.namespace || 'default'}/>}
+    <Progress key={t.policy.namespace} id={id} namespace={t.policy.namespace || 'default'}/>
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
       <strong>{t.policy.cron} · {t.policy.timezone}</strong>
       <p>{active && t.nextFireAt ? '下次触发 ' + time(t.nextFireAt) : t.state === 'PAUSED' ? '定时触发已暂停' : '无下次触发'}</p>
@@ -194,19 +180,18 @@ function TaskView({ id, go }: { id: string; go: Go }) {
       <details><summary>已确认的流程输入</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t.policy.input}</p></details>
       {active && (!t.policy.publication || t.policy.type === "MANUAL") && <Button disabled={!!busy} onClick={launch}>立即运行</Button>}
     </div>}
-    {!t.policy.retired && t.state === 'PAUSED' && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
+    {t.state === 'PAUSED' && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
     {active && !t.policy.gatewayCall && !t.policy.acpDevice && t.executor.startsWith('agent-connector:') && <div className="panel taskStart">
       <label htmlFor="run-input">本次输入</label>
-      {t.policy.target && <p>原审批目标  {t.policy.target}</p>}
+      {t.policy.target && <p>审批目标  {t.policy.target}</p>}
       <Input.TextArea id="run-input" rows={3} value={text} maxLength={32000} placeholder={t.objective}
         onChange={e => { setText(e.target.value); key.current = crypto.randomUUID() }}/>
       <Button type="primary" disabled={!text.trim() || !!busy} loading={busy === 'start'} onClick={launch}
         icon={<Play size={15}/>}>立即运行</Button>
     </div>}
-    {t.policy.retired && <Archive path={path}/>}
     <h3>运行历史</h3>
     {history.isError ? <Fail query={history}/> : !history.data ? <Spin/> : !history.data.length ?
-      <div className="panel empty">{t.policy.retired ? '历史运行见上方只读记录' : '还没有运行记录'}</div> :
+      <div className="panel empty">还没有运行记录</div> :
       <div className="panel list">{history.data.map(h =>
         <button className="item row taskRow" key={h.runId} onClick={() => go('tasks', runRoute(h.runId))}>
           <span className="grow">{time(h.createdAt)}<small>运行 {h.runId}{t.policy.input && ` · 流程 v${h.planVersion} · 任务修订 ${h.triggerVersion}`}</small></span>
@@ -267,11 +252,8 @@ function RunView({ id, go }: { id: string; go: Go }) {
         <div key={label}><small>{label}</small><strong>{value == null ? '不限额' : Number(value).toLocaleString()}</strong></div>)}
     </div>
     {receipt && <section className="panel taskNote">
-      <div className="row"><ShieldCheck size={18}/><strong className="grow">{receipt.operation} · {receipt.target}</strong><State value={receipt.status}/></div>
-      <p>风险 {receipt.risk || '未标明'} · 参数摘要 {receipt.payloadHash}</p>
-      {receipt.result!=null && <Delivery value={receipt.result}/>}
-      <p>实际调用 {receipt.calls} 次 · 调用号 {receipt.invocationId}</p>
-      {receipt.history.includes('WAIT_RECONCILE') && <p>超时对账 · {receipt.status === 'CONFIRMED' ? '回执已确认' : labels[receipt.status]}</p>}
+      <div className="row"><ShieldCheck size={18}/><strong className="grow">{labels[receipt.operation] || receipt.operation} · {receipt.target}</strong><State value={receipt.status}/></div>
+      <p>参数摘要 {receipt.payloadHash}</p>
       {receipt.status === 'PENDING' && <Button type="primary" onClick={() => go('approvals', runRoute(id))}>核对并审批</Button>}
     </section>}
     {r.state==='SUCCEEDED' && r.text && !steps.some(s=>s.text===r.text) && <section className="panel taskNote"><strong>最终结果</strong><Delivery value={r.text}/></section>}
@@ -296,11 +278,6 @@ function RunView({ id, go }: { id: string; go: Go }) {
           {step?.partialText && <><small>部分结果</small><pre>{step.partialText}</pre></>}
           {step?.text && <Delivery value={step.text}/>}
           {reason && /^APPROVE_[1-9]\d*$/.test(reason) && <Button onClick={()=>go('tasks','call-'+reason.slice(8))}>核对调用与风险</Button>}
-          {step?.state==='SUCCEEDED' && step.attachments?.map(asset=>{
-            const path=attachmentPath(step.stepId,asset.part)
-            return path && <Attachment key={asset.part} path={path} asset={{...asset,stepId:step.stepId}}
-              label={asset.part==='asset'?'下载资产':'下载质检报告'}/>
-          })}
         </div>
       </article>
     })}</div>
@@ -312,7 +289,7 @@ export function Approvals({ go, route }: { go: Go; route: string }) {
   const selected = route.replace(/^run-/, '')
   const active = selected ? list.data?.find(a => a.runId === selected) : list.data?.[0]
   return <>
-    <Header title="审批中心" sub="确认操作、目标和拟发送内容。批准仅对本次调用有效。"/>
+    <Header title="审批中心" sub="核对目标和内容。批准仅对本次运行有效。"/>
     {list.isError ? <Fail query={list}/> : !list.data ? <Spin/> : !list.data.length ?
       <div className="panel empty"><CircleCheck/><h3>没有待审批的操作</h3><Button onClick={() => go('tasks')}>查看任务</Button></div> :
       <div className="approvalGrid">
@@ -345,15 +322,12 @@ function Review({ id, go }: { id:string; go:Go }) {
     }
   }, approved ? '已批准' : '已拒绝')
   return <article className="panel review">
-    <div className="row"><ShieldCheck/><strong className="grow">{a.operation}</strong><Tag color="orange">外部写入</Tag></div>
+    <div className="row"><ShieldCheck/><strong>{labels[a.operation] || a.operation}</strong></div>
     <dl>
-      <dt>风险</dt><dd>{a.risk || "未标明"}</dd>
-      <dt>操作</dt><dd>{a.operation}</dd>
-      <dt>发布目标</dt><dd>{a.target}</dd>
+      <dt>审批目标</dt><dd>{a.target}</dd>
       <dt>有效期至</dt><dd>{time(a.expiresAt)}</dd>
-      {a.grantId && <><dt>授权编号</dt><dd>{a.grantId}</dd></>}
     </dl>
-    <strong>拟发送内容</strong>
+    <strong>待确认内容</strong>
     <pre>{a.text}</pre>
     <details><summary>核对参数摘要</summary>{a.payloadHash}<CopyText text={a.payloadHash}/></details>
     <div className="reviewActions">
@@ -362,7 +336,7 @@ function Review({ id, go }: { id:string; go:Go }) {
           <Popconfirm key={String(approve)} title={approve ? '批准这次操作？' : '拒绝并结束这次运行？'}
             okText={approve ? '确认批准' : '确认拒绝'} cancelText="返回" onConfirm={() => decide(approve)}>
             <Button danger={!approve} type={approve ? 'primary' : 'default'} disabled={!!busy}>
-              {approve ? '批准发布' : '拒绝发布'}
+              {approve ? '批准运行' : '拒绝运行'}
             </Button>
           </Popconfirm>)}</>}
     </div>

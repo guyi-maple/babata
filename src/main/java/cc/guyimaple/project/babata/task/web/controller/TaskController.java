@@ -189,7 +189,7 @@ public class TaskController {
         control.decide(id(approval), version(revision), body.get("payloadHash").asString(), body.get("approved").asBoolean());
     }
 
-    /** 查询调用前的审批原文及调用后的回执。 */
+    /** 查询本次运行的审批原文与决定。 */
     @GetMapping("/runs/{id}/audit")
     public Map<String, Object> audit(@PathVariable("id") String run) {
         return control.audit(id(run));
@@ -224,12 +224,4 @@ public class TaskController {
         if (value == null || !value.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException();
         return Long.parseLong(value);
     }
-    /** 查看原任务的只读历史证据。 */
-    @GetMapping("/tasks/{id}/archive")
-    public List<Map<String,Object>> archive(@PathVariable("id") long id,
-            @RequestParam(name="limit",defaultValue="50") int limit,
-            @RequestParam(name="offset",defaultValue="0") int offset) {
-        return service.archive(id,limit,offset);
-    }
-
 }

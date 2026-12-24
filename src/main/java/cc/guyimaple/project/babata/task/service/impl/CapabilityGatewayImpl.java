@@ -62,8 +62,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
 
     /** 已撤下的来源仍能查询和关闭历史授权。 */
     public List<Map<String,Object>> publications() {
-        return publications.findByOwnerId(owners.currentId()).stream()
-                .filter(row -> !BuiltinTool.isDefault(row.getRef())).map(this::publication).toList();
+        return publications.findByOwnerId(owners.currentId()).stream().map(this::publication).toList();
     }
 
     private Map<String,Object> publication(GatewayPublicationEntity row) {
@@ -123,19 +122,9 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 && binding.equals(p.getBinding()) && p.getRemaining()>0).orElseThrow(TaskConflict::new);
     }
 
-    private long revision(long owner, String ref, String binding, boolean preparing) {
-        if (!BuiltinTool.isDefault(ref)) return grant(owner,ref,binding).getRevision();
-        // 内置工具保留旧任务固定的修订号，预检只读，默认修订从零开始。
-        var existing = publications.findByOwnerIdAndRef(owner,ref);
-        if (existing.isPresent()) return existing.get().getRevision();
-        if (!preparing) return 0;
-        // 调用记录有账户和引用的组合外键，首次准备调用时在账户锁下建立关联，不发放额度。
-        var builtin = new GatewayPublicationEntity();
-        builtin.setOwnerId(owner);
-        builtin.setRef(ref);
-        builtin.setBinding(binding);
-        builtin.setEnabled(true);
-        return publications.saveAndFlush(builtin).getRevision();
+    private long revision(long owner, String ref, String binding) {
+        // 内置工具不需要发布记录，修订号固定为零。
+        return BuiltinTool.isDefault(ref) ? 0 : grant(owner, ref, binding).getRevision();
     }
 
     /** 校验当前实例和真实输入。已发布图沿用原有节点授权。 */
@@ -145,7 +134,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         validate(candidate,input,"INPUT");
         if (Set.of("TEAM","WORKFLOW").contains(candidate.kind())) return 0;
         if (!Set.of("TOOL","PROVIDER","DEVICE","RESOURCE").contains(candidate.kind())) throw new TaskConflict();
-        return revision(owners.currentId(),ref,binding,false);
+        return revision(owners.currentId(), ref, binding);
     }
 
     /** 只从持久化运行读取授权和输入。重领、重启或轮询不能换键重发。 */
@@ -210,7 +199,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                     || !input.equals(JSON.readTree(old.getPayload()))) throw new TaskConflict();
             return view(old);
         }
-        long revision = revision(owner,ref,binding,true);
+        long revision = revision(owner, ref, binding);
         var candidate = target(ref,binding);
         validate(candidate,input,"INPUT");
         var row = new GatewayCallEntity();

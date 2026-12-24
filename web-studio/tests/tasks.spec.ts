@@ -112,15 +112,12 @@ test('模拟会议 · 等待重启、版本固定、断线续传、移动端审�
   const {api,name,ref,publish} = await seed(page)
   const click = (label:string) => button(page,label).click()
   const workflow = await api('workflows', {
-    name:'会议' + name, schemaVersion:1, entry:'asr', nodes:[
-      {id:'asr',type:'TOOL',ref:'asr.transcribe@1',input:{audioId:'${input.audio}'}},
+    name:'会议' + name, schemaVersion:1, entry:'wait', nodes:[
       {id:'wait',type:'WAIT_EVENT',ref:'USER_INPUT',input:{correlation:'${input.key}'}},
-      {id:'summary',type:'AGENT',ref,input:{text:'${steps.asr.output}'}},
+      {id:'summary',type:'AGENT',ref,input:{text:'${input.audio}'}},
       {id:'review',type:'APPROVAL',input:{draft:'${steps.summary.output}'}},
-      {id:'publish',type:'TOOL',ref:'mock.write@1',input:{draft:'${steps.summary.output}'}},
-    ],edges:[{from:'asr',to:'wait'},{from:'wait',to:'summary'},{from:'summary',to:'review'},
-      {from:'review',to:'publish',when:'approved'}],
-    policy:{allow:['mock.write@1'],target:'会议室 A'},
+    ],edges:[{from:'wait',to:'summary'},{from:'summary',to:'review'}],
+    policy:{target:'会议室 A'},
   })
   const path = 'workflows/' + workflow.id
   await api(path + '/publish', {}, {version:workflow.version})
@@ -150,7 +147,7 @@ test('模拟会议 · 等待重启、版本固定、断线续传、移动端审�
         await page.reload()
         await expect(page.locator('.pageHead')).toContainText('已取消')
         expect(await state()).toBe('CANCELLED')
-        expect(await api(run + '/steps')).toHaveLength(2)
+        expect(await api(run + '/steps')).toHaveLength(1)
         continue
       }
       await publish('新版指令',2)
@@ -171,7 +168,7 @@ test('模拟会议 · 等待重启、版本固定、断线续传、移动端审�
     await signal()
     await expect.poll(state,{timeout:25000}).toBe('WAITING_USER')
     const approval = await audit()
-    expect(approval.calls).toBe(0)
+    expect(approval.status).toBe('PENDING')
     expect(approval.text).toBe('测试回复')
     const decision = 'approvals/' + approval.id + '/decision'
     if (mode === 'expire') {
@@ -191,15 +188,15 @@ test('模拟会议 · 等待重启、版本固定、断线续传、移动端审�
       expect(await page.locator('.review').evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
       await page.screenshot({path:info.outputPath(mode+'-mobile.png')})
       const action = mode === 'approve' ? '批准' : '拒绝'
-      await click(action + '发布')
+      await click(action + '运行')
       await click('确认' + action)
       await expect.poll(state).toBe(mode === 'approve' ? 'SUCCEEDED' : 'FAILED')
       await expect(page.locator('.pageHead')).toContainText(mode === 'approve' ? '已完成' : '失败')
       await api(decision,{approved:true,payloadHash:approval.payloadHash},{version:approval.version,code:409})
     }
-    expect((await audit()).calls).toBe(mode === 'approve' ? 1 : 0)
+    expect(Boolean((await audit()).consumedAt)).toBe(mode === 'approve')
     const steps = await api(run + '/steps')
-    expect(steps).toHaveLength(5)
+    expect(steps).toHaveLength(3)
     expect(steps.find((s:{logicalStepId:string})=>s.logicalStepId==='summary').attemptNo).toBe(1)
   }
 })
@@ -213,7 +210,7 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
       {id:'large',type:'AGENT',ref,input:{text:'${input.large}'}},
       {id:'join',type:'JOIN'},
     ],edges:[{from:'fork',to:'small'},{from:'fork',to:'large'},{from:'small',to:'join'},{from:'large',to:'join'}],
-    policy:{allow:['mock.write@1'],tokenBudget:4096,maxParallel:2},
+    policy:{tokenBudget:4096,maxParallel:2},
   })
   const path = 'workflows/'+def.id
   await api(path+'/publish',{}, {version:def.version})
@@ -233,7 +230,7 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
   await expect.poll(async () => (await api('runs/'+runId)).state).toBe('CANCELLED')
 })
 
-test('受控重试保留历史，超时发布对账后只调用一次', async ({page}) => {
+test('受控重试保留历史，审批后继续运行', async ({page}) => {
   const {api,name,agentConnectorId} = await seed(page)
   await page.reload()
   const click = (label:string) => button(page,label).click()
@@ -262,14 +259,13 @@ test('受控重试保留历史，超时发布对账后只调用一次', async ({
   await expect(page.locator('.pageHead')).toContainText('失败')
   await click('任务详情')
   await expect(page.locator('.taskRow')).toHaveCount(2)
-  const write = await create('对账',{options:{target:'模拟信箱',mode:'TIMEOUT'}})
+  const write = await create('审批',{options:{target:'模拟信箱'}})
   await click('审批中心')
   await expect(page.locator('.review pre')).toHaveText('模拟正文')
-  await click('批准发布')
+  await click('批准运行')
   await click('确认批准')
-  await expect(page.getByText('超时对账 · 回执已确认')).toBeVisible()
   await expect(page.locator('.pageHead')).toContainText('已完成')
-  expect((await api('runs/'+write.runId+'/audit')).calls).toBe(1)
+  expect((await api('runs/'+write.runId+'/audit')).status).toBe('CONFIRMED')
 })
 
 test('Babata · 澄清、确认、刷新恢复和账户隔离', async ({ page, browser }) => {

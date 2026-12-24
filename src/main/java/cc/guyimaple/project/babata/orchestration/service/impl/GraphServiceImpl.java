@@ -11,7 +11,6 @@ import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
 import cc.guyimaple.project.babata.task.domain.repository.StepDependencyRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
-import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.orchestration.service.GraphService;
 import cc.guyimaple.project.babata.task.service.WaitService;
 import lombok.RequiredArgsConstructor;
@@ -35,7 +34,6 @@ public class GraphServiceImpl implements GraphService {
     private final StepDependencyRepository dependencies;
     private final CheckpointRepository checkpoints;
     private final WaitService waits;
-    private final CapabilityDispatcher capabilities;
 
     /** 从持久化计划与分支结果重建进度，运行锁和逻辑步骤唯一键共同保护汇合。 */
     @Override
@@ -86,11 +84,6 @@ public class GraphServiceImpl implements GraphService {
                 return true;
             }
         }
-        var policy = object(run.getVersionSnapshot().get("policy"));
-        var extension = plan.stream().filter(n -> n.containsKey("scope") && !rows.containsKey(n.get("id")))
-                .findFirst().map(n -> capabilities.extension(run.getOwnerId(),Long.parseLong((String)policy.get("grantId")),
-                        Long.parseLong((String)policy.get("definitionId")),(int)policy.get("revision"),run.getId(),
-                        (String)n.get("scope"),n.containsKey("file"))).orElse(null);
         for (var node : plan) {
             var id = (String) node.get("id");
             if (rows.containsKey(id)) continue;
@@ -110,7 +103,7 @@ public class GraphServiceImpl implements GraphService {
                 checkpoint(run, skipped);
                 continue;
             }
-            if (!execute(run, rows, node, plan, extension)) return true;
+            if (!execute(run, rows, node)) return true;
         }
         // 所有活跃分支均处于等待状态时才挂起运行。
         if (rows.values().stream().anyMatch(s -> s.getStatus()==WAITING_EVENT)
@@ -125,9 +118,7 @@ public class GraphServiceImpl implements GraphService {
         return row != null && Set.of(SUCCEEDED, FAILED, CANCELLED).contains(row.getStatus());
     }
 
-    private boolean execute(TaskRunEntity run, Map<String, TaskStepEntity> rows, Map<String, Object> node,
-                            List<Map<String, Object>> plan,
-                            java.util.function.BiFunction<String, String, Map<String, Object>> extension) {
+    private boolean execute(TaskRunEntity run, Map<String, TaskStepEntity> rows, Map<String, Object> node) {
         var type = (String) node.get("type");
         if ("CALL".equals(type)) {
             try {
@@ -145,25 +136,6 @@ public class GraphServiceImpl implements GraphService {
         }
         var input = new HashMap<String, Object>();
         input.put("text", text);
-        // 未携带可验证契约的历史步骤禁止自动改投。
-        if (type.equals("TOOL") && (extension==null || !node.containsKey("scope"))) {
-            var blocked = add(run,rows,node,input,WAITING_EVENT);
-            blocked.setReason("AUTHORIZATION_CHANGED");
-            checkpoint(run,blocked);
-            run.setGraphReady(true);
-            return false;
-        }
-        if (type.equals("TOOL") && node.containsKey("file")) {
-            String job = UUID.randomUUID().toString();
-            try {
-                input.putAll(object(node.getOrDefault("options",Map.of())));
-                input.putAll(extension.apply(job,(String)node.get("ref")));
-            } catch (org.springframework.security.access.AccessDeniedException denied) {
-                return fail(run,rows,node,"DENIED");
-            }
-            checkpoint(run,add(run,rows,node,input,WAITING_EVENT));
-            return true;
-        }
         if (type.equals("AGENT")) {
             String ref = node.get("ref").toString();
             input.put("agentConnectorId", ref.substring("agent-connector:".length(), ref.indexOf('@')));
@@ -182,26 +154,12 @@ public class GraphServiceImpl implements GraphService {
             }
             run.setState(approval ? WAITING_USER : WAITING_EVENT);
             var step = add(run, rows, node, input, run.getState());
-            if (approval) {
-                // 发布节点使用同一份不可变输入，唯一入口为审批网关，不参与 Agent 领取。
-                var publish = plan.getLast();
-                var pending = add(run, rows, publish, Map.copyOf(input), QUEUED);
-                pending.setReason("APPROVAL_REQUIRED");
-                checkpoint(run, pending);
-            }
             waits.register(run, step);
             checkpoint(run, step);
             return false;
         }
         var output = new HashMap<String, Object>();
         switch (type) {
-            case "TOOL" -> {
-                try {
-                    output.putAll(extension.apply((String) node.get("id"), text));
-                } catch (org.springframework.security.access.AccessDeniedException denied) {
-                    return fail(run, rows, node, "DENIED");
-                }
-            }
             case "CONDITION" -> output.put("text", Boolean.toString(text.equals(node.get("equals"))));
             case "PARALLEL" -> output.put("text", "");
             case "JOIN" -> {

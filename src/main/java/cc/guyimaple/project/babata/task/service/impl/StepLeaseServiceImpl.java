@@ -3,14 +3,13 @@ package cc.guyimaple.project.babata.task.service.impl;
 import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
 import cc.guyimaple.project.babata.common.domain.StepAttempt;
 import cc.guyimaple.project.babata.task.domain.StepOutcome;
-import cc.guyimaple.project.babata.task.domain.dto.SchedulerLimits;
+import cc.guyimaple.project.babata.task.config.TaskProperties;
 import cc.guyimaple.project.babata.task.domain.entity.CheckpointEntity;
 import cc.guyimaple.project.babata.task.domain.entity.StepAttemptEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
 import cc.guyimaple.project.babata.capability.provider.BuiltinTool;
 import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
-import cc.guyimaple.project.babata.task.domain.repository.SchedulerGateRepository;
 import cc.guyimaple.project.babata.task.domain.repository.StepAttemptRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
@@ -31,28 +30,25 @@ import java.util.Optional;
 
 import static cc.guyimaple.project.babata.task.domain.enums.ExecutionState.*;
 
-/** 以 PostgreSQL 租约为准协调多个实例，不在持锁期间执行模型或工具。 */
+/** 用步骤租约恢复中断的任务，不在持锁期间执行模型或工具。 */
 @Service
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public class StepLeaseServiceImpl implements StepLeaseService {
-    private final List<cc.guyimaple.project.babata.task.service.LocalApproval> approvals;
-    private final SchedulerLimits limits;
-    private final SchedulerGateRepository gate;
+    private final TaskProperties tasks;
     private final EntityManager entities;
     private final CheckpointRepository checkpoints;
     private final TaskStepRepository steps;
     private final TaskRunRepository runs;
     private final StepAttemptRepository attempts;
 
-    /** 在单个领取事务中回收一条到期记录并按可用并发额度分配下一步。 */
+    /** 在单个领取事务中回收一条到期记录并按优先级领取下一步。 */
     @Override
     public Optional<StepAttempt> claim(String worker, int seconds) {
         if (worker == null || worker.isBlank() || seconds < 1) throw new IllegalArgumentException();
-        // 跨实例串行化容量判定和分配，锁仅保留到本次领取事务提交。
-        gate.findLockedById(1L).orElseThrow();
+        // 单实例轮询串行执行，重启后先处理过期租约。
         steps.recoverable().ifPresent(this::recover);
-        return steps.claim(worker, seconds, limits.global(), limits.owner(), limits.model()).map(step -> {
+        return steps.claim(worker, seconds).map(step -> {
             var owner = step.getOwnerId();
             var run = runs.findByOwnerIdAndId(owner, step.getRunId()).orElseThrow();
             var started = step.getLeaseUntil().minusSeconds(seconds);
@@ -88,7 +84,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
                 prior.setError("LEASE_EXPIRED");
                 if (!safe(run, step)) {
                     move(run, step, WAITING_EVENT, "RECONCILE");
-                } else if (step.getAttemptNo() >= limits.maxAttempts()) {
+                } else if (step.getAttemptNo() >= tasks.getMaxAttempts()) {
                     move(run, step, FAILED, "LEASE_EXPIRED");
                 } else {
                     move(run, step, RETRY_WAIT, "LEASE_EXPIRED");
@@ -116,8 +112,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
         if (snapshot.get("model") instanceof Map<?, ?> model && Boolean.TRUE.equals(model.get("localAcp")))
             return false;
         return run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs
-                && refs.stream().allMatch(ref -> ref instanceof String name && BuiltinTool.isDefault(name)
-                        || approvals.stream().anyMatch(a -> a.ref().equals(ref) && a.replaySafe()));
+                && refs.stream().allMatch(ref -> ref instanceof String name && BuiltinTool.isDefault(name));
     }
 
     private static void move(TaskRunEntity run, TaskStepEntity step, ExecutionState target, String reason) {
@@ -130,7 +125,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
 
     private boolean retry(TaskRunEntity run, TaskStepEntity step, String reason, Instant now) {
         if (reason == null || !Set.of("NETWORK", "TIMEOUT", "THROTTLED").contains(reason)
-                || !safe(run, step) || step.getAttemptNo() >= limits.maxAttempts()) return false;
+                || !safe(run, step) || step.getAttemptNo() >= tasks.getMaxAttempts()) return false;
         // 在指数退避上限的后半区间随机取值，下一次不得跨越原始截止时间。
         long ceiling = Math.min(60000L, 1000L << Math.min(step.getAttemptNo() - 1, 6));
         var due = now.plusMillis(ThreadLocalRandom.current().nextLong(ceiling / 2, ceiling + 1));

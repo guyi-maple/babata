@@ -128,13 +128,13 @@ func TestExpiredCallDoesNotReachBrowser(t *testing.T) {
 
 func TestSiteModes(t *testing.T) {
 	var w worker
-	if w.addSite("https://one.example,https://two.example") != nil || w.addSite(`re:https://[a-z]{1,5}\.example`) != nil || !w.locked || len(w.sites) != 3 {
+	if w.addSite("https://one.example") != nil || w.addSite("https://two.example") != nil || w.addSite(`re:https://[a-z]{1,5}\.example`) != nil || !w.locked || len(w.sites) != 3 {
 		t.Fatal(w.sites)
 	}
 	if got := w.applySites(context.Background(), nil, data{"allowedSites": []string{}}); got != "REJECTED" {
 		t.Fatal(got)
 	}
-	for _, bad := range []string{"", "re:[", "https://user@example.org", "https://example.org/page", "file:///etc", "https://example.org,"} {
+	for _, bad := range []string{"", "re:[", "https://user@example.org", "https://example.org/page", "file:///etc", "https://example.org,", "https://one.example,https://two.example"} {
 		if w.addSite(bad) == nil {
 			t.Fatal(bad)
 		}

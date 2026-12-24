@@ -31,7 +31,7 @@ public class TaskRunServiceImpl implements TaskRunService {
     public void cancelAll(long owner, java.util.List<Long> ids) {
         if (ids.isEmpty()) return;
         var waiting = waits.findLockedByOwnerIdAndRunIdInAndPhaseInOrderById(owner,ids,
-                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE"))
+                java.util.List.of("SUBSCRIBED", "PENDING", "DEVICE"))
                 .stream().collect(java.util.stream.Collectors.groupingBy(w -> w.getRunId()));
         var targets = runs.findLockedByOwnerIdAndIdInOrderById(owner,ids);
         if (targets.size()!=ids.size()) throw new java.util.NoSuchElementException();
@@ -51,11 +51,7 @@ public class TaskRunServiceImpl implements TaskRunService {
         if (next == run.getState()) return;
         if (run.getState() == cc.guyimaple.project.babata.task.domain.enums.ExecutionState.WAITING_USER
                 || run.getState() == cc.guyimaple.project.babata.task.domain.enums.ExecutionState.WAITING_EVENT) {
-            waiting.forEach(w -> {
-                // 已派发的操作可能在取消后到达，只保留对账入口，禁止再次派发。
-                w.setPhase(java.util.Set.of("ACCEPTED","RECONCILE").contains(w.getPhase())
-                        ? "CANCELLED_PENDING" : "CANCELLED");
-            });
+            waiting.forEach(w -> w.setPhase("CANCELLED"));
         }
         run.setState(next);
         if (run.getGraphReady() != null) run.setGraphReady(true);

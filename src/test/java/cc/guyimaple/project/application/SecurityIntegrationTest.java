@@ -10,7 +10,6 @@ import cc.guyimaple.project.babata.task.domain.StepOutcome;
 import cc.guyimaple.project.babata.task.web.request.TaskApproval;
 import cc.guyimaple.project.babata.task.domain.TaskEffect;
 import cc.guyimaple.project.babata.task.domain.enums.TaskState;
-import cc.guyimaple.project.babata.security.domain.entity.PermissionGrantEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
 import cc.guyimaple.project.babata.capability.exception.resource.ResourceFailure;
@@ -64,7 +63,6 @@ import java.util.Map;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -102,11 +100,6 @@ class SecurityIntegrationTest {
     @Autowired CapabilityInvocationRepository invocations;
     @Autowired AgentVersionRepository snapshots;
 
-    private void changeGrant(Long id, Consumer<PermissionGrantEntity> mutation) {
-        var grant = grants.findById(id).orElseThrow();
-        mutation.accept(grant);
-        grants.saveAndFlush(grant);
-    }
     @Autowired JwtDecoder decoder;
     @Autowired AgentRegistry registry;
     private static final java.util.concurrent.atomic.AtomicInteger modelRequests = new java.util.concurrent.atomic.AtomicInteger();
@@ -115,9 +108,6 @@ class SecurityIntegrationTest {
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry props) throws Exception {
         props.add("babata.tasks.enabled", () -> "false");
-        renderRoot = java.nio.file.Files.createTempDirectory("render-test");
-        props.add("babata.creative.contracts",() -> java.nio.file.Path.of("clients/creative/contracts.json").toString());
-        props.add("babata.creative.directory",renderRoot::toString);
         DB.start();
         signingKey = new RSAKeyGenerator(2048).keyID("test").generate();
         byte[] jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
@@ -446,7 +436,7 @@ class SecurityIntegrationTest {
                 """.formatted(baseUrl()), 201));
         var agent = json.readTree(api(alice, "agents", "{\"name\":\"worker\"}", 201)).get("id").asString();
         var draft = """
-                {"instructions":"original-instructions","capabilityRefs":["mock.write@1"]}
+                {"instructions":"original-instructions","capabilityRefs":[]}
                 """;
         assertEquals(200, change(alice, agent + "/draft", 0, draft).statusCode());
         assertEquals(201, change(alice, agent + "/publish", 1, null).statusCode());
@@ -611,21 +601,19 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    void milestoneTwoWrites() throws Exception {
+    void reviewsAgentInputBeforeExecution() throws Exception {
         var alice = jwt("writes", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var bob = jwt("writes-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         var agent = publishTaskAgent(alice, "writes");
         var json = JsonMapper.builder().build();
-        for (String mode : java.util.List.of("TIMEOUT", "ASYNC", "SYNC", "CANCEL", "REJECT", "EXPIRE")) {
-            var task = configured(alice, agent, """
-                    {"target":"private-target","mode":"%s"}
-                    """.formatted(java.util.Set.of("REJECT", "EXPIRE").contains(mode) ? "SYNC" : mode));
+        for (String mode : java.util.List.of("APPROVE", "REJECT", "EXPIRE")) {
+            var task = configured(alice, agent, "{\"target\":\"private-target\"}");
             var run = enqueue(alice, task + "/runs", "write", "private-message");
             var path = "runs/" + run;
             awaitTask(alice, run, "WAITING_USER");
             api(bob, path + "/audit", null, 404);
             var audit = json.readTree(api(alice, path + "/audit", null, 200));
-            assertEquals(0, audit.get("calls").asInt());
+            assertEquals("PENDING", audit.get("status").asString());
             var approval = json.readTree(api(alice, "approvals?status=PENDING", null, 200)).get(0);
             var decision = "approvals/" + approval.get("id").asString() + "/decision";
             var hash = approval.get("payloadHash").asString();
@@ -646,33 +634,20 @@ class SecurityIntegrationTest {
             assertFalse(audit.has("grantId"));
             waits.deliver();
             waits.resume();
-            if (mode.equals("TIMEOUT") || mode.equals("ASYNC")) {
-                awaitTask(alice, run, "WAITING_EVENT");
-                assertFalse(waits.resume());
-                try (var other = workerApp(false)) {
-                    var recovered = other.getBean(cc.guyimaple.project.babata.task.service.WaitService.class);
-                    recovered.deliver();
-                    assertTrue(recovered.resume());
-                }
-            }
             var failed = java.util.Set.of("REJECT", "EXPIRE").contains(mode);
             var result = json.readTree(api(alice, path + "/audit", null, 200));
-            assertEquals(failed ? 0 : 1, result.get("calls").asInt());
+            assertEquals(!failed, result.get("consumedAt").isString());
             if (failed) {
                 awaitTask(alice, run, "FAILED");
                 api(alice, path + "/retry", "{}", 409);
-            } else if (mode.equals("SYNC")) {
+            } else {
                 assertTrue(worker.poll());
                 awaitTask(alice, run, "SUCCEEDED");
-                assertEquals(1, json.readTree(api(alice, path + "/audit", null, 200)).get("calls").asInt());
-            } else if (!mode.equals("CANCEL")) {
-                awaitTask(alice, run, "QUEUED");
-                api(alice, path + "/cancel", "{}", 204);
             }
             assertEquals(404, revisionRequest(bob, path + "/events", null, 0).statusCode());
             var events = revisionRequest(alice, path + "/events", null, 1).body();
             assertFalse(events.contains("private-") || events.contains("WAITING_USER"));
-            assertTrue(events.contains(failed ? "FAILED" : mode.equals("SYNC") ? "SUCCEEDED" : "CANCELLED"), events);
+            assertTrue(events.contains(failed ? "FAILED" : "SUCCEEDED"), events);
         }
     }
 
@@ -828,17 +803,13 @@ class SecurityIntegrationTest {
         var definition = """
                 {"name":"meeting","schemaVersion":1,"entry":"wait","nodes":[
                   {"id":"wait","type":"WAIT_EVENT","ref":"USER_INPUT","input":{"correlation":"${input.key}"}},
-                  {"id":"asr","type":"TOOL","ref":"asr.transcribe@1","input":{"audioId":"${input.audioId}"}},
-                  {"id":"summary","type":"AGENT","ref":"%s","input":{"transcriptId":"${steps.asr.output.artifactId}"}},
-                  {"id":"approve","type":"APPROVAL","input":{"draft":"${steps.summary.output}"}},
-                  {"id":"publish","type":"TOOL","ref":"feishu.doc.publish@1","input":{"draft":"${steps.summary.output}"}}],
-                 "edges":[{"from":"wait","to":"asr"},{"from":"asr","to":"summary"},{"from":"summary","to":"approve"},
-                          {"from":"approve","to":"publish","when":"approved"}],
-                 "policy":{"allow":["mock.write@1"],"target":"demo-box"}}
+                  {"id":"summary","type":"AGENT","ref":"%s","input":{"text":"${input.audioId}"}},
+                  {"id":"approve","type":"APPROVAL","input":{"draft":"${steps.summary.output}"}}],
+                 "edges":[{"from":"wait","to":"summary"},{"from":"summary","to":"approve"}],
+                 "policy":{"allow":[],"target":"demo-box"}}
                 """.formatted(agent);
-        publishPlan(alice, "workflows", definition.replace("meeting", "tampered")
-                .replace("feishu.doc.publish@1\",\"input\":{\"draft\":\"${steps.summary.output}",
-                        "feishu.doc.publish@1\",\"input\":{\"draft\":\"${input.audioId}"), 400);
+        // 旧 TOOL 语法不能绕过统一的 CALL 契约。
+        publishPlan(alice, "workflows", definition.replace("meeting", "obsolete").replace("AGENT", "TOOL"), 400);
         var path = publishPlan(alice, "workflows", definition, 201);
         api(bob, path, null, 404);
         var input = "{\"audioId\":\"stream-case\",\"key\":\"meeting-ready\"}";
@@ -871,23 +842,17 @@ class SecurityIntegrationTest {
         assertTrue(worker.poll());
         assertTrue(graphs.advance());
         awaitTask(alice, run, "WAITING_USER");
-        var calls = invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId());
-        assertEquals(1, calls.size());
-        assertEquals("asr:" + run + ":asr", calls.getFirst().getIdempotencyKey());
         var auditPath = "runs/" + run + "/audit";
         var audit = json.readTree(api(alice, auditPath, null, 200));
         assertEquals("demo-box", audit.get("target").asString());
         assertEquals("hello world", audit.get("text").asString());
-        assertEquals(0, audit.get("calls").asInt());
         var decision = "{\"approved\":true,\"payloadHash\":\"" + audit.get("payloadHash").asString() + "\"}";
         assertEquals(204, revisionRequest(alice, "approvals/" + audit.get("id").asString() + "/decision",
                 decision, audit.get("version").asLong()).statusCode());
-        deliverPending();
-        assertTrue(waits.resume());
         assertTrue(graphs.advance());
         awaitTask(alice, run, "SUCCEEDED");
-        assertEquals(1, json.readTree(api(alice, auditPath, null, 200)).get("calls").asInt());
-        assertEquals(5, json.readTree(api(alice, "runs/" + run + "/steps", null, 200)).size());
+        assertEquals("CONFIRMED", json.readTree(api(alice, auditPath, null, 200)).get("status").asString());
+        assertEquals(3, json.readTree(api(alice, "runs/" + run + "/steps", null, 200)).size());
     }
 
     @Test
@@ -980,7 +945,7 @@ class SecurityIntegrationTest {
                 """.formatted(specialist(token, "first"), specialist(token, "second"), specialist(token, "third"));
         publishPlan(token, "teams", definition.replace("experts", "deep").replace("Depth\":1", "Depth\":5"), 400);
         publishPlan(token, "teams", definition.replace("experts", "loop").replace("agent-connector:", "team:"), 400);
-        publishPlan(token, "teams", definition.replace("experts", "denied").replace("[]", "[\"mock.write@1\"]"), 403);
+        publishPlan(token, "teams", definition.replace("experts", "denied").replace("[]", "[\"unavailable.example@1\"]"), 403);
         var team = publishPlan(token, "teams", definition, 201);
         var path = "capabilities/" + team + "/invoke";
         api(other, path, "{\"text\":\"legal\"}", 404, "other");
@@ -1238,37 +1203,18 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    void enforcesSharedModelOwnerAndGlobalSlots() throws Exception {
-        var expiry = Instant.now().plusSeconds(180);
-        var alice = jwt("slots-a", ISSUER, AUD, expiry, signingKey);
-        var bob = jwt("slots-b", ISSUER, AUD, expiry, signingKey);
-        var modelA = publishTaskAgent(alice, "slots-a");
-        var modelB = publishTaskAgent(alice, "slots-b");
-        var modelC = publishTaskAgent(bob, "slots-c");
-        var modelD = publishTaskAgent(bob, "slots-d");
+    void independentTasksDoNotShareLeaseLimits() throws Exception {
+        var token = jwt("slots-a", ISSUER, AUD, Instant.now().plusSeconds(180), signingKey);
+        var agent = publishTaskAgent(token, "slots-a");
         var held = new java.util.ArrayList<cc.guyimaple.project.babata.common.domain.StepAttempt>();
-        // 同模型第 3 个、同账户第 4 个和全局第 6 个分别等待释放配额。
-        for (var model : java.util.List.of(modelA, modelA, modelA, modelB, modelB, modelC, modelC, modelD)) {
-            var token = model.equals(modelC) || model.equals(modelD) ? bob : alice;
-            var choices = JsonMapper.builder().build().readTree(api(token, "connectors/models", null, 200));
-            var selected = choices.get(model.equals(modelB) || model.equals(modelD) ? 1 : 0);
-            api(token, "conversations/model/" + selected.get("id").asString(), "{}", 204);
-            var path = manualPath(token, model, 50000);
-            // 创建后切换偏好，运行占用的并发槽仍应归属创建时所选模型。
-            api(token, "conversations/model/" + choices.get(0).get("id").asString(), "{}", 204);
+        // 模拟重启后其他任务仍有有效租约，超过旧模型、账户及全局上限也不阻塞新任务。
+        for (int i = 0; i < 6; i++) {
+            var path = manualPath(token, agent, 50000);
             long id = enqueue(token, path, "slot", "stream-case");
-            var slot = leases.claim("test", 60);
-            if (slot.isEmpty()) {
-                assertTrue(held.size() == 2 && model.equals(modelA)
-                        || held.size() == 3 && model.equals(modelB)
-                        || held.size() == 5 && model.equals(modelD));
-                api(token, "runs/" + id + "/cancel", "{}", 204);
-            } else {
-                assertEquals(id, slot.get().runId());
-                held.add(slot.get());
-            }
+            var attempt = leases.claim("test", 60).orElseThrow();
+            assertEquals(id, attempt.runId());
+            held.add(attempt);
         }
-        assertEquals(5, held.size());
         for (var attempt : held) {
             assertTrue(leases.finish(attempt, new StepOutcome(ExecutionState.SUCCEEDED, "done", null, null)));
         }
@@ -2537,7 +2483,7 @@ class SecurityIntegrationTest {
         assertEquals("[]", api(bob, "agents", null, 200));
         assertEquals(409, change(alice, id + "/publish", 0, null).statusCode());
         String draft = """
-                {"instructions":"v1 instructions","capabilityRefs":["mock.write@1"]}
+                {"instructions":"v1 instructions","capabilityRefs":["unavailable.example@1"]}
                 """;
         String save = id + "/draft";
         assertEquals(404, change(bob, save, 0, draft).statusCode());
@@ -2579,7 +2525,7 @@ class SecurityIntegrationTest {
         api(bob, history + "/" + v1, null, 404);
         // 通过实体更新触发数据库的版本不可变约束。
         var snapshot = snapshots.findById(Long.valueOf(v1)).orElseThrow();
-        assertEquals(java.util.List.of("mock.write@1"), snapshot.getCapabilityRefs());
+        assertEquals(java.util.List.of("unavailable.example@1"), snapshot.getCapabilityRefs());
         snapshot.setInstructions("changed");
         assertThrows(DataIntegrityViolationException.class, () -> snapshots.saveAndFlush(snapshot));
         var ownerId = Long.valueOf(json.readTree(me(alice).body()).get("ownerId").asString());
@@ -2976,124 +2922,6 @@ class SecurityIntegrationTest {
         assertEquals(2,invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId()).size());
     }
 
-    @Autowired cc.guyimaple.project.babata.task.service.RenderService renders;
-    private static java.nio.file.Path renderRoot;
-
-    @Test
-    void creativeWorkflow() throws Exception {
-        creativeScenario("video.compose@1", "blue", "video.mp4");
-    }
-
-    @Test
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "P5_PYTHON", matches = ".+")
-    void b4ThreeViews() throws Exception {
-        creativeScenario("blender.hull@1", "fixture-three-views", "model.glb");
-    }
-
-    @Test
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "B4_SPEECH_DIR", matches = ".+")
-    void b4Montage() throws Exception {
-        assertNotNull(System.getenv("P5_PYTHON"));
-        creativeScenario("video.montage@1", "fixture-two-shots", "video.mp4");
-    }
-
-    @Test
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "B4_COMFY_TEMPLATE", matches = ".+")
-    void b4ComfyLive() throws Exception {
-        assertNotNull(System.getenv("P5_PYTHON"));
-        creativeScenario("video.compose@1", "blue ceramic cup on a white table", "video.mp4");
-    }
-
-    private void creativeScenario(String template, String prompt, String output) throws Exception {
-        var token = jwt("creative-" + prompt, ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
-        var other = jwt("other-creative", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
-        var path = publishPlan(token,"workflows","""
-                {"name":"clip","schemaVersion":1,"entry":"concept","policy":{},
-                 "nodes":[{"id":"concept","type":"TOOL","ref":"comfy.image@1","input":{"prompt":"${input.text}"}},
-                          {"id":"clip","type":"TOOL","ref":"%s","input":{"artifactId":"${steps.concept.output.artifactId}"}}],
-                 "edges":[{"from":"concept","to":"clip"}]}
-                """.formatted(template),201);
-        publishTaskAgent(token, "创作助手");
-        var run = conversationWorkflow(token, openBabata(token), path, prompt);
-        assertTrue(graphs.advance());
-        for (var name : java.util.List.of("image.png", output)) {
-            var row = runs.findById(run).orElseThrow();
-            assertEquals(ExecutionState.WAITING_EVENT,row.getState());
-            assertTrue(renders.poll());
-            var step = steps.findByOwnerIdAndRunIdOrderById(row.getOwnerId(),run).getLast();
-            var folder = renderRoot.resolve((String)step.getInput().get("jobId"));
-            assertTrue(java.nio.file.Files.exists(folder.resolve("request.json")));
-            // 默认测试模拟 Worker 回执，配置 Python 后运行同一套真实合成链。
-            if (System.getenv("P5_PYTHON") != null) {
-                if ("video.montage@1".equals(step.getExecutorRef())) {
-                    // 使用本机已有的声道测试样本，绝不向模型发送音频。
-                    int index = 0;
-                    for (String channel : List.of("Front_Left", "Front_Right")) {
-                        java.nio.file.Files.copy(java.nio.file.Path.of(System.getenv("B4_SPEECH_DIR"), channel + ".wav"),
-                                folder.resolve(index + ".wav"));
-                        java.nio.file.Files.writeString(folder.resolve(index + ".txt"), channel.replace('_', ' '));
-                        index++;
-                    }
-                }
-                // 真实模板仅由显式启用的独立场景读取，恢复轮询始终沿用首次提交的作业号。
-                boolean live = prompt.startsWith("blue ceramic");
-                var command = live ? """
-                        import sys,time
-                        from worker import tick,Path
-                        root,folder,template=map(Path,sys.argv[1:])
-                        stop=time.monotonic()+180
-                        while time.monotonic()<stop and not (folder/'result.json').exists():
-                            tick(root,template=template)
-                            time.sleep(1)
-                        assert (folder/'result.json').exists()
-                        """ : "from worker import tick,Path,sys; tick(Path(sys.argv[1]),demo=True)";
-                var worker = new ProcessBuilder(System.getenv("P5_PYTHON"),"-B","-c",command,
-                        renderRoot.toString(), folder.toString(), live ? System.getenv("B4_COMFY_TEMPLATE") : "")
-                        .directory(new java.io.File("clients/creative")).inheritIO().start();
-                assertEquals(0,worker.waitFor());
-                if (live && name.equals("image.png")) {
-                    var qa = JsonMapper.builder().build().readTree(java.nio.file.Files.readString(folder.resolve("qa.json")));
-                    assertTrue(qa.has("promptId") && !qa.has("demo"));
-                }
-            } else {
-                java.nio.file.Files.writeString(folder.resolve(name),"fixture");
-                var checksum = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                        .digest("fixture".getBytes(StandardCharsets.UTF_8)));
-                var manifest = "{\"ok\":true,\"bytes\":7,\"sha256\":\""+checksum+"\"}";
-                java.nio.file.Files.writeString(folder.resolve("qa.json"),manifest);
-                java.nio.file.Files.writeString(folder.resolve("result.json"),manifest);
-            }
-            Thread.sleep(1100);
-            assertTrue(renders.poll());
-            assertTrue(graphs.advance());
-            // 工作台按步骤元数据发现文件，下载端仍逐次校验所属账户。
-            var delivered = gatewayJson.readTree(api(token,"runs/"+run+"/steps",null,200));
-            var attachments = delivered.valueStream().filter(item -> step.getId().toString().equals(item.path("stepId").asString()))
-                    .findFirst().orElseThrow().get("attachments");
-            assertEquals("asset",attachments.at("/0/part").asString());
-            assertTrue(attachments.at("/0/bytes").asLong()>0);
-            assertEquals("qa",attachments.at("/1/part").asString());
-            api(other,"runs/"+run+"/steps",null,404);
-            var attachment = "steps/"+step.getId()+"/attachments/";
-            api(other,attachment+"asset",null,404);
-            api(other,attachment+"qa",null,404);
-            api(token,attachment+"asset",null,200);
-            api(token, "creative/" + step.getId() + "/asset", null, 404);
-            var report = JsonMapper.builder().build().readTree(api(token,attachment+"qa",null,200));
-            assertTrue(report.has("bytes"));
-            if ("blender.hull@1".equals(step.getExecutorRef())) {
-                assertEquals(3, report.get("views").asInt());
-                assertEquals(0, report.get("nonManifoldEdges").asInt());
-                assertEquals(160, report.at("/dimensionsMm/2").asDouble(), .01);
-            }
-            if ("video.montage@1".equals(step.getExecutorRef())) {
-                assertEquals(2, report.get("shots").asInt());
-                assertTrue(report.get("audio").asBoolean() && report.get("subtitles").asBoolean());
-            }
-        }
-        assertEquals(ExecutionState.SUCCEEDED,runs.findById(run).orElseThrow().getState());
-    }
-
     @Test
     void plannerConfirmation() throws Exception {
         var token = jwt("approval-planner", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
@@ -3219,7 +3047,7 @@ class SecurityIntegrationTest {
         var chat = openBabata(owner);
         var invalid = conversationWorkflow(owner, chat, path, "越权");
         assertTrue(graphs.advance());
-        completeAgent(step.formatted("comfy.image@1"));
+        completeAgent(step.formatted("unavailable.example@1"));
         assertEquals(ExecutionState.FAILED, runs.findById(invalid).orElseThrow().getState());
         var run = conversationWorkflow(owner, chat, path, "修订");
         assertTrue(graphs.advance());
@@ -3236,7 +3064,7 @@ class SecurityIntegrationTest {
         assertEquals(13, history.size());
         assertEquals("稿件1", history.get(1).getOutput().get("text"));
         assertTrue(history.get(9).getInput().get("text").toString().contains("稿件1"));
-        assertTrue(history.stream().noneMatch(s -> "comfy.image@1".equals(s.getExecutorRef())));
+        assertTrue(history.stream().noneMatch(s -> "unavailable.example@1".equals(s.getExecutorRef())));
         var confirmation = history.getLast().getInput().get("correlation");
         api(owner, "signals", "{\"correlation\":\"" + confirmation + "\"}", 202);
         for (int i = 0; i < 10; i++) waits.deliver();
@@ -3505,40 +3333,6 @@ class SecurityIntegrationTest {
         }
     }
 
-    @Autowired cc.guyimaple.project.babata.task.domain.repository.ArchiveEntryRepository archiveEntries;
-
-    /** 在真实接口验证历史证据按账户可见，旧审批无法激活或发起新运行。 */
-    @Test
-    void g7ReadOnlyArchive() throws Exception {
-        var expiry = Instant.now().plusSeconds(120);
-        var owner = jwt("archive-owner", ISSUER, AUD, expiry, signingKey);
-        var other = jwt("archive-other", ISSUER, AUD, expiry, signingKey);
-        assertEquals(200, me(owner).statusCode());
-        var account = accounts.findByIssuerAndOidcSubject(ISSUER, "archive-owner").orElseThrow().getId();
-        var task = new TaskEntity();
-        task.setOwnerId(account);
-        task.setState(TaskState.PAUSED);
-        task.setObjective("历史记录");
-        task.setExecutorRef("archive");
-        task.setPolicySnapshot(Map.of("retired", true, "source", "legacy033"));
-        var id = tasks.saveAndFlush(task).getId();
-        var row = new cc.guyimaple.project.babata.task.domain.entity.ArchiveEntryEntity();
-        row.setCreateAt(Instant.now());
-        row.setOwnerId(account);
-        row.setTaskId(id);
-        row.setData(Map.of("source","gateway_call:1","record",Map.of("operation_key","original")));
-        archiveEntries.saveAndFlush(row);
-
-        // 读取真实的非空回执，同时验证跨账户查询和两种直接写入口。
-        var path = "tasks/" + id;
-        var history = gatewayJson.readTree(api(owner,path+"/archive",null,200));
-        assertEquals("original",history.at("/0/data/record/operation_key").asString());
-        api(other,path+"/archive",null,404);
-        assertEquals(409, revisionRequest(owner,path+"/activate","{}",0).statusCode());
-        api(owner,path+"/runs","{\"text\":\"changed\"}",409,"new-key");
-        assertEquals("[]",api(owner,path+"/runs",null,200));
-    }
-
     @Autowired ArbitraryFixture arbitrary;
 
     @Test
@@ -3558,8 +3352,7 @@ class SecurityIntegrationTest {
         for (var text : List.of("立即测试","定时测试","事件测试")) {
             var id = confirmTurn(owner,chat,text);
             var path = "tasks/"+id;
-            assertEquals("[]",api(owner,path+"/archive",null,200));
-            api(other,path+"/archive",null,404);
+            api(other, path, null, 404);
             if (text.equals("定时测试")) {
                 var due = Instant.parse(gatewayJson.readTree(api(owner,path,null,200)).get("nextFireAt").asString());
                 timers.fire(due);

@@ -13,13 +13,9 @@ import (
 	"strings"
 )
 
-// 可重复指定 -site。逗号仅用于兼容旧版普通站点列表，正则中的量词保留原样。
+// 每个 -site 指定一条规则，正则表达式保留原样。
 func (w *worker) addSite(value string) error {
-	rules := []string{value}
-	if !strings.HasPrefix(value, "re:") && !strings.HasPrefix(value, "^") {
-		rules = strings.Split(value, ",")
-	}
-	next := append(slices.Clone(w.sites), rules...)
+	next := append(slices.Clone(w.sites), value)
 	if !validSites(next) {
 		return fmt.Errorf("无效站点源或正则，请使用 https://example.org 或 re:表达式")
 	}
@@ -46,7 +42,7 @@ func validSites(sites []string) bool {
 			continue
 		}
 		u, err := url.Parse(rule)
-		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimSuffix(rule, "/") != u.Scheme+"://"+u.Host {
+		if err != nil || strings.Contains(rule, ",") || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimSuffix(rule, "/") != u.Scheme+"://"+u.Host {
 			return false
 		}
 	}

@@ -13,12 +13,6 @@ public final class PlanCompiler {
 
     /** 编译工作流或按关键词选择团队成员，发布阶段检查全部候选。 */
     public static List<Map<String, Object>> compile(Map<String, Object> body, boolean team, String request) {
-        return compile(body,team,request,Map.of());
-    }
-
-    /** 用显式注册的兼容契约解析旧版节点，其余能力统一交给网关。 */
-    public static List<Map<String,Object>> compile(Map<String,Object> body,boolean team,String request,
-                                                    Map<String,Map<String,String>> adapters) {
         require(Integer.valueOf(1).equals(body.get("schemaVersion")));
         var policy = object(body.get("policy"));
         keys(policy, "tokenBudget", "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "maxCalls", "allow", "target");
@@ -29,8 +23,7 @@ public final class PlanCompiler {
         limit(policy, "maxParallel", 2, 8);
         var max = limit(policy, "maxSteps", 20, 64);
         var allow = policy.getOrDefault("allow", List.of());
-        require(allow instanceof List<?> list && list.stream().allMatch(ref -> ref instanceof String name
-                && (BuiltinTool.isDefault(name) || ref.equals(adapters.getOrDefault(ref,Map.of()).get("approval")))));
+        require(allow instanceof List<?> list && list.stream().allMatch(ref -> ref instanceof String name && BuiltinTool.isDefault(name)));
         if (team) return supervisor(body, policy, request, max);
         if (body.containsKey("planner")) {
             require(((List<?>) allow).isEmpty());
@@ -64,7 +57,7 @@ public final class PlanCompiler {
             var node = object(raw);
             var id = string(node, "id");
             require(id.matches("[a-zA-Z][a-zA-Z0-9_-]{0,63}") && !nodes.containsKey(id));
-            nodes.put(id, normalize(node, policy, adapters));
+            nodes.put(id, normalize(node));
             parents.put(id, new LinkedHashMap<>());
             children.put(id, new HashSet<>());
         }
@@ -86,8 +79,7 @@ public final class PlanCompiler {
             require(nodes.containsKey(from) && nodes.containsKey(to) && children.get(from).add(to));
             var when = edge.containsKey("when") ? string(edge, "when") : "";
             var type = nodes.get(from).get("type");
-            require("CONDITION".equals(type) ? Set.of("true", "false").contains(when)
-                    : "APPROVAL".equals(type) ? "approved".equals(when) : when.isEmpty());
+            require("CONDITION".equals(type) ? Set.of("true", "false").contains(when) : when.isEmpty());
             parents.get(to).put(from, when);
         }
         var entry = string(body, "entry");
@@ -123,11 +115,8 @@ public final class PlanCompiler {
                 var source = path.split("\\.")[1];
                 require(prior.contains(source) && scope.size() >= scopes.get(source).size()
                         && scope.subList(0, scopes.get(source).size()).equals(scopes.get(source)));
-                var producer = nodes.get(source);
-                if (!"CALL".equals(producer.get("type")) && path.split("\\.").length==4 && !path.endsWith(".text"))
-                    require(path.endsWith(".artifactId") && producer.containsKey("produces"));
-                if (node.containsKey("consumes"))
-                    require(path.endsWith(".artifactId") && node.get("consumes").equals(producer.get("produces")));
+                // 普通节点只能引用文本，能力调用的结构化字段由契约校验。
+                require("CALL".equals(nodes.get(source).get("type")) || path.split("\\.").length == 3 || path.endsWith(".text"));
             }
             // 声明式映射同样受分支可见性约束。
             if (node.containsKey("mapping")) {
@@ -138,20 +127,15 @@ public final class PlanCompiler {
                 }
             }
             if (type.equals("WAIT_EVENT") || type.equals("APPROVAL")) require(scope.isEmpty());
-            if (type.equals("APPROVAL")) {
-                require(outgoing.size() == 1);
-                var publish = nodes.get(outgoing.iterator().next());
-                require(publish.containsKey("approval") && path.equals(publish.get("path")));
-            }
-            if (node.containsKey("approval")) {
-                require(outgoing.isEmpty() && incoming.size() == 1 && incoming.containsValue("approved"));
-            }
+            // 审批只确认最终成果，不隐式发布到外部服务。
+            if (type.equals("APPROVAL")) require(outgoing.isEmpty() && string(policy, "target").length() <= 256);
             node.put("parents", incoming);
             ordered.add(node);
             for (var child : outgoing) if (scopes.keySet().containsAll(parents.get(child).keySet())) queue.add(child);
         }
         // 单入口、单出口且全部节点可达，环和孤立节点均无法完成排序。
         require(ordered.size() == nodes.size() && sinks == 1 && scopes.get(ordered.getLast().get("id")).isEmpty());
+        require(policy.containsKey("target") == "APPROVAL".equals(ordered.getLast().get("type")));
         return ordered;
     }
 
@@ -179,8 +163,7 @@ public final class PlanCompiler {
         return path;
     }
 
-    private static Map<String, Object> normalize(Map<String, Object> raw, Map<String, Object> policy,
-                                                  Map<String,Map<String,String>> adapters) {
+    private static Map<String, Object> normalize(Map<String, Object> raw) {
         var type = string(raw, "type");
         var node = new HashMap<String, Object>();
         node.put("id", raw.get("id"));
@@ -190,9 +173,8 @@ public final class PlanCompiler {
             return node;
         }
         var input = object(raw.get("input"));
-        if (type.equals("CALL") || type.equals("TOOL") && !adapters.containsKey(raw.get("ref"))) {
+        if (type.equals("CALL")) {
             keys(raw,"id","type","ref","input");
-            node.put("type","CALL");
             node.put("ref",string(raw,"ref"));
             node.put("mapping",input);
             return node;
@@ -203,27 +185,9 @@ public final class PlanCompiler {
         require(matcher.matches());
         node.put("path", matcher.group(1));
         switch (type) {
-            case "TOOL" -> {
-                var ref = string(raw, "ref");
-                var contract = adapters.get(ref);
-                require(contract!=null && key.equals(contract.get("field")));
-                node.putAll(contract);
-                if (contract.containsKey("option")) {
-                    var option = contract.get("option");
-                    keys(raw,"id","type","ref","input",option);
-                    node.put("options",Map.of(option,limit(raw,option,Integer.parseInt(contract.get("default")),
-                            Integer.parseInt(contract.get("max")))));
-                } else keys(raw,"id","type","ref","input");
-                if (contract.containsKey("approval")) {
-                    ref = contract.get("approval");
-                    require(((List<?>)policy.getOrDefault("allow",List.of())).contains(ref));
-                    require(string(policy,"target").length()<=256);
-                }
-                node.put("ref",ref);
-            }
             case "AGENT" -> {
                 keys(raw, "id", "type", "ref", "input");
-                require(key.equals("text") || matcher.group(1).endsWith(".artifactId") && !adapters.isEmpty());
+                require(key.equals("text"));
                 node.put("ref", agent(raw));
             }
             case "CONDITION" -> {

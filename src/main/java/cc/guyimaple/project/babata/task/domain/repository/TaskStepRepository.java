@@ -15,16 +15,10 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
     /**
      * 全局领取一个已到期的 Agent 步骤，同时锁定对应运行。
      * 派生查询无法在跳过锁行的同时用数据库时间递增令牌并返回完整实体。
-     * 已持有调度门锁，使用同一快照核对全局、用户、模型和任务的活跃数量。
+     * 只检查任务自身的并行上限，避免重启后与尚未到期的租约重叠。
      */
     @Query(value = """
-            WITH active AS MATERIALIZED (
-                SELECT s.owner_id, r.task_id, COALESCE(s.input #>> '{model,modelConnectorId}',
-                        r.version_snapshot #>> '{model,modelConnectorId}') AS model
-                FROM task_step s JOIN task_run r ON r.id = s.run_id
-                WHERE s.status IN ('RUNNING','CANCEL_REQUESTED')
-                  AND s.lease_until > statement_timestamp()
-            ), picked AS (
+            WITH picked AS (
                 SELECT s.id FROM task_step s
                 JOIN task_run r ON r.id = s.run_id AND r.owner_id = s.owner_id
                 WHERE (s.logical_step_id = 'main' OR r.graph_ready IS NOT NULL)
@@ -37,11 +31,9 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                       AND (r.version_snapshot->'dynamic' IS NULL OR f.logical_step_id !~ '^v[1-4]_work_'))
                   AND NOT EXISTS (SELECT 1 FROM task_step w WHERE w.run_id=r.id AND w.status='WAITING_EVENT'
                       AND w.reason IN ('RECONCILE','AUTHORIZATION_CHANGED','BUDGET_EXHAUSTED'))
-                  AND (SELECT count(*) FROM active) < :globalLimit
-                  AND (SELECT count(*) FROM active a WHERE a.owner_id = s.owner_id) < :ownerLimit
-                  AND (SELECT count(*) FROM active a WHERE a.model = (COALESCE(s.input #>> '{model,modelConnectorId}',
-                        r.version_snapshot #>> '{model,modelConnectorId}'))) < :modelLimit
-                  AND (SELECT count(*) FROM active a WHERE a.task_id = r.task_id)
+                  AND (SELECT count(*) FROM task_step a JOIN task_run t ON t.id = a.run_id
+                       WHERE t.task_id = r.task_id AND a.status IN ('RUNNING','CANCEL_REQUESTED')
+                         AND a.lease_until > statement_timestamp())
                       < COALESCE((r.version_snapshot ->> 'maxParallel')::integer, 1)
                   AND NOT EXISTS (SELECT 1 FROM step_dependency d JOIN task_step p ON p.id=d.predecessor_id
                                   WHERE d.step_id=s.id AND p.status <> 'SUCCEEDED')
@@ -54,9 +46,7 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                 version = version + 1, update_at = clock_timestamp()
             FROM picked WHERE s.id = picked.id RETURNING s.*
             """, nativeQuery = true)
-    Optional<TaskStepEntity> claim(@Param("worker") String worker, @Param("seconds") int seconds,
-                                   @Param("globalLimit") int globalLimit, @Param("ownerLimit") int ownerLimit,
-                                   @Param("modelLimit") int modelLimit);
+    Optional<TaskStepEntity> claim(@Param("worker") String worker, @Param("seconds") int seconds);
 
     /** 跨账户扫描到期等待、失租与超时步骤，必须按数据库时钟同时跳过锁定的运行与步骤。 */
     @Query(value = """
@@ -117,17 +107,8 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
     /** 在账户内按运行查询执行步骤、租约与输入输出。 */
     List<TaskStepEntity> findByOwnerIdAndRunIdOrderById(Long ownerId, Long runId);
 
-    /** 按账户确认创作资产对应的原始步骤。 */
+    /** 按账户确认任务进度附件对应的原始步骤。 */
     Optional<TaskStepEntity> findByOwnerIdAndId(Long ownerId, Long id);
-
-    /** 派生查询无法同时跳过被其他实例锁定的运行和步骤，按到期时间领取一条创作回执。 */
-    @Query(value = """
-            SELECT s.* FROM task_run r JOIN task_step s ON s.run_id=r.id AND s.owner_id=r.owner_id
-            WHERE s.status='WAITING_EVENT' AND s.executor_ref IN (:refs) AND s.due_at<=statement_timestamp()
-              AND r.state IN ('RUNNING','WAITING_EVENT')
-            ORDER BY s.due_at,s.id LIMIT 1 FOR UPDATE OF r,s SKIP LOCKED
-            """, nativeQuery = true)
-    Optional<TaskStepEntity> nextRender(@Param("refs") java.util.Set<String> refs);
 
     /** 批量锁定同一授权的运行关联记录，按主键排序。 */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)

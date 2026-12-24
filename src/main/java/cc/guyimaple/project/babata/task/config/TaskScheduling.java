@@ -1,7 +1,6 @@
 package cc.guyimaple.project.babata.task.config;
 
 import cc.guyimaple.project.babata.task.domain.StepExecutor;
-import cc.guyimaple.project.babata.task.domain.dto.SchedulerLimits;
 import cc.guyimaple.project.babata.task.runtime.StepWorker;
 import cc.guyimaple.project.babata.task.runtime.TaskPoller;
 import cc.guyimaple.project.babata.task.service.StepLeaseService;
@@ -13,7 +12,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/** 装配每个应用实例独立的持久任务轮询器和事务服务。 */
+/** 装配单实例持久任务轮询器和事务服务。 */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 class TaskScheduling {
@@ -28,12 +27,6 @@ class TaskScheduling {
     @Bean
     Clock taskClock() {
         return Clock.systemUTC();
-    }
-
-    @Bean
-    SchedulerLimits limits(TaskProperties tasks) {
-        return new SchedulerLimits(tasks.getGlobalLimit(), tasks.getOwnerLimit(),
-                tasks.getModelLimit(), tasks.getMaxAttempts());
     }
 
     @Bean

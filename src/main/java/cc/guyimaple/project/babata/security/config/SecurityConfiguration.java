@@ -14,7 +14,6 @@ import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
-import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Instant;
 
@@ -49,8 +48,8 @@ public class SecurityConfiguration {
     }
 
     @Bean
-    OwnerContext ownerContext(AccountRepository accounts, PlatformTransactionManager manager) {
-        return new OwnerContextImpl(accounts, manager);
+    OwnerContext ownerContext(AccountRepository accounts) {
+        return new OwnerContextImpl(accounts);
     }
 
     @Bean

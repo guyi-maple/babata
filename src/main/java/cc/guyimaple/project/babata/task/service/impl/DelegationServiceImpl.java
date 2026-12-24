@@ -381,8 +381,6 @@ public class DelegationServiceImpl implements DelegationService {
             return new ManagementReply(summary + " · 下次执行 " + current.getOrDefault("nextFireAt","无")
                     + "\n" + changes + "\n" + history + report(task, recent), null);
         }
-        if (Boolean.TRUE.equals(task.getPolicySnapshot().get("retired")))
-            return new ManagementReply("该来源已下线，只能查看历史记录。",null);
         var binding = "";
         if ("REBIND".equals(command.operation())) {
             var published = plans.latest(id);
@@ -505,8 +503,7 @@ public class DelegationServiceImpl implements DelegationService {
     private Map<String,Object> review(cc.guyimaple.project.babata.task.domain.entity.TaskEntity task,
                                       Map<String,Object> patch, String mode) {
         var policy = task.getPolicySnapshot();
-        if (!Set.of("KEEP","RESET").contains(mode) || !Set.of(TaskState.ACTIVE,TaskState.PAUSED).contains(task.getState())
-                || Boolean.TRUE.equals(policy.get("retired"))) throw new TaskConflict();
+        if (!Set.of("KEEP","RESET").contains(mode) || !Set.of(TaskState.ACTIVE,TaskState.PAUSED).contains(task.getState())) throw new TaskConflict();
         if (policy.get("boundVersion") instanceof String ref) {
             plans.validateText(versions.findByOwnerIdAndId(task.getOwnerId(), Long.valueOf(ref)).orElseThrow().getBody());
         } else if (!policy.containsKey("publication") || !policy.get("publication").equals(Long.toString(
@@ -530,7 +527,7 @@ public class DelegationServiceImpl implements DelegationService {
         if (history.isEmpty()) return result + " · 尚无运行";
         // 不向会话暴露凭据、未确认的中间输出或审批参数。
         var ids = history.stream().map(r -> Long.valueOf((String) r.get("runId"))).toList();
-        var pending = waits.findByOwnerIdAndRunIdInAndPhaseIn(owner,ids,List.of("PENDING","RECONCILE","ACCEPTED","CANCELLED_PENDING")).stream()
+        var pending = waits.findByOwnerIdAndRunIdInAndPhaseIn(owner,ids,List.of("PENDING")).stream()
                 .map(w -> w.getPhase() + " #" + w.getId() + " 运行 " + w.getRunId()).toList();
         var latest = tasks.status(ids.getFirst());
         var completed = history.stream().filter(r -> ExecutionState.SUCCEEDED.equals(r.get("state")))
@@ -538,7 +535,7 @@ public class DelegationServiceImpl implements DelegationService {
         var delivered = completed.filter(run -> !run.equals(ids.getFirst())).map(tasks::status).orElse(latest);
         var steps = tasks.steps(ids.getFirst()).stream()
                 .map(s -> s.logicalStepId() + " " + s.state() + " " + Objects.toString(s.reason(),"")).toList();
-        return result + "\n步骤及阻塞 " + steps + " · 待审批或对账 " + pending + " · 用量 " + latest.usedTokens()
+        return result + "\n步骤及阻塞 " + steps + " · 待审批 " + pending + " · 用量 " + latest.usedTokens()
                 + " · 审计 /api/v1/runs/" + latest.runId() + "/audit · 结果 " + delivered.runId()
                 + " " + Objects.toString(delivered.text(),"暂无确认文本");
     }

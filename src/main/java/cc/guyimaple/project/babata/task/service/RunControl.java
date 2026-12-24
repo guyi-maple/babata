@@ -16,7 +16,7 @@ public interface RunControl {
     /** 绑定原摘要和版本后做出单次审批决定。 */
     void decide(long id, long version, String hash, boolean approved);
 
-    /** 按账户校验运行后返回审批和实际调用轨迹。 */
+    /** 按账户校验运行后返回审批原文和状态历史。 */
     Map<String, Object> audit(long run);
 
     /** 在请求线程验证身份，为后续异步回放固定账户和运行。 */

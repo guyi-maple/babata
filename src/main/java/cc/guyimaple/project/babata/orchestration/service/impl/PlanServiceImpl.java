@@ -16,7 +16,6 @@ import cc.guyimaple.project.babata.common.exception.TaskConflict;
 import cc.guyimaple.project.babata.common.pagination.OffsetPage;
 import cc.guyimaple.project.babata.orchestration.planner.DynamicPlan;
 import cc.guyimaple.project.babata.orchestration.planner.OrchestrationProvider;
-import cc.guyimaple.project.babata.orchestration.planner.PlanAdapter;
 import cc.guyimaple.project.babata.orchestration.planner.PlanBindings;
 import cc.guyimaple.project.babata.orchestration.planner.PlanCompiler;
 import cc.guyimaple.project.babata.orchestration.planner.TeamGraph;
@@ -56,7 +55,6 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     private final cc.guyimaple.project.babata.capability.service.CapabilitySearch catalog;
     private final GatewayPublicationRepository publications;
     private final cc.guyimaple.project.babata.task.service.TaskRevisions revisionLog;
-    private final List<PlanAdapter> adapters;
     private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final OwnerContext owners;
     private final PlanDefinitionRepository definitions;
@@ -152,12 +150,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         row.setDefinitionId(id);
         row.setBody(def.getBody());
         row.setRevision(def.getPublished() + 1);
-        boolean team = "teams".equals(kind);
-        var scopes = nodes.stream().filter(node -> node.containsKey("scope"))
-                .map(node -> (String)node.get("scope")).distinct().toList();
-        if (scopes.size()>1) throw new IllegalArgumentException();
-        if (team || !scopes.isEmpty()) row.setGrantId(capabilities.registerPlan(id,row.getRevision(),
-                team ? "team.invoke" : scopes.getFirst()));
+        if ("teams".equals(kind)) row.setGrantId(capabilities.registerTeam(id, row.getRevision()));
         versions.save(row);
         def.setPublished(row.getRevision());
         definitions.flush();
@@ -258,12 +251,8 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
                 (String) task.getPolicySnapshot().get("modelRevisionId"));
         checkInput(plan,input);
         var policy = new HashMap<>(object(executable.get("policy")));
-        policy.put("mode", "SYNC");
         if (plan.stream().anyMatch(node -> node.containsKey("contract")) || !policy.containsKey("allow"))
             policy.put("textOnly",true);
-        policy.put("definitionId", Long.toString(id));
-        policy.put("revision", version.getRevision());
-        if (version.getGrantId() != null) policy.put("grantId", version.getGrantId().toString());
         var run = new TaskRunEntity();
         run.setOwnerId(owner);
         run.setTaskId(task.getId());
@@ -294,11 +283,11 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         run.setVersionSnapshot(snapshot);
         runs.save(run);
         var calls = new ArrayList<PlanCall>();
-        if (team) calls.add(new PlanCall(version.getGrantId(),"team.invoke",id,version.getRevision(),"team:"+run.getId()));
+        if (team) calls.add(new PlanCall(version.getGrantId(), id,version.getRevision(),"team:"+run.getId()));
         for (var node : plan) {
             if (node.containsKey("grant")) {
                 long child = Long.parseLong(node.get("ref").toString().split("[:@]")[1]);
-                calls.add(new PlanCall(Long.parseLong((String)node.get("grant")),"team.invoke",child,
+                calls.add(new PlanCall(Long.parseLong((String)node.get("grant")), child,
                         (int)node.get("revision"),"team:"+run.getId()+":"+node.get("id")));
             }
         }
@@ -346,9 +335,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
             throw new IllegalArgumentException();
         if ("teams".equals(kind) && allow.stream().anyMatch(ref -> !(ref instanceof String name && BuiltinTool.isDefault(name))))
             throw new AccessDeniedException("Read-only delegation");
-        var contracts = adapters.stream().flatMap(a -> a.contracts().entrySet().stream())
-                .collect(Collectors.toMap(Map.Entry::getKey,Map.Entry::getValue));
-        var plan = "teams".equals(kind) ? team(owner,root,body,text) : PlanCompiler.compile(body,false,text,contracts);
+        var plan = "teams".equals(kind) ? team(owner,root,body,text) : PlanCompiler.compile(body, false, text);
         bind(owner,plan,body);
         // 每一层去重后批量读取，所有节点共享同一份版本和模型查询结果。
         var refs = plan.stream().filter(n -> "AGENT".equals(n.get("type")))
@@ -435,7 +422,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var policy = object(body.get("policy"));
         if (body.containsKey("planner")) limit(policy,"maxCalls",64,64);
         if (body.containsKey("entry") && policy.containsKey("maxCalls")
-                && plan.stream().filter(n -> Set.of("AGENT","CALL","TOOL").contains(n.get("type"))).count()
+                && plan.stream().filter(n -> Set.of("AGENT","CALL").contains(n.get("type"))).count()
                 > limit(policy,"maxCalls",20,64)) throw new IllegalArgumentException();
         if (calls.isEmpty()) return;
         var counts = calls.stream().collect(Collectors.groupingBy(n -> (String)n.get("ref"),
@@ -450,7 +437,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
             // 默认工具仍固定账户、版本和输入契约，调用上限由计划预算控制。
             if (c!=null && "DEFAULT".equals(c.publication()) && "AVAILABLE".equals(c.status())) {
                 node.put("contract",JSON.convertValue(c,Map.class));
-                node.put("publication",Long.toString(grant==null ? 0 : grant.getRevision()));
+                node.put("publication","0");
                 node.put("quota",limit(policy,"maxCalls",64,64));
                 continue;
             }

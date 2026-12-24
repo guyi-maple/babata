@@ -14,7 +14,4 @@ public interface CapabilityRepository extends JpaRepository<CapabilityEntity, Lo
 
     /** 批量读取账户的同版本内置工具，避免逐个查询。 */
     List<CapabilityEntity> findByOwnerIdAndVersionNoAndCodeIn(Long ownerId, int version, List<String> codes);
-
-    /** 按账户、能力代码和版本定位能力。 */
-    Optional<CapabilityEntity> findByOwnerIdAndCodeAndVersionNo(Long ownerId, String code, int version);
 }

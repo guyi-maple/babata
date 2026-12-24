@@ -31,39 +31,6 @@ paths:
                       acceptance: {type: array, items: {type: string}}
                       missing: {type: array, items: {type: string}}
         '404': {description: 提案不存在或不属于当前账户}
-  /steps/{step}/attachments/{part}:
-    get:
-      summary: 在已配置文件目录的部署中下载本人成功步骤的附件
-      parameters:
-        - {name: step, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {name: part, in: path, required: true, schema: {type: string, enum: [asset, qa]}}
-      responses:
-        '200':
-          description: 私有附件，禁止缓存。保留历史下载地址兼容旧客户端。
-          content:
-            '*/*':
-              schema: {type: string, format: binary}
-        '404': {description: 未启用、不存在或无权访问}
-  /tasks/{id}/archive:
-    get:
-      summary: 按原始记录编号读取本人历史证据
-      parameters:
-        - {$ref: '#/components/parameters/Id'}
-        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
-        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
-      responses:
-        '200':
-          description: 只读记录
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id: {$ref: '#/components/schemas/Id'}
-                    data: {type: object}
-        '404': {description: 未找到本人任务}
   /configurations:
     get:
       summary: 返回本人每项配置的当前修订、草稿、发布内容和绑定
@@ -415,7 +382,7 @@ paths:
         '200': {description: 任务列表，下一页偏移见 X-Next-Cursor}
     post:
       operationId: createManualTask
-      summary: 创建已启用的手动任务，绑定当前账户的 Agent 连接器或兼容旧版 Agent ID
+      summary: 创建已启用的手动任务，绑定当前账户的 Agent 连接器
       requestBody:
         required: true
         content:
@@ -430,7 +397,7 @@ paths:
                 options:
                   type: object
                   additionalProperties: false
-                  description: cron 需要 IANA 时区，waitType 需要 correlation，等待和写入目标互斥
+                  description: cron 需要 IANA 时区，waitType 需要 correlation，等待和人工审批目标互斥
                   properties:
                     modelConnectorId: {$ref: '#/components/schemas/Id'}
                     acpModelId: {type: string, maxLength: 256}
@@ -440,6 +407,7 @@ paths:
                     reentry: {type: string, enum: [SKIP, ALLOW], default: SKIP}
                     waitType: {type: string, enum: [USER_INPUT, TASK_COMPLETED]}
                     correlation: {type: string, maxLength: 128}
+                    target: {type: string, maxLength: 256, description: 执行前的人工审批目标}
                 tokenBudget:
                   type: integer
                   minimum: 1
@@ -541,7 +509,7 @@ paths:
                   kind: {type: string, enum: [agent, workflows, teams]}
                   agentVersionId: {type: string, nullable: true}
                   planVersion: {type: integer, format: int64}
-                  write: {type: boolean, description: 计划包含外部写入}
+                  write: {type: boolean, description: 运行需要人工审批}
                   retryable: {type: boolean, description: 当前运行是否符合人工重试类型与状态限制}
                   tokenBudget: {type: integer, format: int64, nullable: true, description: null 表示未设置运行总额度}
                   reservedTokens: {type: integer, format: int64, description: 等待结算或提供方未报告用量的预留}
@@ -580,17 +548,6 @@ paths:
                     attemptNo: {type: integer, minimum: 0}
                     retryAt: {type: string, format: date-time, nullable: true}
                     reason: {type: string, nullable: true, description: 脱敏错误码或等待原因}
-                    attachments:
-                      type: array
-                      description: 仅由已验证的步骤回执生成。历史附件可能没有大小或媒体类型。
-                      items:
-                        type: object
-                        required: [part]
-                        properties:
-                          part: {type: string, enum: [asset, qa]}
-                          mediaType: {type: string, nullable: true}
-                          bytes: {type: integer, format: int64, minimum: 0, nullable: true}
-                          sha256: {type: string, nullable: true}
                     partialText: {type: string, nullable: true, description: 未确认文本，最多 32000 个 Java 字符}
                     text: {type: string, nullable: true, description: 已确认的最终结果}
         '400': {description: 运行标识无效}
@@ -746,11 +703,11 @@ paths:
               schema: {type: string}
   /runs/{id}/audit:
     get:
-      summary: 核对写入原文、审批与调用结果
+      summary: 核对审批原文与决定
       parameters:
         - {$ref: '#/components/parameters/Id'}
       responses:
-        '200': {description: 包含目标、正文、决策、调用次数和回执}
+        '200': {description: 包含目标、正文、摘要、决策和审批历史}
   /signals:
     post:
       summary: 登记一次用户输入信号
@@ -987,11 +944,11 @@ components:
             required: [id, type]
             properties:
               id: {type: string}
-              type: {type: string, enum: [CALL, TOOL, AGENT, APPROVAL, WAIT_EVENT, CONDITION, PARALLEL, JOIN]}
+              type: {type: string, enum: [CALL, AGENT, APPROVAL, WAIT_EVENT, CONDITION, PARALLEL, JOIN]}
               ref: {type: string}
               input:
                 type: object
-                description: CALL 的字段支持 JSON 常量、${input.name}、${steps.id.output} 或 ${steps.id.output.field}。其他节点使用字符串路径。
+                description: CALL 的字段支持 JSON 常量、${input.name}、${steps.id.output} 或 ${steps.id.output.field}。APPROVAL 作为终点，通过 input.draft 引用待确认内容。
                 additionalProperties: true
               equals: {type: string}
         edges:
@@ -1002,7 +959,7 @@ components:
             properties:
               from: {type: string}
               to: {type: string}
-              when: {type: string, enum: ['true', 'false', approved]}
+              when: {type: string, enum: ['true', 'false']}
         members:
           type: array
           maxItems: 16

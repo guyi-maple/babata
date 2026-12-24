@@ -11,7 +11,6 @@ public final class ModelSnapshot {
 
     /** 生成不含密钥的固定模型参数。 */
     public static Map<String, Object> of(ModelConnectorEntity model, ModelRevisionEntity revision) {
-        // 并发限制按实例聚合，同一实例的多个修订共用配额。
         var policy = new HashMap<String, Object>();
         policy.put("modelConnectorId", model.getId().toString());
         policy.put("modelRevisionId", revision.getId().toString());

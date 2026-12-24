@@ -2,7 +2,7 @@ import { EventSourceParserStream } from 'eventsource-parser/stream'
 
 export const terminal = (state?: string) => ['FAILED', 'SUCCEEDED', 'CANCELLED'].includes(state || '')
 export const labels: Record<string, string> = {
-  REVIEW: '待人工复核', DEVICE: '等待设备', SENT: '已投递', ACKED: '设备已接收', TAKEOVER: '请在电脑上接管', UNKNOWN_EFFECT: '等待核对回执',
+  REVIEW: '人工复核', DEVICE: '等待设备', SENT: '已投递', ACKED: '设备已接收', TAKEOVER: '请在电脑上接管', UNKNOWN_EFFECT: '等待核对回执',
   UNCONFIRMED: '结果未确认', DRAFT: '草稿', SKIPPED: '已跳过', ONLINE: '在线', OFFLINE: '离线', REVOKED: '已撤销',
   ACTIVE: '已启用', PAUSED: '已暂停', QUEUED: '排队中', RUNNING: '运行中', FAILED: '失败',
   SUCCEEDED: '已完成', WAITING_USER: '等待审批', WAITING_EVENT: '等待事件', RETRY_WAIT: '等待重试',
@@ -10,8 +10,8 @@ export const labels: Record<string, string> = {
   PENDING: '待审批', APPROVED: '已批准', REJECTED: '已拒绝', CONFIRMED: '已确认', DENIED: '授权失效',
   EXPIRED: '已过期', ACCEPTED: '已受理', RECONCILE: '等待对账', SUBSCRIBED: '已订阅事件',
   BUDGET_EXHAUSTED: 'Token 预算不足', DEADLINE_EXCEEDED: '超过截止时间', PLAN_STOPPED: '计划已停止',
-  APPROVAL_REQUIRED: '需要审批', NETWORK: '网络异常', TIMEOUT: '请求超时', THROTTLED: '请求受限',
-  AGENT: 'Agent', TOOL: '工具', APPROVAL: '审批', WAIT_EVENT: '等待事件', CONDITION: '条件',
+  NETWORK: '网络异常', TIMEOUT: '请求超时', THROTTLED: '请求受限',
+  AGENT: 'Agent', CALL: '能力调用', APPROVAL: '审批', WAIT_EVENT: '等待事件', CONDITION: '条件',
   PARALLEL: '并行', JOIN: '汇合', AGENT_FAILED: 'Agent 执行失败', EXECUTION_FAILED: '执行失败',
 }
 export type Update = { sequence: number; state: string; snapshot: boolean }

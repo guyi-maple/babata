@@ -3,7 +3,6 @@ package cc.guyimaple.project.application;
 import cc.guyimaple.project.babata.common.config.WorkerProperties;
 import cc.guyimaple.project.babata.device.config.DeviceProperties;
 import cc.guyimaple.project.babata.model.config.ModelProperties;
-import cc.guyimaple.project.babata.orchestration.config.CreativeProperties;
 import cc.guyimaple.project.babata.task.config.TaskProperties;
 import java.util.Map;
 import java.util.Set;
@@ -19,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConfigurationBindingTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(ConfigurationBindingTest.class, TaskProperties.class, DeviceProperties.class,
-                    CreativeProperties.class, ModelProperties.class, WorkerProperties.class)
+                    ModelProperties.class, WorkerProperties.class)
             .withInitializer(context -> context.getEnvironment().getPropertySources().remove("systemEnvironment"));
 
     @Test
@@ -27,9 +26,6 @@ class ConfigurationBindingTest {
         runner.run(context -> {
             var tasks = context.getBean(TaskProperties.class);
             assertTrue(tasks.isEnabled());
-            assertEquals(5, tasks.getGlobalLimit());
-            assertEquals(3, tasks.getOwnerLimit());
-            assertEquals(2, tasks.getModelLimit());
             assertEquals(3, tasks.getMaxAttempts());
             assertEquals(60, tasks.getLeaseSeconds());
             assertEquals(1000, tasks.getPollMs());
@@ -37,9 +33,18 @@ class ConfigurationBindingTest {
             assertEquals(15, devices.getHeartbeat());
             assertEquals(45, devices.getOffline());
             assertEquals(1000, devices.getPollMs());
-            assertEquals("", context.getBean(CreativeProperties.class).getDirectory());
             assertEquals(0, context.getBean(WorkerProperties.class).getId());
         });
+    }
+
+    @Test
+    void validatesAttemptLimit() {
+        runner.withPropertyValues("babata.tasks.max-attempts=20")
+                .run(context -> assertEquals(20, context.getBean(TaskProperties.class).getMaxAttempts()));
+        for (int invalid : new int[]{0, 21}) {
+            runner.withPropertyValues("babata.tasks.max-attempts=" + invalid)
+                    .run(context -> assertNotNull(context.getStartupFailure()));
+        }
     }
 
     @Test

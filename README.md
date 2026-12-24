@@ -16,13 +16,13 @@
 java -jar target/babata-1.0-SNAPSHOT.jar
 ```
 
-唯一启动入口为 `Application`。会话、委派、任务调度与设备网关运行在同一进程内。会话直接调用 `DelegationService`，使用当前登录账户创建和查询提案。交互运行和短期幂等缓存保存在进程内，多实例部署时需将同一交互运行的取消、重试请求路由到原实例。
+仅支持单实例私有化部署，唯一启动入口为 `Application`。会话、委派、任务调度与设备网关运行在同一进程内。会话直接调用 `DelegationService`，使用当前登录账户创建和查询提案。交互运行和短期幂等缓存保存在进程内。
 
 ## 数据库初始化
 
 以 PostgreSQL 17 空库启动应用。Liquibase 按[迁移清单](src/main/resources/db/changelog/db.changelog-master.yaml)建立基线，依次应用配置、任务归档、资源登记、探测和调用迁移。重复启动保留已有数据。
 
-数据库以 `001-baseline` 为新起点，原 001–033 的库不能直接升级。请为新部署使用空库，勿只清除 Liquibase 历史。若需要保留旧数据，按 [存量迁移说明](docs/g7-cutover.md) 在隔离副本按账户导入只读任务历史。切换前可用独立数据库验证，回退时恢复匹配版本的服务和数据库。初始化脚本不含清库操作。
+数据库使用单一 Liquibase 基线 `001-baseline`。本版仅支持空库初始化，不提供旧库升级。切换前停止旧服务，使用新数据库启动应用，再重新配置账户、连接器和任务。不要只清除 Liquibase 历史。需要回退时使用原数据库和匹配的应用版本。
 
 运行 `mvn clean verify` 验证空库建表、重复启动、实体映射及调度行为，再运行 `python3 scripts/check-core-package.py` 检查构建产物。后续变更从新基线追加，避免改动已使用的变更集。
 
@@ -68,13 +68,13 @@ pnpm dev
 - 从 Babata 对话或「任务中心 → 配置提案」核对已发布内容与草稿。先查看影响和隔离试运行，再决定是否发布。发布会停用旧绑定，新版本需要另行授权执行绑定。
 - 在任一 Babata 会话按任务编号提出修订，核对原要求、生效范围和待补项。在任务详情选择「在新对话中管理」可预填任务编号，由用户编辑后发送。在任务中心按编号或目标查找任务，查看规格、历史、进度和最近十条回执。运行详情提供审批、调用与交付入口。
 - 「任务中心 → 按能力执行」按本人目录搜索版本。默认工具可直接预览，其他能力首次发布可显式授予一次额度。输入按 Schema 生成，复杂字段填写 JSON。预览后核对目标、风险、权限、参数和截止时间，再确认本次调用。记下调用编号，后续可在同一入口查回执。仅收到受理编号时不要重复提交。
-- 结果按字段或表格展示，未知格式保留为文本。只有绝对 HTTPS 链接可主动打开。附件通过固定的同源接口下载，提供大小或 SHA-256 时会核验后保存。部署时先升级任务服务再更新工作台。回退时先恢复旧工作台，再回退服务。保留旧文件下载接口和 v1 草稿，无需变更数据库。
+- 结果按字段或表格展示，未知格式保留为文本。只有绝对 HTTPS 链接可主动打开。任务进度附件通过固定的同源接口下载，提供大小或 SHA-256 时会核验后保存。部署时先升级任务服务再更新工作台。回退时先恢复旧工作台，再回退服务。
 - 在 `web-studio` 运行 `npm run build` 和 `npm run test:workbench`。最后一项需要本机有 Playwright Chromium，使用独立临时构建、模拟身份和接口。
 
 ### 任务与审批工作台
 
 - 在「任务中心 → 对话创建任务」向 Babata 描述目标。主助手会澄清需求、生成任务提案，确认后由后台执行。需要指定单个 Agent 时也可以选择「新建任务」。定时任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、已用与预留 Token、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
-- 审批中心按运行展示已登记的目标、摘要和状态。原有模拟写入入口仅用于集成测试。
+- 审批中心按运行展示已登记的目标、摘要和状态。确认仅对本次运行有效，不触发模拟发布。
 - 当前标签页按登录主体记住任务或运行标识和 SSE 序号，刷新、重登或断线后从服务器恢复。会话存储不保存令牌、输入正文或审批内容。通过编排接口创建的运行也可在任务中心查看。
 
 ### 隔离浏览器验收
@@ -198,7 +198,6 @@ mvn test -Dtest=StudioE2eIT
 - 创建时使用 `requirements`。约束和交付按字段合并，用 null 删除字段。验收数组和停止条件整组替换，空停止对象解除上限。累计次数含已启动的失败和取消轮次，达到上限后任务自动完成，最后一轮继续交付。文本要求交给文本执行器，结构化能力保留原授权输入，交付描述不会创建外发权限。
 - 修订仅影响未来运行，原有外部写入授权失效。KEEP 沿用当前进度，RESET 切换任务游标世代，不删除回执。修改对象键语义时另行确认新命名空间的授权。旧请求只按原空间和原键对账。
 - 内部适配器可通过 `TaskProgress.settleAsset` 登记来源步骤、SHA-256 和最多 1 MiB 的内容。用 `GET /api/v1/tasks/{id}/progress/asset?namespace=default&key=业务键` 下载。确认满 30 天后可用同参数向 `/progress/result` 发 DELETE 清理内容和引用，保留审计摘要和去重凭证。
-- 升级复用基线 JSONB 和业务键，无 DDL。回退前暂停带新规格的活动任务，备份任务、进度和回执，等待在途运行并核对未决操作。回退时使用完整应用包。旧版不能识别停止上限、命名空间或新游标，保持这些任务暂停，禁止用旧版重新派发。
 
 ## 按需配置与授权
 
@@ -232,8 +231,6 @@ mvn test -Dtest=StudioE2eIT
 {"kind":"SKILL","name":"引用格式","operation":"AUTHORIZE","expected":1,"permit":"PUBLISH"}
 ```
 
-**升级和回退**　备份数据库并升级应用。Liquibase 在基线后追加 [002-configuration.sql](src/main/resources/db/changelog/changes/002-configuration.sql)，新增配置事件表和连接器来源、退役标志。回退前停止配置写入与派发，核对新建实例、撤权记录和在途运行，保留新库备份。旧版不识别退役标志，应恢复升级前数据库与匹配服务，在恢复派发前重新核对并落实升级后发生的撤权。勿单独删除变更记录。
-
 ## 指定电脑
 
 **工程委派**　桌面 Worker 需选装 `-tags engineering`，再按[设备接入指南](docs/device/README.md#codex-单文件工程委派)配置工具和本地许可，再让 Babata 将指定文件的修改和验收交给指定电脑。提案显示设备名、编号、工具和连接器。确认后仅投递一次，Codex 提供候选文件，本机验收通过后才替换。通用 ACP 不能由能力名推断写权限。无本地许可时 Codex 只分析，断线使用原设备的 `-reconcile` 核对。
@@ -245,7 +242,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 - 普通问答、配置建议、澄清与未确认提案均不创建活动任务。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
 - `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。即时任务只提交一次，重复触发只允许只读能力。支持 MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名），仅显式发布的能力按实际投递扣减额度。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
 - 已发布团队与工作流支持单次提案，沿用各自的节点权限和审批。文本助手仍支持顺序组合，设备操作须明确目标，平台确认不能替代设备本机许可。
-- 对话可以按名称或编号查询与变更任务。旧来源的历史记录通过 `GET /api/v1/tasks/{id}/archive` 只读查询。见[切换、验收与回退](docs/g7-cutover.md)。
+- 对话可以按名称或编号查询与变更任务。
 
 ## 持久任务与运行控制
 
@@ -265,7 +262,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 ### 后台执行
 
-每个实例串行处理单步 Agent 任务。默认每轮结束后等待 1000 毫秒（`babata.tasks.poll-ms`），租期 60 秒（`babata.tasks.lease-seconds`），每隔租期的三分之一续租。多实例共享 PostgreSQL，按优先级降序、到期时间和步骤 ID 升序领取，跳过已锁定的行。启动不依赖浏览器连接或用户令牌。模型策略或提供方版本变化时，执行会失败。
+后台轮询器串行处理单步 Agent 任务。默认每轮结束后等待 1000 毫秒（`babata.tasks.poll-ms`），租期 60 秒（`babata.tasks.lease-seconds`），每隔租期的三分之一续租。从 PostgreSQL 按优先级降序、到期时间和步骤 ID 升序领取，跳过已锁定的行。启动不依赖浏览器连接或用户令牌。模型策略或提供方版本变化时，执行会失败。
 
 领取事务提交后才调用 AgentRuntime。成功后可用 statusUrl 查询最终文本，步骤记录包含模型报告的 Token 用量。失败时仅记录脱敏原因。轮询期间可观察到 QUEUED、RUNNING 和终态，较快的任务可能直接返回终态。
 
@@ -275,19 +272,16 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 - 网络错误、超时、限流默认最多尝试 3 次（含首次）。退避上限从 1 秒开始逐次翻倍，最高 60 秒，实际等待时间在上限的 50% 到 100% 之间随机选取。重试保留原截止时间和余额。权限、配置、预算错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
 - 执行中取消由 Worker 定期检查并中断模型流。取消或失败后，可在步骤的 `partialText` 查看最近保存的未确认文本，最多 32000 个 Java 字符。运行的 `text` 只包含已确认结果。
-- 新建手动或定时任务时，留空「每次运行 Token 上限」或省略 `tokenBudget` 即不限额，运行详情返回 `tokenBudget: null`。需要限制时传入 1 到 131072 的整数。旧任务已保存的预算保持不变，旧版未记录 131072 是手动填写还是自动填入。每轮请求以消息 UTF-8 长度、消息开销和生成上限预估用量。未指定模型输出上限时仅用 4096 估算，不向模型发送此上限。模型本身的上下文、输出限制与任务截止时间仍然生效。提供方报告的实际用量计入 `usedTokens`，没有报告的请求保留在 `reservedTokens`。这是调用前的估算，无法保证上游最终账单不超过估算。
-- 以下参数对共享同一数据库的实例应保持一致。并发按有效租约计算。手动启动禁止重入，定时触发可显式允许多个运行排队。
+- 新建手动或定时任务时，留空「每次运行 Token 上限」或省略 `tokenBudget` 即不限额，运行详情返回 `tokenBudget: null`。需要限制时传入 1 到 131072 的整数。每轮请求以消息 UTF-8 长度、消息开销和生成上限预估用量。未指定模型输出上限时仅用 4096 估算，不向模型发送此上限。模型本身的上下文、输出限制与任务截止时间仍然生效。提供方报告的实际用量计入 `usedTokens`，没有报告的请求保留在 `reservedTokens`。这是调用前的估算，无法保证上游最终账单不超过估算。
+- 仅按任务自身的 maxParallel 限制有效租约数。手动启动禁止重入，定时触发可显式允许多个运行排队。
 
 |参数|默认值|含义|
 |---|---:|---|
-|`babata.tasks.global-limit`|5|集群活跃步骤数|
-|`babata.tasks.owner-limit`|3|单账户活跃步骤数|
-|`babata.tasks.model-limit`|2|单模型连接器活跃步骤数|
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
 
 ### 工作流与团队
 
-日常任务通过[对话自动编排](#按目标自动编排)。服务端保留版本管理和执行接口，接受 `schemaVersion: 1` 的计划。升级前请先处理旧版 v2 在途任务和待审批操作。历史数据保留供查询，旧版执行器下线后不会继续派发。
+日常任务通过[对话自动编排](#按目标自动编排)。服务端接受 `schemaVersion: 1` 的计划。
 
 以下[编排接口](docs/run-control.openapi.yaml)均使用 `/api/v1` 前缀。
 
@@ -297,9 +291,9 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 4. GET `/tasks/{taskId}/runs?limit=20&cursor=0` 分页读取当前账户的运行历史，按创建时间倒序返回。GET `/runs/{runId}/tree` 查看固定计划、各节点父节点、状态与尝试数。步骤和取消沿用任务接口。图中只重试可恢复的失败分支，禁止整图人工重试。
 
 - 工作流和团队的 `policy.tokenBudget` 指定所有分支共享的 Token 预算，省略时不限额，显式设置时范围为 1 到 131072。分支最终失败后停止派发，保留已完成的输出。
-- `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。审批与最终发布必须使用完全相同的 draft 路径。
+- `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。人工复核使用末尾的 `APPROVAL` 节点，通过 `input.draft` 引用待确认内容，并在 `policy.target` 指定审批目标。批准后交付已确认的文本。
 - `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
-- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。只允许一层委派。并行上限同时受调度器额度约束。
+- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。只允许一层委派。
 
 ### 等待、审批和定时触发
 
@@ -310,9 +304,10 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 |定时| `{"cron":"0 0 9 * * MON-FRI","timezone":"Asia/Shanghai","misfire":"ONCE"}` |Spring 六字段 Cron，定时输入使用 objective。超过 5 秒视为漏触发，默认 SKIP，ONCE 只补一次。reentry 默认 SKIP，ALLOW 允许重叠排队，执行仍受任务并发限制。|
 |等待用户| `{"waitType":"USER_INPUT","correlation":"request-1"}` |POST `/signals`，正文 `{"correlation":"request-1"}`。每条信号只消费一次，允许提前提交。|
 |等待成功| `{"waitType":"TASK_COMPLETED","correlation":"301"}` |同账户运行 301 成功后恢复。|
+|人工复核| `{"target":"会议摘要"}` |确认本次输入后才运行 Agent，不能与 waitType 同时使用。|
 
 1. GET `/tasks?state=ACTIVE&limit=20` 或 `/approvals?status=PENDING&limit=20`，使用响应头 X-Next-Cursor 翻页。GET `/tasks/{id}` 读取 ETag，作为 If-Match 传给 POST `/tasks/{id}/pause` 或 `/tasks/{id}/activate`。恢复时跳过暂停期间的周期。
-2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。批准后后台复核目标、正文摘要和有效期。TIMEOUT 先进入 WAITING_EVENT，再按调用号查询本地回执。审计中的 calls 记录实际模拟调用次数。
+2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。审批原文和决定按账户留存。外部调用仍由能力网关独立校验授权。
 3. GET `/runs/{id}/events` 接收状态 SSE。终态或 25 秒后关闭，非终态重连时携带 Last-Event-ID。保留范围外返回 snapshot。POST `/runs/{id}/retry` 为无写入的失败任务创建唯一后继，按当前发布版本和新运行预算执行，保留原运行。自动重试仍沿用原预算。
 
 ### 取消接口
@@ -439,27 +434,6 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 - 查看 `GET /api/v1/runs/{runId}/steps`。图内非只读操作以 `APPROVE_调用编号` 标出。用该编号读取 `GET /api/v1/capabilities/calls/{id}`，核对引用、输入和摘要后向对应的 `/decision` 提交 `approved` 和原始 `digest`。重复确认只返回原回执。异步调用释放租约，按原键查账。
 - 操作以同次运行、版本引用和规范化实参识别。修订不重置预算。未知结果、授权变化或预算耗尽时暂停，查看步骤原因并人工核账，必要时取消该轮。只有明确的 `USER_INPUT` 订阅可通过信号确认。不要用新键重发结果未知的操作。
 
-
-### 文件队列扩展的隔离测试
-
-在 Linux 安装 Python 3.11、带 libx264 的 FFmpeg 和 ffprobe。为后端和 Worker 准备同一私有目录，目录须持久化，禁止通过 Web 静态资源直接暴露。在仓库根目录执行以下命令。
-
-```bash
-export BABATA_CREATIVE_CONTRACTS="$PWD/clients/creative/contracts.json"
-export BABATA_CREATIVE_DIRECTORY="$HOME/.local/share/babata/creative"
-install -d -m 700 "$BABATA_CREATIVE_DIRECTORY"
-python3.11 -m venv /tmp/babata-creative
-export P5_PYTHON=/tmp/babata-creative/bin/python
-"$P5_PYTHON" -m pip install -r clients/creative/requirements.txt
-"$P5_PYTHON" -B clients/creative/worker.py "$BABATA_CREATIVE_DIRECTORY" --demo
-```
-
-在后端启动环境中设置相同的目录与清单。清单属于可选扩展，未配置时平台不注册这些模板。旧文件队列的下载也需要保留对应注册表和私有目录。演示模式用提示词生成测试色卡，视频和模型均由本地工具实际制作。
-
-通过[编排接口](docs/run-control.openapi.yaml)注册文件作业模板并发布。可参考 `SecurityIntegrationTest.creativeScenario`，由 `comfy.image@1` 生成图片，将输出的 `artifactId` 传给 `video.compose@1`。在对话中指定已发布的任务和输入，核对提案后执行。在任务中心检查等待和完成状态，下载生成的资产和质检报告。API 使用 `GET /api/v1/steps/{stepId}/attachments/asset` 和 `/qa`，仅已完成步骤的所属账户可下载。
-
-真实 ComfyUI 使用同机 `127.0.0.1:8188`。将审核过的 API 格式工作流对象放在模板 JSON 的 `prompt` 字段，`positive` 和 `output` 分别填写正向文本节点和 SaveImage 节点的字符串 ID。用 `--template /绝对路径/模板.json` 替换 `--demo`。Worker 只替换正向节点的 `inputs.text`。首次投递保存 prompt ID，重启继续查 history。提交超时且未拿到 ID 时先在 ComfyUI 核对，避免重复提交。当前版本一个目录仅运行一个 Worker。
-
 ### 动态计划和团队
 
 下面的请求路径相对 `/api/v1`。把 Agent 引用换成本账户已发布的定义和版本 ID。向 `POST /workflows` 提交以下草稿，使用创建响应中的 version 作为 If-Match 调用 `POST /workflows/{id}/publish`，再携带 Idempotency-Key 向 `POST /workflows/{id}/runs` 发送 `{"text":"根据给定材料整理结论并复核"}`。
@@ -488,25 +462,19 @@ Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多�
 
 嵌套团队沿用 `/teams` 的草稿和发布接口。将成员 ref 设为 `team:子团队定义ID@子团队发布版本ID`，取自发布响应的 definitionId 和 id。父团队示例策略为 `{"maxDepth":2,"maxCalls":2,"maxParallel":1}`。示例允许一次子团队委派和一次叶子 Agent 调用。各层关键词都须命中，最多四层，父层深度须大于子层，父层的并发、预算和时限不能超过子层上限。每层使用各自的版本授权。
 
-### 回归与回退
+### 回归验证
 
-执行 `mvn clean verify` 后运行 `python3 scripts/check-core-package.py`。回退前停止创建新图，等待或取消活动运行并核对未决回执。旧服务不能消费新的 CALL 步骤，应保留对应版本的执行器直至运行结束。保留历史版本、账户授权记录和目录资产，再切换应用版本。
+执行 `mvn clean verify` 后运行 `python3 scripts/check-core-package.py`。
 
 ```bash
-(cd clients/creative && "$P5_PYTHON" -B -m unittest)
 (cd web-studio && npm run build)
-mvn test '-Dtest=SecurityIntegrationTest#dynamicReplan+plannerConfirmation+nestedTeam+creativeWorkflow'
+mvn test '-Dtest=SecurityIntegrationTest#dynamicReplan+plannerConfirmation+nestedTeam'
 ```
 
-设置 P5_PYTHON 时，创作集成测试会启动独立进程生成图片和视频。省略时使用测试清单。浏览器回归沿用 StudioE2eIT。创作与模拟转写使用不同版本授权，暂不支持放入同一张图。
+浏览器回归使用 StudioE2eIT。
 
 ## 从对话运行已发布的工作流
 
 先在账户中发布工作流，在对话中说明目标和输入。Babata 可从目录选择适用版本，无需固定命令或工作流编号。核对提案中的版本与输入后确认。若定义重新发布，旧提案不可执行。重复确认已提交的卡片只返回原回执。
 
 动态计划的 `policy.allow` 需留空。模型只使用本次冻结的助手和已授权能力。同一能力可用于多个不同的获准操作。三次重规划之后仍需修订或下一轮放不下时，前往任务中心查看各轮成果，选择确认或取消。
-
-以下为可选文件队列清单中的旧版固定图模板，输入资产须来自当前账户。
-
-- `blender.hull@1` 接收横排等宽的正、侧、俯三张方形轮廓图，白色为实体，三图须等比例对齐。按 32³ 体素求交、焊接、校正法线、三角化、导出并回读 GLB。适合轮廓近似，无法还原轮廓不可见的凹面。
-- `video.montage@1` 将偶数宽图片的左右两幅各显示两秒。管理员在当前私有作业目录放入已获授权的 `0.wav`、`1.wav` 和对应的单行 UTF-8 字幕 `0.txt`、`1.txt`。素材齐备后启动，每段音频裁剪或补静音至两秒。交付 H.264、AAC、mov_text 三轨 MP4。未开放聊天指定文件路径或远程下载。

@@ -38,9 +38,6 @@ CREATE TABLE model_connector_revision (
     temperature DOUBLE PRECISION,
     max_tokens INTEGER,
     timeout_seconds INTEGER NOT NULL,
-    legacy_provider_id BIGINT,
-    legacy_provider_version BIGINT,
-    legacy_profile_version BIGINT,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     CONSTRAINT model_connector_revision_max_tokens_check CHECK (max_tokens > 0),
@@ -181,6 +178,9 @@ CREATE TABLE agent_version (
 );
 
 CREATE TABLE agent_connector (
+    source_id BIGINT,
+    retired BOOLEAN NOT NULL DEFAULT false,
+    CONSTRAINT agent_connector_source FOREIGN KEY (owner_id,source_id) REFERENCES agent_connector(owner_id,id),
     id BIGINT PRIMARY KEY,
     owner_id BIGINT NOT NULL,
     name VARCHAR(160) NOT NULL,
@@ -341,7 +341,106 @@ CREATE TABLE gateway_publication (
     CONSTRAINT gateway_publication_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
 );
 
+-- 不可变资源类型版本
+CREATE TABLE resource_definition (
+    id BIGINT PRIMARY KEY,
+    create_at TIMESTAMPTZ NOT NULL,
+    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    owner_id BIGINT NOT NULL REFERENCES account(id),
+    type_key TEXT NOT NULL,
+    version_no INTEGER NOT NULL CHECK (version_no > 0),
+    config_schema JSONB NOT NULL,
+    allowed_drivers JSONB NOT NULL,
+    state TEXT NOT NULL CHECK (state = 'PUBLISHED'),
+    UNIQUE(owner_id,id),
+    UNIQUE(owner_id,type_key,version_no)
+);
+
+-- 不可变能力契约版本
+CREATE TABLE capability_definition (
+    id BIGINT PRIMARY KEY,
+    create_at TIMESTAMPTZ NOT NULL,
+    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    owner_id BIGINT NOT NULL REFERENCES account(id),
+    capability_key TEXT NOT NULL,
+    version_no INTEGER NOT NULL CHECK (version_no > 0),
+    description TEXT NOT NULL,
+    input_schema JSONB NOT NULL,
+    output_schema JSONB NOT NULL,
+    effect TEXT NOT NULL,
+    risk TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state = 'PUBLISHED'),
+    UNIQUE(owner_id,id),
+    UNIQUE(owner_id,capability_key,version_no)
+);
+
+-- 账户资源实例
+CREATE TABLE resource (
+    id BIGINT PRIMARY KEY,
+    create_at TIMESTAMPTZ NOT NULL,
+    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    owner_id BIGINT NOT NULL REFERENCES account(id),
+    name TEXT NOT NULL,
+    definition_id BIGINT NOT NULL,
+    labels JSONB NOT NULL,
+    config JSONB NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('DRAFT','ENABLED','DISABLED','ARCHIVED')),
+    revision BIGINT NOT NULL,
+    UNIQUE(owner_id,id),
+    UNIQUE(owner_id,name),
+    FOREIGN KEY(owner_id,definition_id) REFERENCES resource_definition(owner_id,id)
+);
+
+-- 资源访问入口
+CREATE TABLE resource_access_binding (
+    id BIGINT PRIMARY KEY,
+    create_at TIMESTAMPTZ NOT NULL,
+    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    owner_id BIGINT NOT NULL REFERENCES account(id),
+    resource_id BIGINT NOT NULL,
+    mode TEXT NOT NULL,
+    driver_key TEXT NOT NULL,
+    endpoint JSONB NOT NULL,
+    credential_ref TEXT,
+    enabled BOOLEAN NOT NULL,
+    revision BIGINT NOT NULL,
+    UNIQUE(owner_id,id),
+    FOREIGN KEY(owner_id,resource_id) REFERENCES resource(owner_id,id)
+);
+
+-- 资源操作映射
+CREATE TABLE resource_capability_binding (
+    id BIGINT PRIMARY KEY,
+    create_at TIMESTAMPTZ NOT NULL,
+    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    owner_id BIGINT NOT NULL REFERENCES account(id),
+    resource_id BIGINT NOT NULL,
+    capability_id BIGINT NOT NULL,
+    operation TEXT NOT NULL,
+    mapping JSONB NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    revision BIGINT NOT NULL,
+    UNIQUE(owner_id,id),
+    FOREIGN KEY(owner_id,resource_id) REFERENCES resource(owner_id,id),
+    FOREIGN KEY(owner_id,capability_id) REFERENCES capability_definition(owner_id,id),
+    UNIQUE(owner_id,resource_id,capability_id)
+);
+
+-- 数据库兜底，防止并发写入两个活动入口。
+CREATE UNIQUE INDEX resource_active_access ON resource_access_binding(owner_id,resource_id) WHERE enabled;
+CREATE INDEX resource_access_lookup ON resource_access_binding(owner_id,resource_id);
+CREATE INDEX resource_type_lookup ON resource(owner_id,definition_id);
+
 CREATE TABLE gateway_call (
+    principal_id BIGINT REFERENCES account(id),
+    resource_id BIGINT,
+    capability_definition_id BIGINT,
+    resource_revision BIGINT,
+    trace_id TEXT,
+    duration_ms BIGINT,
+    error_code TEXT,
+    FOREIGN KEY (owner_id,resource_id) REFERENCES resource(owner_id,id),
+    FOREIGN KEY (owner_id,capability_definition_id) REFERENCES capability_definition(owner_id,id),
     id BIGINT PRIMARY KEY,
     owner_id BIGINT NOT NULL,
     operation_key TEXT NOT NULL,
@@ -360,8 +459,7 @@ CREATE TABLE gateway_call (
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     CONSTRAINT gateway_call_owner_id_operation_key_key UNIQUE (owner_id, operation_key),
-    CONSTRAINT gateway_call_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id),
-    CONSTRAINT gateway_call_owner_id_ref_fkey FOREIGN KEY (owner_id, ref) REFERENCES gateway_publication(owner_id, ref)
+    CONSTRAINT gateway_call_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
 );
 
 -- 任务、编排与触发
@@ -480,12 +578,6 @@ CREATE UNIQUE INDEX task_run_receipt ON task_proposal (owner_id, run_id)
     WHERE ((content #>> '{constraints,scope}') = 'PUBLISHED');
 
 -- 运行、调度、预算和检查点
-
-CREATE TABLE scheduler_gate (
-    id BIGINT PRIMARY KEY,
-    create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    update_at TIMESTAMPTZ DEFAULT now() NOT NULL
-);
 
 CREATE TABLE task_run (
     id BIGINT PRIMARY KEY,
@@ -632,7 +724,7 @@ CREATE TABLE usage_reservation (
     CONSTRAINT usage_reservation_step_id_attempt_no_fkey FOREIGN KEY (step_id, attempt_no) REFERENCES step_attempt(step_id, attempt_no)
 );
 
--- 等待、事件、进度与归档
+-- 等待、事件与进度
 
 CREATE TABLE task_wait (
     id BIGINT PRIMARY KEY,
@@ -642,10 +734,7 @@ CREATE TABLE task_wait (
     correlation TEXT NOT NULL,
     phase TEXT NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
-    invocation_id BIGINT,
-    grant_id BIGINT,
     payload_hash TEXT,
-    risk TEXT,
     decision TEXT,
     actor_id BIGINT,
     decided_at TIMESTAMPTZ,
@@ -653,30 +742,16 @@ CREATE TABLE task_wait (
     version BIGINT DEFAULT 0 NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    step_id BIGINT,
-    CONSTRAINT task_wait_invocation_id_key UNIQUE (invocation_id),
-    CONSTRAINT task_wait_owner_id_grant_id_fkey FOREIGN KEY (owner_id, grant_id) REFERENCES permission_grant(owner_id, id),
+    step_id BIGINT NOT NULL,
     CONSTRAINT task_wait_owner_id_run_id_fkey FOREIGN KEY (owner_id, run_id) REFERENCES task_run(owner_id, id),
     CONSTRAINT task_wait_owner_id_run_id_step_id_fkey FOREIGN KEY (owner_id, run_id, step_id) REFERENCES task_step(owner_id, run_id, id)
 );
 CREATE UNIQUE INDEX one_active_wait ON task_wait (run_id)
-    WHERE (phase IN ('PENDING', 'APPROVED', 'SUBSCRIBED', 'ACCEPTED', 'RECONCILE'));
-CREATE UNIQUE INDEX one_write_per_run ON task_wait (run_id)
-    WHERE (invocation_id IS NOT NULL);
+    WHERE (phase IN ('PENDING', 'SUBSCRIBED'));
+CREATE UNIQUE INDEX one_review_per_run ON task_wait (run_id)
+    WHERE kind = 'REVIEW';
 CREATE INDEX wait_due ON task_wait (phase, expires_at);
 CREATE INDEX wait_run ON task_wait (owner_id, run_id);
-
-CREATE TABLE mock_receipt (
-    id BIGINT PRIMARY KEY,
-    invocation_id BIGINT NOT NULL,
-    business_key TEXT NOT NULL,
-    result TEXT NOT NULL,
-    create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    CONSTRAINT mock_receipt_business_key_key UNIQUE (business_key),
-    CONSTRAINT mock_receipt_invocation_id_key UNIQUE (invocation_id),
-    CONSTRAINT mock_receipt_invocation_id_fkey FOREIGN KEY (invocation_id) REFERENCES task_wait(invocation_id)
-);
 
 CREATE TABLE task_inbox (
     id BIGINT PRIMARY KEY,
@@ -721,16 +796,41 @@ CREATE TABLE task_progress (
     CONSTRAINT task_progress_owner_id_task_id_fkey FOREIGN KEY (owner_id, task_id) REFERENCES task(owner_id, id)
 );
 
-CREATE TABLE task_archive_entry (
+-- 每条命令追加不可变快照。用户键与会话消息键分域，旧版本可用于回放和审计。
+CREATE TABLE configuration_event (
     id BIGINT PRIMARY KEY,
-    owner_id BIGINT NOT NULL,
-    task_id BIGINT NOT NULL,
-    data JSONB NOT NULL,
-    create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    FOREIGN KEY (owner_id, task_id) REFERENCES task(owner_id, id)
+    owner_id BIGINT NOT NULL REFERENCES account(id),
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    revision BIGINT NOT NULL,
+    source_key TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    snapshot JSONB NOT NULL,
+    create_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (owner_id, kind, name, revision),
+    UNIQUE (owner_id, source_key)
 );
-CREATE INDEX archive_task_history ON task_archive_entry (owner_id, task_id, id);
+CREATE INDEX agent_connector_sources ON agent_connector(owner_id,source_id);
+CREATE UNIQUE INDEX gateway_call_trace ON gateway_call(trace_id) WHERE trace_id IS NOT NULL;
+
+-- 仅保留每个执行位置的最近一次探测。资源或入口版本变化后按未知处理。
+CREATE TABLE resource_health (
+    id BIGINT PRIMARY KEY,
+    create_at TIMESTAMPTZ NOT NULL,
+    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    owner_id BIGINT NOT NULL,
+    resource_id BIGINT NOT NULL,
+    executor_id TEXT NOT NULL,
+    resource_revision BIGINT NOT NULL,
+    access_revision BIGINT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('READY','UNREACHABLE','AUTH_FAILED','UNKNOWN')),
+    checked_at TIMESTAMPTZ NOT NULL,
+    error_code TEXT,
+    FOREIGN KEY(owner_id,resource_id) REFERENCES resource(owner_id,id),
+    UNIQUE(owner_id,resource_id,executor_id)
+);
 
 -- 补齐跨表的前向引用。
 
@@ -744,9 +844,6 @@ ALTER TABLE gateway_call
     ADD CONSTRAINT gateway_call_owner_id_run_id_fkey FOREIGN KEY (owner_id, run_id) REFERENCES task_run(owner_id, id);
 ALTER TABLE task_proposal
     ADD CONSTRAINT task_proposal_owner_id_run_id_fkey FOREIGN KEY (owner_id, run_id) REFERENCES task_run(owner_id, id);
-
--- 所有 Worker 共享同一把调度锁。唯一的初始数据。
-INSERT INTO scheduler_gate (id) VALUES (1);
 
 -- 事件与状态在同一事务写入，历史快照及已发布版本不可覆盖。
 

@@ -8,7 +8,7 @@ import lombok.EqualsAndHashCode;
 
 import java.time.Instant;
 
-/** 按步骤持久化事件订阅和写入审批，标识在恢复时保持不变。 */
+/** 按步骤持久化事件订阅和人工审批，标识在恢复时保持不变。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity
@@ -22,10 +22,7 @@ public class TaskWaitEntity extends SuperEntity {
     private String correlation;
     private String phase;
     private Instant expiresAt;
-    private Long invocationId;
-    private Long grantId;
     private String payloadHash;
-    private String risk;
     private String decision;
     private Long actorId;
     private Instant decidedAt;

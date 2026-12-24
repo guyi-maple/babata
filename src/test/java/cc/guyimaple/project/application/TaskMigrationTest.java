@@ -7,8 +7,6 @@ import cc.guyimaple.project.babata.conversation.domain.entity.ConversationEntity
 import cc.guyimaple.project.babata.model.domain.entity.ModelConnectorEntity;
 import cc.guyimaple.project.babata.model.domain.entity.ModelRevisionEntity;
 import cc.guyimaple.project.babata.security.domain.entity.AccountEntity;
-import cc.guyimaple.project.babata.task.domain.entity.ArchiveEntryEntity;
-import cc.guyimaple.project.babata.task.domain.entity.SchedulerGateEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskProposalEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
 import jakarta.persistence.PersistenceConfiguration;
@@ -38,15 +36,14 @@ class TaskMigrationTest {
                          new JdbcConnection(postgres.createConnection("")))) {
                 var pending = db.listUnrunChangeSets(contexts, labels);
                 assertEquals("001-baseline", pending.getFirst().getId());
-                db.update(1,contexts,labels);
-                // 从真实基线写入已有账户，验证追加迁移和重复启动不会清除原数据。
+                assertEquals(1, pending.size());
+                db.update(contexts, labels);
+                // 初始化后写入账户，验证重复启动不会清除业务数据。
                 try (var baseline = mapping(postgres).createEntityManagerFactory()) {
                     baseline.runInTransaction(em -> em.persist(existing));
                 }
-                assertEquals("002-configuration",db.listUnrunChangeSets(contexts,labels).getFirst().getId());
-                db.update(contexts, labels);
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
-                // 若基线被重复执行，建表或插入调度锁会产生冲突。
+                // 若基线被重复执行，建表会产生冲突。
                 db.update(contexts, labels);
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }
@@ -59,25 +56,19 @@ class TaskMigrationTest {
                     .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceEntity.class)
                     .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceHealthEntity.class)
                     .managedClass(cc.guyimaple.project.babata.task.domain.entity.GatewayCallEntity.class)
-                    .managedClass(SchedulerGateEntity.class).managedClass(ArchiveEntryEntity.class)
                     .managedClass(TaskRunEntity.class).managedClass(TaskProposalEntity.class)
                     .managedClass(ModelConnectorEntity.class).managedClass(ModelRevisionEntity.class)
                     .managedClass(AgentVersionEntity.class)
                     .managedClass(AgentConnectorEntity.class).managedClass(ConversationEntity.class).managedClass(AgentDraftEntity.class)
                     .createEntityManagerFactory()) {
                 factory.runInTransaction(em -> {
-                    // 领取步骤前必须存在调度锁，空库没有任务样本和预置连接器。
-                    var gate = em.find(SchedulerGateEntity.class, 1L);
-                    assertNotNull(gate);
-                    assertNotNull(gate.getCreateAt());
-                    assertNotNull(gate.getUpdateAt());
                     assertEquals("existing-owner",em.find(AccountEntity.class,existing.getId()).getOidcSubject());
                     for (var type : factory.getMetamodel().getEntities()) {
                         var builder = em.getCriteriaBuilder();
                         var query = builder.createQuery(type.getJavaType());
                         query.from(type.getJavaType());
                         var rows = em.createQuery(query).setMaxResults(2).getResultList();
-                        assertEquals(type.getJavaType() == SchedulerGateEntity.class || type.getJavaType() == AccountEntity.class ? 1 : 0, rows.size(), type.getName());
+                        assertEquals(type.getJavaType() == AccountEntity.class ? 1 : 0, rows.size(), type.getName());
                     }
                 });
             }

@@ -85,8 +85,3 @@ export function parseInput(schema: Schema, values: Record<string, string>) {
 export function expired(deadline: string, now = Date.now()) {
   return !(Date.parse(deadline) > now)
 }
-
-export function attachmentPath(step: string, part: string) {
-  if (/^[1-9]\d{0,18}$/.test(step) && (part === 'qa' || part === 'asset'))
-    return 'steps/' + step + '/attachments/' + part
-}

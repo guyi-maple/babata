@@ -84,8 +84,8 @@ export function Delivery({ value, schema, depth = 0 }: { value: unknown; schema?
   return <div className="delivery">{cell(value)}</div>
 }
 
-export type Asset = { bytes?: number; sha256?: string; mediaType?: string; stepId?: string; runId?: string }
-export function Attachment({ asset, path, label }: { asset: Asset; path: string; label: string }) {
+type Asset = { bytes?: number; sha256?: string; mediaType?: string; stepId?: string; runId?: string }
+function Attachment({ asset, path, label }: { asset: Asset; path: string; label: string }) {
   const { run, busy } = useAction()
   const download = () =>
     run('download', async () => {

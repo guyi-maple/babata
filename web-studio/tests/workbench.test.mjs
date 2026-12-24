@@ -67,8 +67,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   const approval = {
     id: '31',
     runId: '44',
-    operation: 'send',
-    risk: 'HIGH',
+    operation: 'REVIEW',
     target: 'recipient',
     status: 'PENDING',
     text: injected,
@@ -188,10 +187,8 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
           logicalStepId: 'work',
           state: 'SUCCEEDED',
           text: '{unknown-format',
-          attachments: [{ part: 'qa' }, { part: '../me' }],
         },
       ])
-    if (path === 'steps/3/attachments/qa') return route.fulfill({ status: 404 })
     if (path === 'configurations')
       return json([
         {
@@ -274,12 +271,11 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   await expect(page.getByText(/affected-task/)).toBeVisible()
   await expect(button('发布此修订')).toBeVisible()
   await button('审批中心').click()
-  await expect(button('批准发布')).toBeVisible()
-  await expect(button('批准发布')).toHaveCount(0)
+  await expect(button('批准运行')).toBeVisible()
+  await expect(button('批准运行')).toHaveCount(0)
   await button('查看运行详情').click()
   await expect(page.getByText('{unknown-format')).toBeVisible()
-  await button('下载质检报告').click()
-  await expect(page.getByText('资源不存在')).toBeVisible()
+  await expect(button('下载质检报告')).toHaveCount(0)
   await expect.poll(() => cursors[1]).toBe('1')
   await expect(page.locator('.pageHead').getByText('已完成')).toBeVisible()
   assert.equal(await page.evaluate(() => window.pwned), undefined)
