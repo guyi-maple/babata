@@ -1,4 +1,4 @@
-# G7 存量任务切换
+# 存量任务迁移
 
 ## 迁移范围
 
@@ -21,19 +21,4 @@
 3. 按账户比对来源数量、原编号、进度键、回执与资产字节摘要。检查无旧运行、审批、授权或投递进入执行表。只将验证过的 public 发布到干净目标库，保留 Liquibase 历史。先开只读查询，确认隔离后仅开放新端调度，用已授权的新任务验证相同事件键只有一条运行和一份回执。缺扩展继续暂停。
 4. 回退先关闭新端并保存新增回执与审计。无切换后写入时恢复匹配的原库、文件和程序，保持调度关闭并比对摘要。有新写入时先核对差异和未知操作，禁止直接覆盖或双开调度。
 
-## 2026-12-24 开发验收
-
-从根目录执行以下命令。演练需要 Git 对象 aa19788 和本地 Docker，使用无外网的临时 PostgreSQL 17，不连接现有数据库。
-
-```sh
-bash scripts/g7/rehearse.sh
-mvn -pl application -am clean package '-Dtest=SecurityIntegrationTest#b2Progress+manualRunPinsVersionsAcrossConcurrentRequestsAndRestart+g7ReadOnlyArchive+g2ArbitraryCapability+g2AsyncReceiptReusesOperation+babataIndependentServicesUseAuthenticatedSdk+g4PersistentSpec+g4LateReceipt+creativeWorkflow+g1GatewayContract,CoreBoundaryTest,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
-python3 scripts/check-core-package.py
-(cd clients/desktop-worker && go test ./... && go test -tags engineering ./...)
-(cd web-studio && npm test && npm run build)
-```
-
-- 实际执行了旧版 SQL、备份恢复、现行 SQL、双次导入和摘要冲突回滚。两个同 subject 不同 issuer 的账户调换编号，2 个任务、12 条归档，新增执行、审批、授权和投递均为零。恢复到另一库后 12 张表摘要一致。另以 Liquibase 测试现行空库和重复启动。HTTP 测试读取非空历史、异账户 404、激活和改参启动 409。
-- 实际启动独立服务并通过鉴权 SDK 调用，验证内置时间能力、版本固定、重启后原键对账和回执。13 个 Maven 模块及打包依赖、Web 和 Worker 源码、Compose 镜像声明和安装输入通过检查。仓库没有自建默认 Dockerfile，未扫描第三方镜像内部。默认桌面构建排除单文件修改，缺适配器拒绝加载相应配置。
-- 模拟部分使用测试模型、随机命名 Provider、测试 ACP 子进程及外部 [文件队列清单](../clients/creative/contracts.json) 的模拟 Worker 回执。验证即时、定时、事件重复提交、异步重领、调用记录、附件访问及撤权。旧库使用合成数据，归档演练与新入口派发测试分别执行。
-- 暂缓项仍按 [V1–V8](../tasks.md#暂缓验证) 管理，未连接生产库、真实业务平台或生产对象存储。
+可通过 `bash scripts/g7/rehearse.sh` 在临时 PostgreSQL 17 容器中演练迁移。演练依赖本地 Docker 和 Git 对象 `aa19788`。

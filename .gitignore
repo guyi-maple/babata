@@ -5,10 +5,8 @@ target/
 .kotlin
 
 ### IntelliJ IDEA ###
-.idea/modules.xml
-.idea/jarRepositories.xml
-.idea/compiler.xml
-.idea/libraries/
+/.idea/
+/.codegraph/
 *.iws
 *.iml
 *.ipr
@@ -55,3 +53,9 @@ deploy/flowgram/node_modules/
 
 # Local model credentials
 /.env
+
+# 本地设备配置和持久化数据
+/clients/desktop-worker/acp.json
+/deploy/compose/keycloak_data/
+/deploy/compose/minio_data/
+/deploy/compose/postgres_data/

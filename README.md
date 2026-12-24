@@ -1,43 +1,32 @@
 # Babata
 
-个人智能助手平台。见 [设计](docs/Degsion.md)、[任务进度](tasks.md) 和 [版本矩阵](docs/version-matrix.md)。
+个人智能助手平台。参见[系统设计](docs/design.md)、[任务与运行接口](docs/run-control.openapi.yaml)和[设备接入指南](docs/device/README.md)。
 
 ## 构建
 
 使用 JDK 21、Maven 和可访问的 Docker daemon。在根目录执行 `mvn verify`。迁移测试会创建并关闭独立的 PostgreSQL 17 容器，无需先启动 Compose。
 
-默认使用脚本模型。需要真实调用时，在本地安全设置 BABATA_MODEL_URL、BABATA_MODEL_KEY、BABATA_MODEL_NAME，再执行 `BABATA_LIVE_TEST=true mvn -pl agent -am test`。此操作会向配置的服务发送一条测试提示词，可能产生费用。
+## 后端结构与启动
 
-## 后端模块
+后端使用根目录的 [pom.xml](pom.xml) 构建一个 Spring Boot 可执行 JAR。Java 源码、运行资源和测试分别位于 `src/main/java`、`src/main/resources` 和 `src/test/java`。Java 包先按类型、再按业务划分，具体职责见[系统设计](docs/design.md)。
 
-| 模块 | 职责 |
-| --- | --- |
-| `task` | 任务、编排和设备执行。设备回执、图节点推进与任务检查点共用事务和锁顺序，保留各自的 Java 子包 |
-| `conversation` | 会话、轮次和消息。通过智能体注册服务校验并固定发布版本 |
-| `task-sdk-starter` | 提案、决定及任务卡契约。组合应用使用本地服务，独立会话进程使用 HTTP 客户端 |
-| `agent`、`model`、`capability`、`security` | 两个业务模块共用的智能体运行、模型、工具与鉴权能力，各自管理接口、实体和仓库 |
-| `api`、`common`、`domain` | HTTP 通用处理、持久化基础设施与迁移、共享领域类型 |
-| `application` | 组合启动，保留现有 Web 工作台和 CLI 入口 |
-
-`task` 和 `conversation` 互不依赖。跨业务调用使用被调用方的 SDK Starter 或事件。新增 Maven 模块时，在 [ModuleLayout](application/src/test/java/cc/guyimaple/project/application/ModuleLayout.java) 登记职责。架构测试同时检查 POM 和实际类引用。
-
-组合启动仍使用 `Application`。独立部署可以执行以下命令，两个进程分别使用自己的端口。示例沿用开发环境配置，部署时将配置路径换为外部文件。
+准备好数据库和认证配置后，在仓库根目录启动完整应用。
 
 ```bash
-mvn -pl task,conversation -am package
-java -jar task/target/task-1.0-SNAPSHOT-exec.jar --spring.config.location=file:./application/src/main/resources/application.yml --server.port=8081
-java -jar conversation/target/conversation-1.0-SNAPSHOT-exec.jar --spring.config.location=file:./application/src/main/resources/application.yml --server.port=8082
+java -jar target/babata-1.0-SNAPSHOT.jar
 ```
 
-独立进程仍共享 PostgreSQL 中的账户、模型和智能体数据，以及同一套 Liquibase 基线。两个进程需使用一致的 OIDC 设置和模型密钥。交互运行和短期幂等缓存保存在进程内，多实例部署时需将同一交互运行的取消、重试请求路由到原实例。
+唯一启动入口为 `Application`。会话、委派、任务调度与设备网关运行在同一进程内。会话直接调用 `DelegationService`，使用当前登录账户创建和查询提案。交互运行和短期幂等缓存保存在进程内，多实例部署时需将同一交互运行的取消、重试请求路由到原实例。
 
 ## 数据库初始化
 
-以 PostgreSQL 17 空库启动任一后端服务，Liquibase 通过 [主清单](common/src/main/resources/db/changelog/db.changelog-master.yaml) 先执行 [001-baseline.sql](common/src/main/resources/db/changelog/changes/001-baseline.sql)。它创建 40 张应用表和对应的约束、索引、函数与触发器，只插入调度互斥行 `scheduler_gate.id = 1`。随后执行 002-configuration 和 003-archive-source，应用表总数为 41。另有两张 Liquibase 管理表。重复启动保留已有数据。
+以 PostgreSQL 17 空库启动应用。Liquibase 按[迁移清单](src/main/resources/db/changelog/db.changelog-master.yaml)建立基线，依次应用配置、任务归档、资源登记、探测和调用迁移。重复启动保留已有数据。
 
-本次开发期重建以 `001-baseline` 为新起点，原 001–033 的库不能直接升级。请为新部署使用空库，勿只清除 Liquibase 历史。若需要保留旧数据，按 [G7 切换说明](docs/g7-cutover.md) 在隔离副本按账户导入只读任务历史。切换前可用独立数据库验证，回退时恢复匹配版本的服务和数据库。初始化脚本不含清库操作。
+数据库以 `001-baseline` 为新起点，原 001–033 的库不能直接升级。请为新部署使用空库，勿只清除 Liquibase 历史。若需要保留旧数据，按 [存量迁移说明](docs/g7-cutover.md) 在隔离副本按账户导入只读任务历史。切换前可用独立数据库验证，回退时恢复匹配版本的服务和数据库。初始化脚本不含清库操作。
 
 运行 `mvn clean verify` 验证空库建表、重复启动、实体映射及调度行为，再运行 `python3 scripts/check-core-package.py` 检查构建产物。后续变更从新基线追加，避免改动已使用的变更集。
+
+任务执行使用快照中的 `modelConnectorId` 和 `modelRevisionId` 核对模型。升级前若存在仅含 `profileId` 的待执行任务，需先在原版本完成或取消这些运行。历史记录仍可查询。
 
 ## 本地基础设施
 
@@ -51,7 +40,7 @@ docker compose up -d --wait
 
 检查脚本需要 Bash、curl（支持 AWS SigV4）、OpenSSL 和 Python 3。当前 Compose 发布 PostgreSQL 5432、MinIO 9000、Keycloak 18080 到所有网卡，开发配置仅适合受信任的本机环境。首次启动导入 babata 认证域。使用 `docker compose down` 停止服务并保留数据。
 
-IDEA 运行 Application 时使用 JDK 21、application 模块，默认使用 application.yml 中的本地数据库配置。cli profile 单独使用 BABATA_MODEL_URL、BABATA_MODEL_NAME 和 BABATA_MODEL_KEY，仍需 test Agent 记录。命令行使用同一组内置只读工具，不创建工作台账户或授权记录。
+IDEA 运行 Application 时使用 JDK 21 和根工程的类路径，默认使用 application.yml 中的本地数据库配置。
 
 ## Web 工作台
 
@@ -72,7 +61,7 @@ pnpm dev
 - 对话和工作室调试回复支持 Markdown 表格、任务列表和数学公式。行内公式可写成 `$x^2$` 或 `\(x^2\)`，独立公式使用 `$$` 或 `\[ … \]` 包围。
 - 在代码围栏后标注语言（如 `java`、`python`、`ts`）启用对应语法高亮。点击「复制」可复制原始代码。标注 `mermaid` 可渲染流程图和时序图等，点击「查看源码」切换视图。图表渲染失败时自动显示源码。
 
-在 `web-studio` 下执行 `pnpm test` 运行前端单元测试，`pnpm build` 执行类型检查并构建到 `dist/`。
+在 `web-studio` 下执行 `pnpm build` 完成类型检查并构建到 `dist/`。
 
 ### 通用任务与交付
 
@@ -80,7 +69,7 @@ pnpm dev
 - 在任一 Babata 会话按任务编号提出修订，核对原要求、生效范围和待补项。在任务详情选择「在新对话中管理」可预填任务编号，由用户编辑后发送。在任务中心按编号或目标查找任务，查看规格、历史、进度和最近十条回执。运行详情提供审批、调用与交付入口。
 - 「任务中心 → 按能力执行」按本人目录搜索版本。默认工具可直接预览，其他能力首次发布可显式授予一次额度。输入按 Schema 生成，复杂字段填写 JSON。预览后核对目标、风险、权限、参数和截止时间，再确认本次调用。记下调用编号，后续可在同一入口查回执。仅收到受理编号时不要重复提交。
 - 结果按字段或表格展示，未知格式保留为文本。只有绝对 HTTPS 链接可主动打开。附件通过固定的同源接口下载，提供大小或 SHA-256 时会核验后保存。部署时先升级任务服务再更新工作台。回退时先恢复旧工作台，再回退服务。保留旧文件下载接口和 v1 草稿，无需变更数据库。
-- 在 `web-studio` 运行 `npm test`、`npm run build` 和 `npm run test:workbench`。最后一项需要本机有 Playwright Chromium，使用独立临时构建、模拟身份和接口。
+- 在 `web-studio` 运行 `npm run build` 和 `npm run test:workbench`。最后一项需要本机有 Playwright Chromium，使用独立临时构建、模拟身份和接口。
 
 ### 任务与审批工作台
 
@@ -93,7 +82,7 @@ pnpm dev
 在 `web-studio` 安装依赖和 Playwright Chromium 后，从仓库根目录运行以下命令。使用 JDK 21、Node 24 和支持 Testcontainers 的容器服务。
 
 ```sh
-mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTests=false
+mvn test -Dtest=StudioE2eIT
 ```
 
 测试启动临时 PostgreSQL 17、Keycloak 26.4.7、隔离的 Spring Boot 实例和脚本模型。生成两个临时账户，使用真实 PKCE 登录。请保留本机 15173、18089、18999 端口。可用 `STUDIO_KEYCLOAK_IMAGE` 指向本地兼容镜像，以 `STUDIO_CHROMIUM` 指定浏览器可执行文件。模拟架构下首次启动 Keycloak 可能需要数分钟。重启与过期注入仅通过测试临时目录协调，不开放生产控制接口。截图保存在 `web-studio/test-results/`。常规 Maven 验证不自动启动浏览器。
@@ -130,7 +119,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 ```
 
 - 错误正文的 requestId 与响应头一致。前端可按 code 展示本地化提示。401 表示需要认证，403 表示无权操作，404 也用于隐藏其他账户的资源，409 表示版本、并发或幂等冲突，502 表示上游执行失败。同步会话发送失败时可通过 details.runId 关联运行记录。
-- 分页接口使用 `?limit=20`，响应体是数组。有下一页时，将响应头 `X-Next-Cursor` 原样作为下次的 cursor 参数。limit 范围为 1 到 100。兼容 `?page=1&size=20`，两种写法不能混用。当前游标基于偏移量，列表变动后建议从首页刷新。
+- 分页接口使用 `?limit=20`，响应体是数组。有下一页时，将响应头 `X-Next-Cursor` 原样作为下次的 cursor 参数。limit 范围为 1 到 100。当前游标基于偏移量，列表变动后建议从首页刷新。
 - 消息发送与工具调用必须提供 `Idempotency-Key`，运行记录保存在数据库。模型测试、Agent 调试和取消运行可选提供该头。后者按账户、操作和目标 ID 隔离，最多保留 1024 条记录，最长 10 分钟，仅在当前进程内有效。相同键在执行中或参数不一致时返回 409。完成后同键重试返回先前结果，流式重试只返回原终态。重启、过期或缓存淘汰后可能重新执行。
 - 请求 SSE 时先检查 HTTP 状态及 Content-Type。流开启后只通过事件通知终态，客户端以 runId 和 sequence 区分运行与事件顺序。调试或会话运行取消成功返回 204，原事件流收到 run.cancelled。
 
@@ -142,16 +131,14 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - POST `/api/v1/connectors/agents` 接受 `{"name":"会议助手","implementation":"builtin","agentVersionId":"202"}` 或 `{"name":"本机助手","implementation":"local-acp","deviceConnectorId":"301","toolId":"coding"}`。
 - PUT `/api/v1/connectors/agents/401` 提交 `{"enabled":false}` 停止接受新调用。更换目标需新建实例。
 - 会话和手动任务使用 `agentConnectorId`，工作流和团队使用 `agent-connector:401@1`。旧版 `agentId` 与 `agent:101@202` 仍可使用。旧版手动任务在每次触发时选择当前发布版本。
-- 本地 ACP 需要服务进程接入设备网关。建议使用一体化应用，独立会话服务无法直接调用其他进程中的设备连接。本地工具没有可核验的模型 Token 用量，不能配置 Token 预算。
+- 本地 ACP 需要服务进程接入设备网关。本地工具没有可核验的模型 Token 用量，不能配置 Token 预算。
 
-## B1 通过 Babata 委派一次文本任务
+## 通过 Babata 委派一次文本任务
 
 1. 在模型连接器配置可用模型，发布至少一个内置 Agent。填写能说明其用途的名称与简介，例如“会议摘要助手”。
 2. 进入新对话，选择内置版本，点击「设为 Babata」。该账户之后的新对话默认进入 Babata，仍可从下拉框显式选择其他助手。配置只影响新会话。
-3. 发送“请让摘要助手整理会议纪要”，补充原文，核对提案中的助手和完整输入。点击「确认执行」创建一个任务与首轮运行，也可以拒绝。B1 仅委派内置文本任务，规划和执行都不挂载设备、外部工具或 ACP。
+3. 发送“请让摘要助手整理会议纪要”，补充原文，核对提案中的助手和完整输入。点击「确认执行」创建一个任务与首轮运行，也可以拒绝。
 4. 在原对话查看结果，或进入「查看运行与成果」。刷新后按登录主体恢复当前会话。询问“最近委派的任务进度如何”可查询最近十个委派的首轮状态。
-
-独立部署时，给两端配置相同的 `babata.task-sdk.secret`，会话服务配置 `babata.task-sdk.url` 指向任务服务根地址，例如 `http://127.0.0.1:8081`。跨主机使用 HTTPS。SDK 转发当前用户 JWT，预检另验服务凭据，缺少服务凭据时禁用远程提案写入。网关将 `/api/v1/conversations/**` 路由给会话服务，将 `/api/v1/delegations/**`、数字运行号和任务接口路由给任务服务。组合应用无需配置服务密钥。
 
 |已登录接口|行为|
 |---|---|
@@ -162,8 +149,6 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 |POST /api/v1/delegations/{id}/decision|提交卡片的 revision、digest 和布尔值 approved。相同决定重放返回原回执，冲突返回 409|
 |GET /api/v1/delegations/recent|只读查询本账户近期委派|
 
-真实模型验收使用隔离数据库和合成会议数据。设置 BABATA_MODEL_URL、BABATA_MODEL_NAME、BABATA_MODEL_KEY 环境变量，或在根目录 `.env` 中按行提供同名配置，环境变量优先。执行 `python3 scripts/verify-b1-live.py` 会向配置的模型发起真实请求，可能计费。普通构建不读取该文件。
-
 ### 提案与能力检索
 
 |请求|行为|
@@ -171,7 +156,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 |`GET /api/v1/capabilities/search?q=codex&limit=10`|在本人候选的名称、用途、类型、引用、设备名和工具标识中匹配关键词，忽略大小写。q 可省略，最多 128 字符；limit 默认 10，允许 1–50。优先返回可用项，再按名称精确匹配与稳定引用排序|
 |`GET /api/v1/task-proposals/{id}`|查询本人的当前提案修订、来源、正文、摘要与可选回执。无权访问或不存在返回 404|
 
-目录按认证账户汇总内置工具、扩展 Provider、模型依赖、已发布 Agent、设备工具、本地 ACP、团队和工作流。自动 Agent 连接器只展示当前发布版本，手动绑定可保留指定历史版本。Babata 通过任务 SDK 调用 `POST /api/v1/delegations/discover`，以 `{"goal":"本轮目标"}` 获取最多 20 个候选。返回的说明与模式仅供规划，不能用于确认调用。
+目录按认证账户汇总内置工具、扩展 Provider、模型依赖、已发布 Agent、设备工具、本地 ACP、团队和工作流。自动 Agent 连接器只展示当前发布版本，手动绑定可保留指定历史版本。客户端可调用 `POST /api/v1/delegations/discover`，以 `{"goal":"本轮目标"}` 获取最多 20 个候选。返回的说明与模式仅供规划，不能用于确认调用。
 
 #### 通过能力网关调用
 
@@ -182,17 +167,11 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 3. `POST /calls` 带 `Idempotency-Key` 和 `{"ref":"current.time@1","binding":"<指纹>","input":{"timezone":"UTC"}}`。用户核对输入、目标与风险后，在十分钟内向 `POST /calls/{id}/decision` 发送 `{"approved":true,"digest":"<原摘要>"}`。拒绝传 false。显式发布的能力审批通过后预留一次额度，含结果不明的尝试。同键同参重放已有记录，改参、额度耗尽或授权失效返回 409。参数不符返回 400，无本人记录返回 404。
 4. `GET /calls/{id}` 查询结果。异步受理返回 externalId 或 runId。支持取消时用 `POST /calls/{id}/cancel`，以实际回执为准。投递中断进入 `UNKNOWN_EFFECT`，只按原操作键或外部号对账。来源不支持查询或授权已失效时人工核对，不能直接换键重试。未报告费用标为 UNKNOWN。
 
-扩展在任务进程注册可信 `CapabilityProvider` Bean，声明唯一的提供方、资源标识、代码与版本。visibleTo 和 authorized 默认拒绝。资源标识、说明及 Schema 只能包含可公开的元数据，凭据在适配器内部解析。资产字段按方向声明引用数组，每项提供 ref、mediaType、bytes，网关检查声明，提供方还须校验账户归属与实际文件。异步来源实现 start 和 query，支持取消时实现 cancel。来源必须遵守调用 deadline，复用 operationKey，并在实际操作前检查资源许可。变更契约或替换实例须更新版本或资源标识。
+扩展在应用中注册可信 `CapabilityProvider` Bean，声明唯一的提供方、资源标识、代码与版本。visibleTo 和 authorized 默认拒绝。资源标识、说明及 Schema 只能包含可公开的元数据，凭据在适配器内部解析。资产字段按方向声明引用数组，每项提供 ref、mediaType、bytes，网关检查声明，提供方还须校验账户归属与实际文件。异步来源实现 start 和 query，支持取消时实现 cancel。来源必须遵守调用 deadline，复用 operationKey，并在实际操作前检查资源许可。变更契约或替换实例须更新版本或资源标识。
 
 任务内部使用 `TaskProposalService`。draft 接收可信来源和 ProposalContent，修订从 1 开始，revise 指定预期修订。待澄清字段填入 missing。完整草稿须有验收标准、执行引用和触发方式（IMMEDIATE、MANUAL、CRON 或 EVENT）。保存提案不会注册触发器。recordSubmission 须在任务创建事务中调用，成功后提案冻结。没有面向客户端的来源或回执写接口。
 
-运行专项回归（JDK 21 和 Docker）：
-
-```bash
-mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
-```
-
-## B2 对话创建持续任务
+## 对话创建持续任务
 
 1. 配置 Babata 和已发布的内置文本助手。发送“每天上海时间九点，先让整理助手整理以下测试数据，再让摘要助手汇总”，附上测试文本。核对任务卡中的执行顺序、输入、预算、时区和触发策略，确认后可关闭网页。
 2. 定时任务等待首个到期点。任务中心显示下次执行时间、运行历史和每轮成果。每轮使用确认时的输入，后续节点读取上一步输出。文本流程不会自动从外部站点拉取新数据。
@@ -201,11 +180,11 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*+babata*,T
 
 |入口|行为|
 |---|---|
-|`POST /api/v1/delegations/manage`|受信会话 SDK 调用。HISTORY 查询最近十次修订和运行。REVISE、PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
+|会话内任务管理|HISTORY 查询最近十次修订和运行。REVISE、PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
 |`POST /api/v1/tasks/{id}/events`|使用账户令牌、`Idempotency-Key` 消息编号和 `{"event":"ready"}`，仅匹配已绑定事件名的任务。重复投递返回同一运行。唤醒等待步骤仍使用 `POST /api/v1/signals`|
 |`PUT /api/v1/tasks/{id}/authorization`|用 If-Match 任务版本确认可选 namespace（默认 default）、preferences 字符串映射、operation、target、payload、quota 和 expiresAt（UTC 时间）。同一任务同时保留一项生效范围，更新替换原授权|
 |`DELETE /api/v1/tasks/{id}/authorization`|用 If-Match 撤销当前授权|
-|`GET /api/v1/tasks/{id}/progress?key=业务键`|查询偏好、余额、游标和回执。外部调用预占和对账仅供任务模块内部适配器使用|
+|`GET /api/v1/tasks/{id}/progress?key=业务键`|查询偏好、余额、游标和回执。外部调用预占和对账仅供任务服务内部适配器使用|
 
 持续文本流程和直接能力委派的详情包含 `spec`。例如在另一会话提出“把摘要改成表格，最多运行三次，保留进度”。对话服务用 `REVISE` 生成提案，用户核对新旧要求并确认。示例增量如下。
 
@@ -216,17 +195,11 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*+babata*,T
 - 创建时使用 `requirements`。约束和交付按字段合并，用 null 删除字段。验收数组和停止条件整组替换，空停止对象解除上限。累计次数含已启动的失败和取消轮次，达到上限后任务自动完成，最后一轮继续交付。文本要求交给文本执行器，结构化能力保留原授权输入，交付描述不会创建外发权限。
 - 修订仅影响未来运行，原有外部写入授权失效。KEEP 沿用当前进度，RESET 切换任务游标世代，不删除回执。修改对象键语义时另行确认新命名空间的授权。旧请求只按原空间和原键对账。
 - 内部适配器可通过 `TaskProgress.settleAsset` 登记来源步骤、SHA-256 和最多 1 MiB 的内容。用 `GET /api/v1/tasks/{id}/progress/asset?namespace=default&key=业务键` 下载。确认满 30 天后可用同参数向 `/progress/result` 发 DELETE 清理内容和引用，保留审计摘要和去重凭证。
-- 升级复用基线 JSONB 和业务键，无 DDL。回退前暂停带新规格的活动任务，备份任务、进度和回执，等待在途运行并核对未决操作。会话和任务服务一起回退。旧版不能识别停止上限、命名空间或新游标，保持这些任务暂停，禁止用旧版重新派发。
-
-执行专项回归需要 JDK 21、Docker 和 PostgreSQL 17 测试镜像。
-
-```bash
-mvn -pl application -am test '-Dtest=SecurityIntegrationTest#g4*+b2*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
-```
+- 升级复用基线 JSONB 和业务键，无 DDL。回退前暂停带新规格的活动任务，备份任务、进度和回执，等待在途运行并核对未决操作。回退时使用完整应用包。旧版不能识别停止上限、命名空间或新游标，保持这些任务暂停，禁止用旧版重新派发。
 
 ## 按需配置与授权
 
-用户通过 `/api/v1/configurations` 操作，Babata 通过会话 SDK 的 `configuration` 动作建议配置。两者使用相同的预检、版本和绑定规则。优先复用现有发布版本，单次组合继续走任务提案。需要长期复用时才保存配置。
+用户通过 `/api/v1/configurations` 操作，Babata 通过会话内的 `configuration` 动作建议配置。两者使用相同的预检、版本和绑定规则。优先复用现有发布版本，单次组合继续走任务提案。需要长期复用时才保存配置。
 
 |类型|草稿 body 和边界|
 |---|---|
@@ -256,7 +229,7 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#g4*+b2*+babata*,Tas
 {"kind":"SKILL","name":"引用格式","operation":"AUTHORIZE","expected":1,"permit":"PUBLISH"}
 ```
 
-**升级和回退**　备份数据库并同步升级任务服务和会话 SDK。Liquibase 在基线后追加 [002-configuration.sql](common/src/main/resources/db/changelog/changes/002-configuration.sql)，新增配置事件表和连接器来源、退役标志。回退前停止配置写入与派发，核对新建实例、撤权记录和在途运行，保留新库备份。旧版不识别退役标志，应恢复升级前数据库与匹配服务，在恢复派发前重新核对并落实升级后发生的撤权。勿单独删除变更记录。
+**升级和回退**　备份数据库并升级应用。Liquibase 在基线后追加 [002-configuration.sql](src/main/resources/db/changelog/changes/002-configuration.sql)，新增配置事件表和连接器来源、退役标志。回退前停止配置写入与派发，核对新建实例、撤权记录和在途运行，保留新库备份。旧版不识别退役标志，应恢复升级前数据库与匹配服务，在恢复派发前重新核对并落实升级后发生的撤权。勿单独删除变更记录。
 
 ## 指定电脑
 
@@ -269,7 +242,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 - 普通问答、配置建议、澄清与未确认提案均不创建活动任务。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
 - `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。即时任务只提交一次，重复触发只允许只读能力。支持 MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名），仅显式发布的能力按实际投递扣减额度。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
 - 已发布团队与工作流支持单次提案，沿用各自的节点权限和审批。文本助手仍支持顺序组合，设备操作须明确目标，平台确认不能替代设备本机许可。
-- 对话可以按名称或编号查询与变更任务。分离部署沿用任务 SDK、用户身份及服务凭据。旧来源的历史记录通过 `GET /api/v1/tasks/{id}/archive` 只读查询。见[切换、验收与回退](docs/g7-cutover.md)。
+- 对话可以按名称或编号查询与变更任务。旧来源的历史记录通过 `GET /api/v1/tasks/{id}/archive` 只读查询。见[切换、验收与回退](docs/g7-cutover.md)。
 
 ## 持久任务与运行控制
 
@@ -309,43 +282,21 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 |`babata.tasks.model-limit`|2|单模型连接器活跃步骤数|
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
 
-### 里程碑三　Workflow 与 Supervisor
+### 工作流与团队
 
-下方模拟转写与写入示例仅适用于集成测试，生产不加载测试处理器。
+以下[编排接口](docs/run-control.openapi.yaml)均使用 `/api/v1` 前缀。
 
-使用 `/api/v1` 下的 [编排接口](docs/run-control.openapi.yaml)。下例中 `101` 为 Agent ID，`202` 为发布响应的 id（版本主键），请换成当前账户实际值。示例 Agent 使用默认工具。
-
-1. POST `/workflows` 提交下方定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。团队使用同样的 `/teams` 路径。
+1. POST `/workflows` 提交工作流定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。团队使用同样的 `/teams` 路径。
 2. POST `/workflows/{id}/publish` 携带 If-Match，验证通过后追加不可变版本。GET `/workflows/{id}/versions/{revision}` 按发布序号查询。GET `/workflows` 与 GET `/teams` 支持游标分页。
-3. POST `/workflows/{id}/runs` 携带 Idempotency-Key，正文为 `{"audioId":"meeting-1"}`。返回 202 和 runId。模拟转写仅处理输入标识，不访问真实录音。审批前核对 `/runs/{runId}/audit` 中的摘要原文、目标和 payloadHash，再按里程碑二的接口决策。同一运行最多一次模拟发布。
+3. POST `/workflows/{id}/runs` 携带 Idempotency-Key 和工作流输入，返回 202 和 runId。
 4. GET `/tasks/{taskId}/runs?limit=20&cursor=0` 分页读取当前账户的运行历史，按创建时间倒序返回。GET `/runs/{runId}/tree` 查看固定计划、各节点父节点、状态与尝试数。步骤和取消沿用任务接口。图中只重试可恢复的失败分支，禁止整图人工重试。
-
-```json
-{
-  "name": "会议纪要",
-  "schemaVersion": 1,
-  "entry": "asr",
-  "nodes": [
-    {"id":"asr","type":"TOOL","ref":"asr.transcribe@1","input":{"audioId":"${input.audioId}"}},
-    {"id":"summary","type":"AGENT","ref":"agent-connector:401@1","input":{"transcriptId":"${steps.asr.output.artifactId}"}},
-    {"id":"approve","type":"APPROVAL","input":{"draft":"${steps.summary.output}"}},
-    {"id":"publish","type":"TOOL","ref":"mock.write@1","input":{"draft":"${steps.summary.output}"}}
-  ],
-  "edges": [
-    {"from":"asr","to":"summary"},{"from":"summary","to":"approve"},
-    {"from":"approve","to":"publish","when":"approved"}
-  ],
-  "policy":{"allow":["mock.write@1"],"target":"demo-box","maxSteps":20,"timeoutSeconds":3600}
-}
-```
 
 - 工作流和团队的 `policy.tokenBudget` 指定所有分支共享的 Token 预算，省略时不限额，显式设置时范围为 1 到 131072。分支最终失败后停止派发，保留已完成的输出。
 - `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。审批与最终发布必须使用完全相同的 draft 路径。
 - `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
-- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。P2 只允许一层委派。并行上限同时受调度器额度约束。
-- 团队及本地模拟转写在发布时获得按版本隔离的只读授权，默认有效 24 小时、最多 100 次。转写和发布仍使用模拟服务。可运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneThree*' -Dsurefire.failIfNoSpecifiedTests=false` 验证以上行为。
+- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。只允许一层委派。并行上限同时受调度器额度约束。
 
-### 里程碑二　可靠等待、审批和定时触发
+### 等待、审批和定时触发
 
 以下路径相对 `/api/v1`。创建任务时可在原请求中添加 `options` 对象。单步计划可以设置一个前置条件，可同时配置定时器。
 
@@ -358,20 +309,8 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 1. GET `/tasks?state=ACTIVE&limit=20` 或 `/approvals?status=PENDING&limit=20`，使用响应头 X-Next-Cursor 翻页。GET `/tasks/{id}` 读取 ETag，作为 If-Match 传给 POST `/tasks/{id}/pause` 或 `/tasks/{id}/activate`。恢复时跳过暂停期间的周期。
 2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。批准后后台复核目标、正文摘要和有效期。TIMEOUT 先进入 WAITING_EVENT，再按调用号查询本地回执。审计中的 calls 记录实际模拟调用次数。
 3. GET `/runs/{id}/events` 接收状态 SSE。终态或 25 秒后关闭，非终态重连时携带 Last-Event-ID。保留范围外返回 snapshot。POST `/runs/{id}/retry` 为无写入的失败任务创建唯一后继，按当前发布版本和新运行预算执行，保留原运行。自动重试仍沿用原预算。
-4. JDK 21 和可用的 Testcontainers 环境下运行 `mvn -pl application -am test '-Dtest=SecurityIntegrationTest#milestoneTwo*' -Dsurefire.failIfNoSpecifiedTests=false`。测试只使用临时 PostgreSQL 和本地模拟服务。
-
-### 里程碑一演示
-
-使用 JDK 21、Maven 和可访问的容器服务，在仓库根目录运行 [演示脚本](scripts/demo-milestone-one.sh)。
-
-```bash
-./scripts/demo-milestone-one.sh
-```
-
-脚本使用临时 PostgreSQL 17、本地认证和模拟模型。客户端发起任务后断开，模型在工具返回后模拟一次 HTTP 503。脚本关闭第一个 Spring Boot 应用上下文，再在同一测试 JVM 内以新端口启动第二个实例。验收要求原 Run 在第 2 次尝试成功，结果为 `hello world`，工具请求和执行记录各一次，截止时间不变。测试不需要开发库或付费模型。
 
 ### 取消接口
-
 
 [任务与运行控制 OpenAPI](docs/run-control.openapi.yaml) 定义了 `POST /api/v1/runs/{id}/cancel`。按下表传入原始字符串，浏览器不要将数字 ID 转成 JavaScript Number。两条路径都从登录身份解析账户，越权与不存在均返回 404。
 
@@ -380,7 +319,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 |标准 UUID|由现有 AgentRuntime 取消活跃的调试或会话运行|
 |无前导零的正 Long 十进制字符串|按账户和主键读取 task_run。排队、等待和退避中的运行直接取消，执行中标记 CANCEL_REQUESTED，重复请求保留当前状态|
 
-204 表示请求已处理，不能据此推断外部操作已撤回。初始化基线创建任务、执行记录、框架检查点和预算表。运行 `mvn -pl application -am verify`，集成测试会使用临时 PostgreSQL 验证空库、重复初始化、并发触发、跨实例重放、快照保护与账户隔离。
+204 表示请求已处理，不能据此推断外部操作已撤回。初始化基线创建任务、执行记录、框架检查点和预算表。运行 `mvn verify`，集成测试会使用临时 PostgreSQL 验证空库、重复初始化、并发触发、跨实例重放、快照保护与账户隔离。
 
 ## 设备与 Agent 工具
 
@@ -401,7 +340,7 @@ go run . -server http://127.0.0.1:8080
 
 ## 模型和工具 API
 
-[模型连接器](docs/Degsion.md#24-连接器)目前支持 OpenAI 兼容协议。模型实例和修订分别存储在 `model_connector` 和 `model_connector_revision`，发布 Agent 时绑定具体修订。
+[模型连接器](docs/design.md)目前支持 OpenAI 兼容协议。模型实例和修订分别存储在 `model_connector` 和 `model_connector_revision`，发布 Agent 时绑定具体修订。
 
 以下接口均以 `/api/v1` 开头，使用当前账户的 Bearer 访问令牌。首次启动由 Liquibase 在空库中建表。实体主键由 Yitter 生成，数据库使用 BIGINT，接口用十进制字符串传递 ID，以免浏览器丢失精度。调试和会话的 runId 保留 UUID，持久任务的 runId 使用十进制字符串。
 
@@ -409,7 +348,7 @@ go run . -server http://127.0.0.1:8080
 2. `POST /connectors/models` 提交 `{"implementation":"openai-compatible","name":"assistant","baseUrl":"https://api.openai.com/v1","apiKey":"<API Key>","modelKey":"模型名称","timeoutSeconds":30}`。可选参数包括 temperature、maxTokens 和 enabled。默认允许 OpenAI 和 DeepSeek，可用 BABATA_MODEL_BASE_URLS 配置完整地址白名单。仅回环地址允许 HTTP。
 3. `GET /connectors/models` 分页列出实例。`PUT /connectors/models/{id}` 提交完整配置，地址不变时可留空 apiKey。每次保存产生新 revisionId。Agent 发布时固定修订，修改模型或密钥后需重新发布，旧版本仍使用原密钥。停用实例可阻止所有版本发起新调用。
 4. `POST /connectors/models/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
-5. `GET /capabilities` 返回内置工具。内置 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史版本里的模拟天气引用在读取时忽略。
+5. `GET /capabilities` 返回内置工具。内置 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史配置中的工具引用不会授予调用权限。
 6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。
 
 |工具|模型函数名|请求示例|行为|
@@ -426,17 +365,17 @@ go run . -server http://127.0.0.1:8080
 | 操作 | 请求 | 请求体或条件 |
 |---|---|---|
 | 创建 | POST /agents | `{"name":"查询助手","kind":"CHAT_CLIENT","description":"时间与搜索演示"}` |
-| 列表与详情 | GET /agents、GET /agents/{id} | 列表支持 page 和 size，详情返回当前修订号 version、currentVersionId、hasDraft |
+| 列表与详情 | GET /agents、GET /agents/{id} | 列表支持 cursor 和 limit，详情返回当前修订号 version、currentVersionId、hasDraft |
 | 保存草稿 | PUT /agents/{id}/draft | `{"modelConnectorId":"102","instructions":"使用工具查询时间和公开资料，搜索时附上来源","capabilityRefs":[]}` |
 | 查看草稿 | GET /agents/{id}/draft | 草稿不存在时返回 404 |
 | 发布 | POST /agents/{id}/publish | 无请求体。返回不可变版本，清除已发布草稿 |
-| 查看版本 | GET /agents/{id}/versions、GET /agents/{id}/versions/{versionId} | 列表按发布序号倒序，支持 page 和 size |
+| 查看版本 | GET /agents/{id}/versions、GET /agents/{id}/versions/{versionId} | 列表按发布序号倒序，支持 cursor 和 limit |
 | 切换版本 | POST /agents/{id}/versions/{versionId}/activate | 无请求体。保留未发布草稿 |
 | 调试 | POST /agents/{id}/test-runs | `{"text":"请搜索上海博物馆官网"}`。可另传 versionId 指定历史版本 |
 
 保存、发布和切换需提交最近一次写操作或详情返回的 ETag，例如 `If-Match: "0"`。修订号随每次写操作递增，与发布序号 versionNo 分开。发生 409 后重新获取详情，核对修改再提交。首次发布后可从历史版本的 configuration 复制出新草稿。
 
-调试接口同步调用已配置模型，可能产生费用，可调用本人在线设备的能力。不会建立持久会话。测试套件使用本地模拟模型，执行 `mvn -pl application -am -Dtest=SecurityIntegrationTest#agentPublishingIsAtomicImmutableAndOwnerScoped -Dsurefire.failIfNoSpecifiedTests=false test` 可独立验证发布和调试流程。
+调试接口同步调用已配置模型，可能产生费用，可调用本人在线设备的能力。不会建立持久会话。测试套件使用本地模拟模型，执行 `mvn -Dtest=SecurityIntegrationTest#agentPublishingIsAtomicImmutableAndOwnerScoped test` 可独立验证发布和调试流程。
 
 ## AgentRuntime 与流式调试
 
@@ -472,7 +411,7 @@ curl -i -X POST "http://127.0.0.1:8080/api/v1/runs/$RUN_ID/cancel" \
 | GET /api/v1/conversations/{id}/messages | 按 sequence 正序读取消息、运行状态和助手回复的用量 |
 | GET /api/v1/conversations/{id}/usage | 汇总成功轮数和模型报告的输入、输出、总 Token 数 |
 
-列表接口使用 page 和 size，默认第 1 页、每页 20 条，最多 100 条。每条新用户消息必须提供独立的 Idempotency-Key，长度不超过 128。网络重试沿用原键及内容，已结束的请求返回同一个终态，不重复调用模型。同一会话并发发送或复用键更改内容返回 409。重试已失败的推理需使用新键。
+列表接口使用 cursor 和 limit，默认从偏移量 0 开始，每次返回 20 条，最多 100 条。每条新用户消息必须提供独立的 Idempotency-Key，长度不超过 128。网络重试沿用原键及内容，已结束的请求返回同一个终态，不重复调用模型。同一会话并发发送或复用键更改内容返回 409。重试已失败的推理需使用新键。
 
 ```bash
 curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/stream" \
@@ -486,7 +425,7 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 
 ## 按目标自动编排
 
-向 Babata 描述目标和输入。单个能力或已有流程足够时，助手可直接引用目录版本。需要组合时，助手生成固定图，或者在需要中间证据时提出动态计划。生成计划当前使用即时触发，确认后才在同一事务内发布和启动。定时与事件能力的范围见[持续任务](#b2-对话创建持续任务)。
+向 Babata 描述目标和输入。单个能力或已有流程足够时，助手可直接引用目录版本。需要组合时，助手生成固定图，或者在需要中间证据时提出动态计划。生成计划当前使用即时触发，确认后才在同一事务内发布和启动。定时与事件能力的范围见[持续任务](#对话创建持续任务)。
 
 ### 参数与授权
 
@@ -515,7 +454,7 @@ export P5_PYTHON=/tmp/babata-creative/bin/python
 在后端启动环境中设置相同的目录与清单。清单属于可选扩展，未配置时平台不注册这些模板。旧文件队列的下载也需要保留对应注册表和私有目录。演示模式用提示词生成测试色卡，视频和模型均由本地工具实际制作。
 
 1. 打开“工作流工作室”，输入新名称。默认图将 `concept` 的图片资产传入 `clip`。点击“校验并发布”，输入一段文字后点击“运行已发布版本”。
-2. 在任务中心检查等待和完成状态，分别下载 PNG、3 秒 MP4 和质检报告。API 使用 `GET /api/v1/creative/{stepId}/asset` 和 `/qa`，仅已完成步骤的所属账户可下载。
+2. 在任务中心检查等待和完成状态，分别下载 PNG、3 秒 MP4 和质检报告。API 使用 `GET /api/v1/steps/{stepId}/attachments/asset` 和 `/qa`，仅已完成步骤的所属账户可下载。
 3. 重开草稿，选中 clip，将能力切换到“浮雕 · Blender”。在高级 JSON 中可给该节点增加 `"targetHeightMm":160`，范围 1–500。应用并发布新版本。下载 GLB 和报告，检查实际高度、体积、法线、连通组件、非流形边、UV 和纹理。此模板制作带纹理的图片浮雕，未做打印认证。
 4. 如需单独重做视频，创建单节点工作流，使用 `video.compose@1` 并将 `artifactId` 映射到 `${input.text}`。运行时传入已成功图片步骤的十进制 ID，即可复用原图。
 
@@ -551,17 +490,17 @@ Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多�
 
 ### 回归与回退
 
-执行 `mvn clean verify` 后运行 `python3 scripts/check-core-package.py`。本次无数据库迁移。回退前停止创建新图，等待或取消活动运行并核对未决回执。旧服务不能消费新的 CALL 步骤，应保留对应版本的执行器直至运行结束。保留历史版本、账户授权记录和目录资产，再切换应用版本。
+执行 `mvn clean verify` 后运行 `python3 scripts/check-core-package.py`。回退前停止创建新图，等待或取消活动运行并核对未决回执。旧服务不能消费新的 CALL 步骤，应保留对应版本的执行器直至运行结束。保留历史版本、账户授权记录和目录资产，再切换应用版本。
 
 ```bash
 (cd clients/creative && "$P5_PYTHON" -B -m unittest)
-(cd web-studio && npm test && npm run build)
-mvn -pl application -am test '-Dtest=DynamicPlanTest,SecurityIntegrationTest#dynamicReplan+plannerConfirmation+nestedTeam+creativeWorkflow' -Dsurefire.failIfNoSpecifiedTests=false
+(cd web-studio && npm run build)
+mvn test '-Dtest=SecurityIntegrationTest#dynamicReplan+plannerConfirmation+nestedTeam+creativeWorkflow'
 ```
 
 设置 P5_PYTHON 时，创作集成测试会启动独立进程生成图片和视频。省略时使用测试清单。浏览器回归沿用 StudioE2eIT。创作与模拟转写使用不同版本授权，暂不支持放入同一张图。
 
-## B4 从对话运行已发布的工作流
+## 从对话运行已发布的工作流
 
 先在账户中发布工作流，在对话中说明目标和输入。Babata 可从目录选择适用版本，无需固定命令或工作流编号。核对提案中的版本与输入后确认。若定义重新发布，旧提案不可执行。重复确认已提交的卡片只返回原回执。
 
@@ -571,5 +510,3 @@ mvn -pl application -am test '-Dtest=DynamicPlanTest,SecurityIntegrationTest#dyn
 
 - `blender.hull@1` 接收横排等宽的正、侧、俯三张方形轮廓图，白色为实体，三图须等比例对齐。按 32³ 体素求交、焊接、校正法线、三角化、导出并回读 GLB。适合轮廓近似，无法还原轮廓不可见的凹面。
 - `video.montage@1` 将偶数宽图片的左右两幅各显示两秒。管理员在当前私有作业目录放入已获授权的 `0.wav`、`1.wav` 和对应的单行 UTF-8 字幕 `0.txt`、`1.txt`。素材齐备后启动，每段音频裁剪或补静音至两秒。交付 H.264、AAC、mov_text 三轨 MP4。未开放聊天指定文件路径或远程下载。
-
-按 [B4 验收记录](docs/b4-acceptance.md) 复验。真实规划单独执行 `python3 scripts/verify-b1-live.py --b4`，使用 B1 相同的三个模型变量，可能计费。设备和外部服务的未验收项见记录。

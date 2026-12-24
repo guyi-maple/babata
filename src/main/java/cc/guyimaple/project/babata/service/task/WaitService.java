@@ -1,0 +1,16 @@
+package cc.guyimaple.project.babata.service.task;
+
+import cc.guyimaple.project.babata.entity.task.TaskRunEntity;
+import cc.guyimaple.project.babata.entity.task.TaskStepEntity;
+
+/** 负责在任务事务内登记前置条件，并在独立事务内推进消息。 */
+public interface WaitService {
+    /** 在首次入队前建立订阅或审批，未配置时保持可领取。 */
+    void register(TaskRunEntity run, TaskStepEntity step);
+
+    /** 批量投递并按消费者去重。 */
+    void deliver();
+
+    /** 最多推进一条可恢复或到期的订阅。 */
+    boolean resume();
+}

@@ -1,0 +1,55 @@
+package cc.guyimaple.project.babata.config.task;
+
+import cc.guyimaple.project.babata.domain.task.StepExecutor;
+import cc.guyimaple.project.babata.dto.task.SchedulerLimits;
+import cc.guyimaple.project.babata.runtime.task.StepWorker;
+import cc.guyimaple.project.babata.runtime.task.TaskPoller;
+import cc.guyimaple.project.babata.service.task.StepLeaseService;
+import cc.guyimaple.project.babata.service.task.TaskMaintenance;
+import cc.guyimaple.project.babata.service.task.WaitService;
+import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+/** 装配每个应用实例独立的持久任务轮询器和事务服务。 */
+@Configuration(proxyBeanMethods = false)
+@EnableScheduling
+class TaskScheduling {
+    @Bean
+    org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler taskScheduler() {
+        // 模型工作线程可能长时间等待网络，定时触发和订阅必须仍可推进。
+        var scheduler = new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(3);
+        return scheduler;
+    }
+
+    @Bean
+    Clock taskClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    SchedulerLimits limits(@Value("${babata.tasks.global-limit:5}") int global,
+                           @Value("${babata.tasks.owner-limit:3}") int owner,
+                           @Value("${babata.tasks.model-limit:2}") int model,
+                           @Value("${babata.tasks.max-attempts:3}") int maxAttempts) {
+        return new SchedulerLimits(global, owner, model, maxAttempts);
+    }
+
+    @Bean
+    StepWorker stepWorker(StepLeaseService leases, StepExecutor executor,
+                          @Value("${babata.tasks.lease-seconds:60}") int seconds) {
+        return new StepWorker(leases, executor, seconds);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "babata.tasks.enabled", matchIfMissing = true)
+    TaskPoller taskPoller(cc.guyimaple.project.babata.service.task.FlowGramService flowGram,
+                          StepWorker worker, TaskMaintenance timers, WaitService waits, Clock clock,
+                          cc.guyimaple.project.babata.service.orchestration.GraphService graphs) {
+        return new TaskPoller(flowGram, worker, graphs, timers, waits, clock);
+    }
+}

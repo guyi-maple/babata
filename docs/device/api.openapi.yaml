@@ -7,12 +7,6 @@ servers:
 security:
   - user: []
 paths:
-  /connectors/devices:
-    get:
-      summary: 列出当前账户全部已配对设备连接器
-      responses:
-        '200':
-          $ref: '#/paths/~1devices/get/responses/200'
   /connectors/devices/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
     put:
@@ -62,7 +56,7 @@ paths:
                 properties:
                   ticket: {$ref: '#/components/schemas/Secret'}
                   expiresAt: {type: string, format: date-time}
-  /devices:
+  /connectors/devices:
     get:
       summary: 当前账户的设备与已声明能力
       responses:

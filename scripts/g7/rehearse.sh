@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 old=aa197880e98bc2384d8c30a119f3485e22822a5e
-changes=common/src/main/resources/db/changelog/changes
+changes=src/main/resources/db/changelog/changes
 container=$(docker run --rm -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17)
 trap 'docker stop -t 1 "$container" >/dev/null' EXIT
 inside() { docker exec -i "$container" "$@"; }
@@ -13,7 +13,7 @@ for i in {1..60}; do
 done
 inside createdb -U postgres rehearsal
 {
-    for f in $(git ls-tree -r --name-only "$old" "$changes" | grep '\.sql$'); do
+    for f in $(git ls-tree -r --name-only "$old" "common/$changes" | grep '\.sql$'); do
         git show "$old:$f"
         echo
     done
