@@ -1,0 +1,270 @@
+{
+  "model": "deepseek-flash",
+  "provider": "api.deepseek.com",
+  "cost": null,
+  "config": [
+    {
+      "command": {
+        "kind": "AGENT",
+        "name": "育苗核算",
+        "operation": "DRAFT",
+        "expected": 0,
+        "body": {
+          "model": "model:884640202604549@884640202608645",
+          "instructions": "计算发芽率，结果为整数百分比并带%号。你只负责当前一步，按输入形态判断：①收到任务原文时必须生成复核单，内容为批号、原始数据、算式和格式标记。已确认的交付要求若含CSV，标记为“格式CSV”，否则标记为“格式等号”。交付格式仅约束末步。②收到复核单时重新核算，按格式标记只输出一行。格式CSV用英文逗号分隔批号和结果，格式等号用等号分隔批号和结果。③若输入已是单行批号和结果，必须原样保留分隔符，尤其不能把逗号改为等号。最终无表头、无空格、无解释。"
+        }
+      },
+      "receipt": {
+        "createdAt": "2026-12-24T11:50:17.096304Z",
+        "ref": "",
+        "kind": "AGENT",
+        "release": "",
+        "name": "育苗核算",
+        "source": "USER:f0ff58a4-92c9-4d2e-8c03-0570aae138e9",
+        "state": {
+          "visibility": "OWNER",
+          "impact": {
+            "tasks": [],
+            "configurations": []
+          },
+          "draft": {
+            "model": "model:884640202604549@884640202608645",
+            "instructions": "计算发芽率，结果为整数百分比并带%号。你只负责当前一步，按输入形态判断：①收到任务原文时必须生成复核单，内容为批号、原始数据、算式和格式标记。已确认的交付要求若含CSV，标记为“格式CSV”，否则标记为“格式等号”。交付格式仅约束末步。②收到复核单时重新核算，按格式标记只输出一行。格式CSV用英文逗号分隔批号和结果，格式等号用等号分隔批号和结果。③若输入已是单行批号和结果，必须原样保留分隔符，尤其不能把逗号改为等号。最终无表头、无空格、无解释。"
+          },
+          "contract": "TEXT_TO_TEXT",
+          "check": {
+            "pin": "70dcdc7e00b9bb191c719f23dc93ff2a8d028e79be9f0934500a173ab1cc3a7b",
+            "status": "READY"
+          }
+        },
+        "id": "884640215433221",
+        "operation": "DRAFT",
+        "enabled": false,
+        "revision": 1
+      }
+    },
+    {
+      "command": {
+        "kind": "AGENT",
+        "name": "育苗核算",
+        "operation": "PUBLISH",
+        "expected": 1
+      },
+      "receipt": {
+        "createdAt": "2026-12-24T11:50:17.124420Z",
+        "ref": "",
+        "kind": "AGENT",
+        "release": "AGENT:育苗核算@2",
+        "name": "育苗核算",
+        "source": "USER:92653da5-1c6d-4583-9579-544991cfc693",
+        "state": {
+          "visibility": "OWNER",
+          "pin": "70dcdc7e00b9bb191c719f23dc93ff2a8d028e79be9f0934500a173ab1cc3a7b",
+          "release": "AGENT:育苗核算@2",
+          "impact": {
+            "tasks": [],
+            "configurations": []
+          },
+          "contract": "TEXT_TO_TEXT",
+          "published": {
+            "model": "model:884640202604549@884640202608645",
+            "instructions": "计算发芽率，结果为整数百分比并带%号。你只负责当前一步，按输入形态判断：①收到任务原文时必须生成复核单，内容为批号、原始数据、算式和格式标记。已确认的交付要求若含CSV，标记为“格式CSV”，否则标记为“格式等号”。交付格式仅约束末步。②收到复核单时重新核算，按格式标记只输出一行。格式CSV用英文逗号分隔批号和结果，格式等号用等号分隔批号和结果。③若输入已是单行批号和结果，必须原样保留分隔符，尤其不能把逗号改为等号。最终无表头、无空格、无解释。"
+          },
+          "enabled": true
+        },
+        "id": "884640215547909",
+        "operation": "PUBLISH",
+        "enabled": true,
+        "revision": 2
+      }
+    },
+    {
+      "command": {
+        "kind": "AGENT",
+        "name": "育苗核算",
+        "operation": "BIND",
+        "expected": 2
+      },
+      "receipt": {
+        "createdAt": "2026-12-24T11:50:17.187253Z",
+        "ref": "agent-connector:884640215724037@1",
+        "kind": "AGENT",
+        "release": "AGENT:育苗核算@2",
+        "name": "育苗核算",
+        "source": "USER:9debd1f2-7801-436d-a891-5af620597782",
+        "state": {
+          "pin": "70dcdc7e00b9bb191c719f23dc93ff2a8d028e79be9f0934500a173ab1cc3a7b",
+          "visibility": "OWNER",
+          "release": "AGENT:育苗核算@2",
+          "impact": {
+            "tasks": [],
+            "configurations": []
+          },
+          "contract": "TEXT_TO_TEXT",
+          "runtime": {
+            "ref": "agent-connector:884640215724037@1",
+            "binding": "aea0b4554471b32878486c5878757d22befc48a4dd5f1b2ae4f5fe2469ab8ed0"
+          },
+          "published": {
+            "model": "model:884640202604549@884640202608645",
+            "instructions": "计算发芽率，结果为整数百分比并带%号。你只负责当前一步，按输入形态判断：①收到任务原文时必须生成复核单，内容为批号、原始数据、算式和格式标记。已确认的交付要求若含CSV，标记为“格式CSV”，否则标记为“格式等号”。交付格式仅约束末步。②收到复核单时重新核算，按格式标记只输出一行。格式CSV用英文逗号分隔批号和结果，格式等号用等号分隔批号和结果。③若输入已是单行批号和结果，必须原样保留分隔符，尤其不能把逗号改为等号。最终无表头、无空格、无解释。"
+          },
+          "enabled": true
+        },
+        "id": "884640215805957",
+        "operation": "BIND",
+        "enabled": true,
+        "revision": 3
+      }
+    }
+  ],
+  "messages": [
+    {
+      "chat": "884640203190277",
+      "text": "请用名为「未安装」的助手核算，若没有请说明缺口，不要改投。",
+      "reply": "当前可用目录中没有名为「未安装」的助手，只有已发布候选「通用助手」，但它的用途是内置智能体文本对话，名称也不匹配。按你的要求不改投其他助手，因此本轮没有执行核算，缺口是：缺少可用的「未安装」助手（未发布或未出现在本轮候选中）。"
+    },
+    {
+      "chat": "884640203190277",
+      "text": "我要核算种子发芽率，还没提供材料，请先问我缺少哪些数据，暂不选择助手。",
+      "reply": "好的，暂不选择助手。核算种子发芽率还缺以下数据，请补充：1）供试种子总数（每份样本粒数）；2）发芽种子数（以及计数截止天数，例如第7天/第14天）；3）要求的发芽标准（如胚根突破种皮多长算发芽）和统计口径（发芽率＝发芽种子数/供试种子数×100%，是否还需发芽势）；4）重复组数及每组数据；5）种子种类/品种与试验条件（温度、水分等，若口径已约定可略）；6）结果是否需要百分比小数位或分级判定标准。"
+    },
+    {
+      "chat": "884640203190277",
+      "text": "请用「育苗核算」计算 S17 发芽37粒，共50粒。这个助手已完成账户配置、发布与绑定，请从本轮可用文本助手列表选择，使用纯文本委派，不调用网关工具。只用指定文本助手串行委派两步，第一步计算并出复核单，第二步仍由同一助手复核并交付。现在立即执行一次。",
+      "reply": "已生成文本提案，请核对执行助手、触发条件和输入后决定是否执行。"
+    }
+  ],
+  "decisions": [
+    {
+      "card": {
+        "id": "884640240828421",
+        "revision": 1,
+        "digest": "cb68caf9272308551a0e5ee2b13d525d4f541b2db64ce16a525fb738af0bdd7f",
+        "objective": "核算 S17 种子发芽率，先计算并出具复核单，再由同一助手复核并交付最终结果",
+        "input": "请核算 S17 种子发芽率：发芽 37 粒，共 50 粒。第一步计算发芽率并出具复核单；第二步仍由你复核并交付最终结果。原文：请用「育苗核算」计算 S17 发芽37粒，共50粒。这个助手已完成账户配置、发布与绑定，请从本轮可用文本助手列表选择，使用纯文本委派，不调用网关工具。只用指定文本助手串行委派两步，第一步计算并出复核单，第二步仍由同一助手复核并交付。现在立即执行一次。",
+        "executorRef": "agent-connector:884640215724037@1",
+        "executorName": "育苗核算 #884640215547909 → 育苗核算 #884640215547909",
+        "state": "PENDING",
+        "taskId": null,
+        "runId": null,
+        "schedule": "立即启动 · 重入 SKIP · 每轮 4096 Token",
+        "conflict": null,
+        "scope": "WORKFLOW"
+      },
+      "replay": {
+        "id": "884640240828421",
+        "revision": 1,
+        "digest": "cb68caf9272308551a0e5ee2b13d525d4f541b2db64ce16a525fb738af0bdd7f",
+        "objective": "核算 S17 种子发芽率，先计算并出具复核单，再由同一助手复核并交付最终结果",
+        "input": "请核算 S17 种子发芽率：发芽 37 粒，共 50 粒。第一步计算发芽率并出具复核单；第二步仍由你复核并交付最终结果。原文：请用「育苗核算」计算 S17 发芽37粒，共50粒。这个助手已完成账户配置、发布与绑定，请从本轮可用文本助手列表选择，使用纯文本委派，不调用网关工具。只用指定文本助手串行委派两步，第一步计算并出复核单，第二步仍由同一助手复核并交付。现在立即执行一次。",
+        "executorRef": "agent-connector:884640215724037@1",
+        "executorName": "育苗核算 #884640215547909 → 育苗核算 #884640215547909",
+        "state": "SUBMITTED",
+        "taskId": "884640241082373",
+        "runId": "884640241217541",
+        "schedule": "立即启动 · 重入 SKIP · 每轮 4096 Token",
+        "conflict": null,
+        "scope": "WORKFLOW"
+      }
+    }
+  ],
+  "runs": [
+    {
+      "task": "tasks/884640241082373",
+      "run": {
+        "state": "WAITING_EVENT",
+        "createdAt": "2026-12-24T11:50:23.391834Z",
+        "triggerVersion": 1,
+        "runId": "884640241217541",
+        "planVersion": 1,
+        "usedTokens": 0
+      },
+      "steps": [
+        {
+          "stepId": "884640241659909",
+          "logicalStepId": "s1",
+          "state": "WAITING_EVENT",
+          "attemptNo": 1,
+          "reason": "BUDGET_EXHAUSTED",
+          "retryAt": null,
+          "partialText": null,
+          "text": null,
+          "attachments": []
+        }
+      ],
+      "audit": [
+        {
+          "confirmation": "",
+          "state": "WAITING_EVENT",
+          "id": "s1",
+          "type": "AGENT",
+          "attempts": 1,
+          "parents": [],
+          "executor": "agent-connector:884640215724037@1"
+        },
+        {
+          "confirmation": "",
+          "state": "BLOCKED",
+          "id": "s2",
+          "type": "AGENT",
+          "attempts": 0,
+          "parents": [
+            "s1"
+          ],
+          "executor": "agent-connector:884640215724037@1"
+        }
+      ],
+      "target": "agent-connector:884640215724037@1",
+      "seconds": 127.568
+    }
+  ],
+  "faults": [],
+  "usage": {
+    "conversations/884640203190277": {
+      "completedTurns": 3,
+      "promptTokens": 6561,
+      "completionTokens": 1507,
+      "totalTokens": 8068
+    },
+    "conversations/884640203575301": {
+      "completedTurns": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "totalTokens": 0
+    }
+  },
+  "choices": {
+    "育苗核算": [
+      {
+        "ref": "agent-connector:884640202878981@1",
+        "name": "通用助手",
+        "purpose": "内置智能体文本对话",
+        "deviceId": null,
+        "deviceName": null,
+        "toolId": null,
+        "deviceVersion": null
+      },
+      {
+        "ref": "agent-connector:884640215724037@1",
+        "name": "育苗核算 #884640215547909",
+        "purpose": "受限文本配置",
+        "deviceId": null,
+        "deviceName": null,
+        "toolId": null,
+        "deviceVersion": null
+      }
+    ]
+  },
+  "elapsedSeconds": 138.742,
+  "publications": [
+    {
+      "binding": "a5c4041697b6c3a9825f4f787fb403f4a92340645786cf576d28306e4517d6a0",
+      "remaining": 6,
+      "ref": "agent-connector:884640215724037@1",
+      "revision": 1,
+      "enabled": true
+    }
+  ],
+  "seedFailure": "AssertionError "
+}

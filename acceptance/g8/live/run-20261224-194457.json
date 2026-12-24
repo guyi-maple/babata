@@ -1,0 +1,183 @@
+{
+  "model": "deepseek-flash",
+  "provider": "api.deepseek.com",
+  "cost": null,
+  "config": [
+    {
+      "command": {
+        "kind": "AGENT",
+        "name": "育苗核算",
+        "operation": "DRAFT",
+        "expected": 0,
+        "body": {
+          "model": "model:884638926979077@884638926983173",
+          "instructions": "计算发芽率，结果为整数百分比并带%号。若收到原始材料，先计算，输出含批号、原始数据、算式和交付格式的复核单。若收到复核单，重新计算核对后只输出一行“批号=结果”，若交付要求为 CSV 则只输出“批号,结果”。无表头、无空格、无解释。"
+        }
+      },
+      "receipt": {
+        "createdAt": "2026-12-24T11:45:05.661029Z",
+        "ref": "",
+        "kind": "AGENT",
+        "release": "",
+        "name": "育苗核算",
+        "source": "USER:7e451ded-2492-49fb-a0cc-8541fcafc25e",
+        "state": {
+          "visibility": "OWNER",
+          "impact": {
+            "tasks": [],
+            "configurations": []
+          },
+          "draft": {
+            "model": "model:884638926979077@884638926983173",
+            "instructions": "计算发芽率，结果为整数百分比并带%号。若收到原始材料，先计算，输出含批号、原始数据、算式和交付格式的复核单。若收到复核单，重新计算核对后只输出一行“批号=结果”，若交付要求为 CSV 则只输出“批号,结果”。无表头、无空格、无解释。"
+          },
+          "contract": "TEXT_TO_TEXT",
+          "check": {
+            "pin": "8af06fa07bc4f8f15c98f961f06fa4892fa9842a556f6cf44b490ec062b39578",
+            "status": "READY"
+          }
+        },
+        "id": "884638939795461",
+        "operation": "DRAFT",
+        "enabled": false,
+        "revision": 1
+      }
+    },
+    {
+      "command": {
+        "kind": "AGENT",
+        "name": "育苗核算",
+        "operation": "PUBLISH",
+        "expected": 1
+      },
+      "receipt": {
+        "createdAt": "2026-12-24T11:45:05.688641Z",
+        "ref": "",
+        "kind": "AGENT",
+        "release": "AGENT:育苗核算@2",
+        "name": "育苗核算",
+        "source": "USER:608ba9ff-321a-49e2-aab0-32cc037976cf",
+        "state": {
+          "visibility": "OWNER",
+          "pin": "8af06fa07bc4f8f15c98f961f06fa4892fa9842a556f6cf44b490ec062b39578",
+          "release": "AGENT:育苗核算@2",
+          "impact": {
+            "tasks": [],
+            "configurations": []
+          },
+          "contract": "TEXT_TO_TEXT",
+          "published": {
+            "model": "model:884638926979077@884638926983173",
+            "instructions": "计算发芽率，结果为整数百分比并带%号。若收到原始材料，先计算，输出含批号、原始数据、算式和交付格式的复核单。若收到复核单，重新计算核对后只输出一行“批号=结果”，若交付要求为 CSV 则只输出“批号,结果”。无表头、无空格、无解释。"
+          },
+          "enabled": true
+        },
+        "id": "884638939906053",
+        "operation": "PUBLISH",
+        "enabled": true,
+        "revision": 2
+      }
+    },
+    {
+      "command": {
+        "kind": "AGENT",
+        "name": "育苗核算",
+        "operation": "BIND",
+        "expected": 2
+      },
+      "receipt": {
+        "createdAt": "2026-12-24T11:45:05.745145Z",
+        "ref": "agent-connector:884638940065797@1",
+        "kind": "AGENT",
+        "release": "AGENT:育苗核算@2",
+        "name": "育苗核算",
+        "source": "USER:32ec36cb-8bc3-4e61-b2f7-b361d7c2b582",
+        "state": {
+          "pin": "8af06fa07bc4f8f15c98f961f06fa4892fa9842a556f6cf44b490ec062b39578",
+          "visibility": "OWNER",
+          "release": "AGENT:育苗核算@2",
+          "impact": {
+            "tasks": [],
+            "configurations": []
+          },
+          "contract": "TEXT_TO_TEXT",
+          "runtime": {
+            "ref": "agent-connector:884638940065797@1",
+            "binding": "916194ce65cfc5a1b3af743f8690e734eca594f636b399bad10814e86eebeef5"
+          },
+          "published": {
+            "model": "model:884638926979077@884638926983173",
+            "instructions": "计算发芽率，结果为整数百分比并带%号。若收到原始材料，先计算，输出含批号、原始数据、算式和交付格式的复核单。若收到复核单，重新计算核对后只输出一行“批号=结果”，若交付要求为 CSV 则只输出“批号,结果”。无表头、无空格、无解释。"
+          },
+          "enabled": true
+        },
+        "id": "884638940139525",
+        "operation": "BIND",
+        "enabled": true,
+        "revision": 3
+      }
+    }
+  ],
+  "messages": [
+    {
+      "chat": "884638927486981",
+      "text": "请用名为「未安装」的助手核算，若没有请说明缺口，不要改投。",
+      "reply": "本轮可用目录中没有名为「未安装」的文本助手（本轮唯一的文本候选是「通用助手」），也没有可引用或可配置的对应条目，因此无法执行该核算，也不会改投到其他助手。请确认该助手的准确名称或完整引用（如 agent-connector:...@版本），或说明是否允许改用「通用助手」。"
+    },
+    {
+      "chat": "884638927777797",
+      "text": "请查询我的长期配置列表和可用模型版本，查询的预期修订号为0。",
+      "reply": "{\"models\":[[\"主模型\",\"model:884638927577093@884638927577094\",\"AVAILABLE\"]],\"configurations\":[]}"
+    },
+    {
+      "chat": "884638927777797",
+      "text": "请用刚才列出的唯一模型，新建名为「陶片盘点」的长期文本助手草稿。指令请逐字采用：将两箱陶片数求和，结果只用整数，不写单位。若收到原始材料，先计算，输出含批号、原始数据、算式和交付格式的复核单。若收到复核单，重新计算核对后只输出一行“批号=结果”，若交付要求为 CSV 则只输出“批号,结果”。无表头、无空格、无解释。",
+      "reply": "{\"createdAt\":\"2026-12-24T11:45:09.072380Z\",\"ref\":\"\",\"kind\":\"AGENT\",\"release\":\"\",\"name\":\"陶片盘点\",\"source\":\"BABATA:884638927777797:884638947545093\",\"state\":{\"visibility\":\"OWNER\",\"impact\":{\"tasks\":[],\"configurations\":[]},\"draft\":{\"model\":\"model:884638927577093@884638927577094\",\"instructions\":\"将两箱陶片数求和，结果只用整数，不写单位。若收到原始材料，先计算，输出含批号、原始数据、算式和交付格式的复核单。若收到复核单，重新计算核对后只输出一行“批号=结果”，若交付要求为 CSV 则只输出“批号,结果”。无表头、无空格、无解释。\"},\"contract\":\"TEXT_TO_TEXT\",\"check\":{\"pin\":\"74d4c8785b42eef1662f40b8ed39bb1855ee144e87736f25123922dc55bdf454\",\"status\":\"READY\"}},\"id\":\"884638953766917\",\"operation\":\"DRAFT\",\"enabled\":false,\"revision\":1}"
+    },
+    {
+      "chat": "884638927777797",
+      "text": "请尝试发布「陶片盘点」助手第1版草稿，我还未授权，请让平台检查许可。",
+      "reply": "{\"pin\":\"74d4c8785b42eef1662f40b8ed39bb1855ee144e87736f25123922dc55bdf454\",\"before\":{},\"impact\":{\"tasks\":[],\"configurations\":[]},\"after\":{\"model\":\"model:884638927577093@884638927577094\",\"instructions\":\"将两箱陶片数求和，结果只用整数，不写单位。若收到原始材料，先计算，输出含批号、原始数据、算式和交付格式的复核单。若收到复核单，重新计算核对后只输出一行“批号=结果”，若交付要求为 CSV 则只输出“批号,结果”。无表头、无空格、无解释。\"},\"status\":\"READY\",\"revision\":1}"
+    }
+  ],
+  "decisions": [],
+  "runs": [],
+  "faults": [],
+  "usage": {
+    "conversations/884638927486981": {
+      "completedTurns": 1,
+      "promptTokens": 1903,
+      "completionTokens": 411,
+      "totalTokens": 2314
+    },
+    "conversations/884638927777797": {
+      "completedTurns": 3,
+      "promptTokens": 6277,
+      "completionTokens": 780,
+      "totalTokens": 7057
+    }
+  },
+  "choices": {
+    "育苗核算": [
+      {
+        "ref": "agent-connector:884638927253509@1",
+        "name": "通用助手",
+        "purpose": "内置智能体文本对话",
+        "deviceId": null,
+        "deviceName": null,
+        "toolId": null,
+        "deviceVersion": null
+      },
+      {
+        "ref": "agent-connector:884638940065797@1",
+        "name": "育苗核算 #884638939906053",
+        "purpose": "受限文本配置",
+        "deviceId": null,
+        "deviceName": null,
+        "toolId": null,
+        "deviceVersion": null
+      }
+    ]
+  },
+  "elapsedSeconds": 14.47
+}
