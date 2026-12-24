@@ -9,7 +9,9 @@ modules = [m.text for m in ElementTree.parse(root / 'pom.xml').findall('./{*}mod
 blocked = ('jobsearch', 'recruitment', 'fixture', 'testconfiguration', 'securityintegrationtest',
            'test-classes/', 'src/test/', '-demo.json', '-sample.json')
 markers = ('重庆后端', '求职', 'salaryK', 'JobSearch', 'RecruitmentService', '/recruit',
-           '运行工作流 #', 'mock-transcript:', '模拟转写 ')
+           '运行工作流 #', 'mock-transcript:', '模拟转写 ', 'asr.transcribe@', 'mock.write@',
+           'feishu.doc.publish@', 'comfy.image@', 'video.compose@', 'video.montage@',
+           'blender.model@', 'blender.hull@')
 
 
 def check(jar, label):

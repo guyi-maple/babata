@@ -13,7 +13,7 @@ public final class FlowGramDocument {
 
     /** 冻结前检查节点身份及连线，草稿允许保留未完成的编辑。 */
     public static void validate(Map<String, Object> body) {
-        check(Set.of("schemaVersion", "layout", "document", "editor", "execution").containsAll(body.keySet()));
+        check(Set.of("schemaVersion", "layout", "document", "editor", "execution", "policy", "entry").containsAll(body.keySet()));
         boolean free = "free".equals(body.get("layout"));
         check(free || "fixed".equals(body.get("layout")));
         if (body.containsKey("execution")) {
@@ -25,6 +25,35 @@ public final class FlowGramDocument {
         var document = object(body.get("document"));
         check(!list(document.get("nodes")).isEmpty());
         visit(document.get("nodes"), free ? document.get("edges") : List.of(), free, 0);
+    }
+
+    /** 将声明式画布连线转换为同一受限 DSL，原生插件文档不取得网关权限。 */
+    public static Map<String,Object> plan(Map<String,Object> body) {
+        if (!Integer.valueOf(2).equals(body.get("schemaVersion"))) return body;
+        var graph = body.get("free".equals(body.get("layout")) ? "document" : "execution");
+        if (graph==null) return body;
+        var raw = list(object(graph).get("nodes"));
+        if (!body.containsKey("entry") && raw.stream().noneMatch(n -> Set.of("CALL","TOOL","AGENT")
+                .contains(object(n).getOrDefault("type","")))) return body;
+        var nodes = new java.util.ArrayList<Map<String,Object>>();
+        for (var item : raw) {
+            var node = object(item);
+            var data = new java.util.HashMap<>(object(node.getOrDefault("data",Map.of())));
+            data.put("id",id(node.get("id")));
+            data.put("type",id(node.get("type")));
+            nodes.add(data);
+        }
+        var edges = new java.util.ArrayList<Map<String,Object>>();
+        for (var item : list(object(graph).get("edges"))) {
+            var edge = object(item);
+            var link = new java.util.HashMap<String,Object>();
+            link.put("from",id(edge.get("sourceNodeID")));
+            link.put("to",id(edge.get("targetNodeID")));
+            if (edge.containsKey("when")) link.put("when",edge.get("when"));
+            edges.add(link);
+        }
+        return Map.of("schemaVersion",1,"entry",id(body.get("entry")),"policy",object(body.get("policy")),
+                "nodes",nodes,"edges",edges);
     }
 
     private static void visit(Object nodes, Object edges, boolean free, int depth) {

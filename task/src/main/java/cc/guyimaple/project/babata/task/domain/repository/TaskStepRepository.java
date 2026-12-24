@@ -28,12 +28,15 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                 SELECT s.id FROM task_step s
                 JOIN task_run r ON r.id = s.run_id AND r.owner_id = s.owner_id
                 WHERE (s.logical_step_id = 'main' OR r.graph_ready IS NOT NULL)
-                  AND (s.executor_ref LIKE 'agent:%' OR s.executor_ref LIKE 'agent-connector:%'
+                  AND (s.executor_ref LIKE 'agent:%' OR s.executor_ref LIKE 'agent-connector:%' OR s.input->>'kind'='capability'
                     OR (r.version_snapshot->>'kind'='capability' AND r.version_snapshot->>'ref'=s.executor_ref))
                   AND s.due_at <= statement_timestamp()
                   AND s.status = 'QUEUED' AND ((r.graph_ready IS NULL AND r.state = 'QUEUED')
                     OR (r.graph_ready IS NOT NULL AND r.state = 'RUNNING')) AND r.deadline > statement_timestamp()
-                  AND NOT EXISTS (SELECT 1 FROM task_step f WHERE f.run_id = r.id AND f.status = 'FAILED')
+                  AND NOT EXISTS (SELECT 1 FROM task_step f WHERE f.run_id = r.id AND f.status = 'FAILED'
+                      AND (r.version_snapshot->'dynamic' IS NULL OR f.logical_step_id !~ '^v[1-4]_work_'))
+                  AND NOT EXISTS (SELECT 1 FROM task_step w WHERE w.run_id=r.id AND w.status='WAITING_EVENT'
+                      AND w.reason IN ('RECONCILE','AUTHORIZATION_CHANGED','BUDGET_EXHAUSTED'))
                   AND (SELECT count(*) FROM active) < :globalLimit
                   AND (SELECT count(*) FROM active a WHERE a.owner_id = s.owner_id) < :ownerLimit
                   AND (SELECT count(*) FROM active a WHERE a.model = (COALESCE(s.input #>> '{model,modelConnectorId}', s.input #>> '{model,profileId}',
@@ -59,7 +62,7 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
     @Query(value = """
             SELECT s.* FROM task_step s JOIN task_run r ON s.owner_id = r.owner_id AND s.run_id = r.id
             WHERE ((s.status = r.state AND s.logical_step_id = 'main' AND r.graph_ready IS NULL)
-                OR (r.graph_ready IS NOT NULL AND (s.executor_ref LIKE 'agent:%' OR s.executor_ref LIKE 'agent-connector:%')
+                OR (r.graph_ready IS NOT NULL AND (s.executor_ref LIKE 'agent:%' OR s.executor_ref LIKE 'agent-connector:%' OR s.input->>'kind'='capability')
                     AND r.state IN ('RUNNING','CANCEL_REQUESTED')))
               AND ((s.status IN ('RUNNING','CANCEL_REQUESTED') AND s.lease_until <= statement_timestamp())
                OR (s.status = 'RETRY_WAIT' AND s.due_at <= statement_timestamp())

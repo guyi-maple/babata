@@ -24,7 +24,7 @@ public class GatewayController {
     /** 申请调用，返回参数摘要。 */
     @PostMapping("/calls")
     public Map<String,Object> prepare(@RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        if (key.startsWith("reserved/")) throw new IllegalArgumentException();
+        if (key.startsWith("reserved/") || key.startsWith("plan/")) throw new IllegalArgumentException();
         return gateway.prepare(key, body);
     }
 

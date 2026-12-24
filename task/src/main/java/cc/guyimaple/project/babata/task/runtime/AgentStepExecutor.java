@@ -47,7 +47,11 @@ final class AgentStepExecutor implements StepExecutor {
             SecurityContextHolder.setContext(context);
             // 按运行快照分流，新增提供方不需要在调度器登记名称。
             if (!attempt.executorRef().startsWith("agent:") && !attempt.executorRef().startsWith("agent-connector:"))
-                return gateway.executeApproved(attempt);
+                try {
+                    return gateway.executeApproved(attempt);
+                } catch (cc.guyimaple.project.babata.domain.task.TaskConflict | java.util.NoSuchElementException denied) {
+                    return new StepOutcome(ExecutionState.FAILED,null,null,"AUTHORIZATION_CHANGED");
+                }
             var prepared = Objects.requireNonNull(transactions.execute(status -> prepare(attempt)));
             if (!identity.active() || Thread.currentThread().isInterrupted()) throw new IllegalStateException();
             var handle = prepared.agent().start(prepared.input(), prepared.context());

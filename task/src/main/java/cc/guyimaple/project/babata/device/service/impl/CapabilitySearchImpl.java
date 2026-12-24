@@ -141,7 +141,7 @@ public class CapabilitySearchImpl implements CapabilitySearch {
             if (def == null || def.getPublished() != version.getRevision()) continue;
             boolean team = "teams".equals(def.getKind());
             var ref = (team ? "team:" : "workflow:") + def.getId() + "@" + version.getId();
-            var body = version.getBody();
+            var body = cc.guyimaple.project.babata.orchestration.FlowGramDocument.plan(version.getBody());
             var fields = new TreeMap<String,Object>();
             if (team || body.containsKey("planner")) fields.put("text", TEXT);
             else if (body.get("nodes") instanceof List<?> nodes) {
@@ -149,7 +149,8 @@ public class CapabilitySearchImpl implements CapabilitySearch {
                     if (item instanceof Map<?,?> node && node.get("input") instanceof Map<?,?> input)
                         for (var value : input.values())
                             if (value instanceof String path && path.startsWith("${input.") && path.endsWith("}"))
-                                fields.put(path.substring(8, path.length()-1), TEXT);
+                                fields.put(path.substring(8, path.length()-1),
+                                        "CALL".equals(node.get("type")) ? Map.of() : TEXT);
                 }
             }
             var schema = JSON.createObjectNode().put("type","object").put("additionalProperties",false);
@@ -250,4 +251,11 @@ public class CapabilitySearchImpl implements CapabilitySearch {
             }
         }
     }
+    /** 批量解析计划引用，避免逐节点重建目录。 */
+    @Override
+    @Transactional(readOnly = true)
+    public List<CapabilityCandidate> resolveAll(Set<String> refs) {
+        return catalog().stream().filter(c -> refs.contains(c.ref())).toList();
+    }
+
 }

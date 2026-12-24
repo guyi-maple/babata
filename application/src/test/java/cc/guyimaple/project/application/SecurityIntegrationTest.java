@@ -68,7 +68,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 使用临时 PostgreSQL 和模拟身份端点验证账户隔离及业务接口。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@org.springframework.context.annotation.Import({ReceiptFixture.class,ArbitraryFixture.class,ConversationTestConfiguration.class})
+@org.springframework.context.annotation.Import({MappingFixture.class,ReceiptFixture.class,ArbitraryFixture.class,ConversationTestConfiguration.class})
 class SecurityIntegrationTest {
     private static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:17");
     private static final String ISSUER = "https://issuer.example.test";
@@ -116,6 +116,7 @@ class SecurityIntegrationTest {
         props.add("babata.task-sdk.secret", () -> SDK_SECRET);
         props.add("babata.tasks.enabled", () -> "false");
         renderRoot = java.nio.file.Files.createTempDirectory("render-test");
+        props.add("babata.creative.contracts",() -> ModuleLayout.ROOT.resolve("clients/creative/contracts.json").toString());
         props.add("babata.creative.directory",renderRoot::toString);
         DB.start();
         signingKey = new RSAKeyGenerator(2048).keyID("test").generate();
@@ -769,7 +770,7 @@ class SecurityIntegrationTest {
                 {"waitType":"TASK_COMPLETED","correlation":"%d"}
                 """.formatted(successor.runId()));
         var waiting = enqueue(alice, dependent + "/runs", "dependent", "input");
-        waits.deliver();
+        deliverPending();
         assertTrue(waits.resume());
         awaitTask(alice, waiting, "QUEUED");
         api(alice, "runs/" + waiting + "/cancel", "{}", 204);
@@ -860,7 +861,7 @@ class SecurityIntegrationTest {
         var decision = "{\"approved\":true,\"payloadHash\":\"" + audit.get("payloadHash").asString() + "\"}";
         assertEquals(204, revisionRequest(alice, "approvals/" + audit.get("id").asString() + "/decision",
                 decision, audit.get("version").asLong()).statusCode());
-        waits.deliver();
+        deliverPending();
         assertTrue(waits.resume());
         assertTrue(graphs.advance());
         awaitTask(alice, run, "SUCCEEDED");
@@ -914,7 +915,7 @@ class SecurityIntegrationTest {
         assertEquals(4, rows.size());
         var merge = rows.stream().filter(s -> s.getLogicalStepId().equals("merge")).findFirst().orElseThrow();
         assertEquals(2, ((java.util.Map<?, ?>) merge.getOutput().get("branches")).size());
-        // 首个分支耗尽预算后，在推进器写入终态前也不能派发兄弟节点。
+        // 预算耗尽时立即阻止兄弟节点，转人工后允许取消。
         var limited = publishPlan(token, "workflows", definition.replace("fanout", "limited"), 201);
         var stopped = invokePlan(token, limited + "/runs", "{\"left\":\"red\",\"right\":\"blue\"}");
         assertTrue(graphs.advance());
@@ -923,9 +924,11 @@ class SecurityIntegrationTest {
         assertTrue(leases.finish(failed, new StepOutcome(ExecutionState.FAILED, null, null, "BUDGET_EXHAUSTED")));
         assertTrue(leases.claim("blocked", 30).isEmpty());
         assertTrue(graphs.advance());
-        awaitTask(token, stopped, "FAILED");
+        awaitTask(token, stopped, "WAITING_EVENT");
+        assertTrue(api(token,"runs/"+stopped+"/steps",null,200).contains("BUDGET_EXHAUSTED"));
+        api(token,"runs/"+stopped+"/cancel","{}",204);
         var skipped = steps.findByOwnerIdAndRunIdOrderById(left.ownerId(), stopped).stream()
-                .filter(step -> "PLAN_STOPPED".equals(step.getReason())).findFirst().orElseThrow();
+                .filter(step -> step.getAttemptNo()==0 && step.getStatus()==ExecutionState.CANCELLED).findFirst().orElseThrow();
         assertEquals(ExecutionState.CANCELLED, skipped.getStatus());
         assertEquals(0, skipped.getAttemptNo());
 
@@ -1049,7 +1052,7 @@ class SecurityIntegrationTest {
                     awaitTask(token, Long.parseLong(id), "FAILED");
                     continue;
                 }
-                waits.deliver();
+                deliverPending();
                 assertTrue(waits.resume());
                 long grant = Long.parseLong(audit.get("grantId").asString());
                 assertEquals(1, grants.findById(grant).orElseThrow().getUsedCalls());
@@ -3376,6 +3379,132 @@ class SecurityIntegrationTest {
         for (int i=0;i<60 && !worker.poll();i++) Thread.sleep(100);
         assertTrue(api(owner,path,null,200).contains("SUCCEEDED"));
         assertEquals(before+1,fixture.deliveries.get());
+    }
+
+    @Autowired MappingFixture mapping;
+
+    private tools.jackson.databind.JsonNode mapping(String owner) throws Exception {
+        return gatewayJson.readTree(api(owner,"capabilities/search?q="+MappingFixture.CODE,null,200)).get(0);
+    }
+
+    private void approveStep(String owner,long run) throws Exception {
+        assertTrue(worker.poll());
+        var row = runs.findById(run).orElseThrow();
+        var last = steps.findByOwnerIdAndRunIdOrderById(row.getOwnerId(),run).getLast();
+        assertEquals(ExecutionState.RETRY_WAIT,last.getStatus(),last.getReason());
+        var call = api(owner,CALLS+"/"+last.getReason().substring("APPROVE_".length()),null,200);
+        approveCapability(owner,call,200);
+        approveCapability(owner,call,200);
+        Thread.sleep(2100);
+        assertTrue(worker.poll());
+        assertTrue(graphs.advance());
+    }
+
+    @Test
+    void g3GeneratedGraphAndCanvas() throws Exception {
+        var owner = jwt("g3-fixed",ISSUER,AUD,Instant.now().plusSeconds(600),signingKey);
+        publishTaskAgent(owner,"主助手");
+        var chat = bindBabata(owner);
+        var tool = mapping(owner);
+        var ref = tool.get("ref").asString();
+        String graph = """
+                {"schemaVersion":1,"entry":"a","policy":{"tokenBudget":4096,"maxCalls":2},
+                 "nodes":[{"id":"b","type":"CALL","ref":"%1$s","input":{"seed":"${steps.a.output.next}"}},
+                          {"id":"a","type":"CALL","ref":"%1$s","input":{"seed":"${input.start}"}}],
+                 "edges":[{"from":"a","to":"b"}]}
+                """.formatted(ref);
+        publishPlan(owner,"workflows","{\"name\":\"denied\","+graph.substring(1),403);
+        publishCapability(owner,tool,0,5);
+        int count = mapping.writes.get();
+        int index = 0;
+        for (var bad : List.of(graph.replace("output.next","output.foo"),graph.replace("steps.a","steps.b"),
+                graph.replace("\"${input.start}\"","\"wrong\""),graph.replace("maxCalls\":2","maxCalls\":1"),
+                graph.replace("\"to\":\"b\"","\"to\":\"a\""))) {
+            publishPlan(owner,"workflows","{\"name\":\"invalid"+index+++"\","+bad.substring(1),400);
+        }
+        var action = "执行已选流程 "+gatewayJson.writeValueAsString(Map.of("action","plan","objective","处理输入",
+                "plan",gatewayJson.readTree(graph),"input",Map.of("start",3)));
+        confirmTurn(owner,chat,action);
+        long run = Long.parseLong(gatewayJson.readTree(api(owner,lastProposal(owner,chat),null,200)).get("runId").asString());
+        assertTrue(graphs.advance());
+        assertEquals(count,mapping.writes.get());
+        approveStep(owner,run);
+        approveStep(owner,run);
+        assertEquals(count+2,mapping.writes.get());
+        assertEquals("{\"next\":5}",gatewayJson.readTree(api(owner,"runs/"+run,null,200)).path("text").asString());
+        var canvas = """
+                {"name":"canvas","schemaVersion":2,"layout":"free","entry":"x","policy":{},
+                "document":{"nodes":[{"id":"x","type":"CALL","data":{"ref":"%s","input":{"seed":9}}}],"edges":[]}}
+                """.formatted(ref);
+        publishPlan(owner,"workflows",canvas.replace("canvas","badcanvas").replace("seed","wrong"),400);
+        var path = publishPlan(owner,"workflows",canvas,201);
+        long second = invokePlan(owner,path+"/runs","{}");
+        assertTrue(graphs.advance());
+        approveStep(owner,second);
+        assertEquals(ExecutionState.SUCCEEDED,runs.findById(second).orElseThrow().getState());
+        assertEquals(count+3,mapping.writes.get());
+        // 撤权发生在计划冻结后，调度器不得重新绑定或投递。
+        long blocked = Long.parseLong(gatewayJson.readTree(api(owner,path+"/runs","{}",202,"blocked")).get("runId").asString());
+        assertTrue(graphs.advance());
+        publishCapability(owner,tool,1,0);
+        assertTrue(worker.poll());
+        assertTrue(graphs.advance());
+        assertEquals(ExecutionState.WAITING_EVENT,runs.findById(blocked).orElseThrow().getState());
+        assertTrue(api(owner,"runs/"+blocked+"/steps",null,200).contains("AUTHORIZATION_CHANGED"));
+        assertEquals(count+3,mapping.writes.get());
+        api(owner,"runs/"+blocked+"/cancel","{}",204);
+    }
+
+    @Test
+    void g3RepairRetainsReceipts() throws Exception {
+        var owner = jwt("g3-dynamic",ISSUER,AUD,Instant.now().plusSeconds(600),signingKey);
+        publishTaskAgent(owner,"planner");
+        var chat = bindBabata(owner);
+        var agent = gatewayJson.readTree(api(owner,"delegations/choices",null,200)).at("/0/ref").asString();
+        var tool = mapping(owner);
+        publishCapability(owner,tool,0,1);
+        var ref = tool.get("ref").asString();
+        int before = mapping.writes.get();
+        var graph = Map.of("schemaVersion",1,"planner",agent,"evaluator",agent,"candidates",List.of(agent,ref),
+                "policy",Map.of("timeoutSeconds",180,"tokenBudget",32000,"maxSteps",16));
+        var action = "执行已选流程 "+gatewayJson.writeValueAsString(Map.of("action","dynamic","objective","repair",
+                "plan",graph,"input",Map.of("text","目标")));
+        var task = confirmTurn(owner,chat,action);
+        var path = "tasks/"+task;
+        var original = api(owner,path,null,200);
+        long run = Long.parseLong(gatewayJson.readTree(api(owner,lastProposal(owner,chat),null,200)).get("runId").asString());
+        assertTrue(graphs.advance());
+        var delta = """
+                {"steps":[{"stepId":"verify","ref":"%s","input":"check","deliverable":"report","dependsOn":["first"]},
+                {"stepId":"first","ref":"%s","input":{"seed":7},"deliverable":"receipt","dependsOn":[]}]}
+                """.formatted(agent,ref);
+        completeAgent(delta);
+        approveStep(owner,run);
+        var failed = awaitBranch("partial");
+        assertTrue(leases.finish(failed,new StepOutcome(ExecutionState.FAILED,null,null,"CHECK_FAILED")));
+        assertTrue(graphs.advance());
+        completeAgent("{\"decision\":\"PASS\",\"reason\":\"wrong\"}");
+        completeAgent(delta.replace("first","renamed"));
+        // 重命名后的写入直接引用旧回执，下一步已经是验证助手。
+        assertEquals(agent,steps.findByOwnerIdAndRunIdOrderById(failed.ownerId(),run).getLast().getExecutorRef());
+        completeAgent("checked");
+        completeAgent("{\"decision\":\"PASS\",\"reason\":\"evidence\"}");
+        var row = runs.findById(run).orElseThrow();
+        assertEquals(ExecutionState.SUCCEEDED,row.getState());
+        assertEquals(2,row.getPlanVersion());
+        assertEquals(before+1,mapping.writes.get());
+        assertEquals(original,api(owner,path,null,200));
+        var history = steps.findByOwnerIdAndRunIdOrderById(row.getOwnerId(),run);
+        assertEquals(ExecutionState.FAILED,history.get(2).getStatus());
+        assertTrue(history.get(3).getInput().get("text").toString().contains("CHECK_FAILED"));
+        assertEquals(1,history.stream().filter(s -> ref.equals(s.getExecutorRef())).count());
+        assertTrue(history.get(5).getInput().get("text").toString().contains("v1_work_first"));
+    }
+
+    private void deliverPending() {
+        // 共享集成库可能累计多个投递批次，不能假定目标回执恰好位于前一百条。
+        for (int i=0;i<10;i++)
+            waits.deliver();
     }
 
 }

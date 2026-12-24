@@ -23,20 +23,30 @@ public final class DynamicPlan {
         String feedback = "";
         Map<String,String> previous = Map.of();
         var completed = new LinkedHashMap<String,String>();
-        var rendered = new HashSet<String>();
+        var evidence = new LinkedHashMap<String,String>();
+        var catalog = new TreeMap<String,Object>();
+        pool.forEach((ref,n) -> {
+            if (n.containsKey("contract")) catalog.put(ref,n.get("contract"));
+        });
+        int calls = limit(policy,"maxCalls",64,64);
+        var usage = new HashMap<String,Map<String,String>>();
         for (int round = 1; round <= 4; round++) {
             String prefix = "v" + round + "_";
             String planner = prefix + "planner";
             String evaluate = prefix + "evaluate";
-            String prompt = "仅返回一个 JSON 对象，禁止 Markdown。steps 是数组，每项严格包含 stepId（英文开头的短标识）、ref（原样复制一个可用版本）、input 和 deliverable（非空字符串）、dependsOn（本轮 ID 数组，无依赖用 []）。仅补缺失工作，禁止重复渲染。"
-                    + "视频和浮雕必须仅依赖一张生成图片，自动使用图片资产。可用版本 " + config.get("candidates") + "，剩余步骤 " + (max-plan.size()-3)
+            String prompt = "只返回 JSON 对象，steps 为数组。每项包含 stepId、ref、input、deliverable（交付标准）、dependsOn（同轮 ID 数组）。"
+                    + "助手输入为字符串，能力输入为对象，可引用 ${input.text} 和 ${steps.ID.output.字段}。历史成功结果用完整 ID。只修补缺失部分。"
+                    + "候选 " + config.get("candidates") + " 契约 " + JSON.writeValueAsString(catalog)
+                    + "，剩余步骤 " + (max-plan.size()-3)
                     + "，预算 " + policy.get("tokenBudget") + "，总时限秒 " + policy.get("timeoutSeconds")
                     + "，目标 " + objective + "，反馈 " + feedback + outputs(completed,rows);
             plan.add(agent(pool.get(config.get("planner")), planner, previous, prompt));
             if (!done(rows.get(planner))) return plan;
             var raw = parse(rows.get(planner));
-            if (raw.size()!=1 || !(raw.get("steps") instanceof List<?> steps) || steps.isEmpty()
-                    || plan.size()+steps.size()+2 > max) throw new IllegalArgumentException();
+            if (raw.size()!=1 || !(raw.get("steps") instanceof List<?> steps) || steps.isEmpty()) throw new IllegalArgumentException();
+            if (plan.size()+steps.size()+2>max || plan.size()+steps.size()+1>calls)
+                return pause(plan,planner,rows,completed);
+
             var pending = new LinkedHashMap<String,Map<String,Object>>();
             for (var item : steps) {
                 var step = object(item);
@@ -61,22 +71,41 @@ public final class DynamicPlan {
                     for (var dep : deps) parents.put(complete.get(dep),"");
                     String id = prefix + "work_" + entry.getKey();
                     var ref = field(step,"ref");
-                    var input = field(step,"input");
+
                     var deliverable = field(step,"deliverable");
                     var links = parents.isEmpty() ? Map.of(planner,"") : parents;
-                    // 同一次运行中每种外部模板最多提交一次，改名或换轮次也不能重发。
-                    if (FILES.containsKey(ref) && !rendered.add(ref)) throw new IllegalArgumentException();
-                    if (!FILES.containsKey(ref)) {
-                        plan.add(agent(pool.get(ref),id,links,input + "\n交付物 " + deliverable + outputs(parents,rows)));
-                    } else if (ref.equals("comfy.image@1")) {
-                        plan.add(Map.of("id",id,"type","TOOL","ref",ref,"parents",links,
-                                "prompt",input + outputs(parents,rows)));
+                    var frozen = pool.get(ref);
+                    if (frozen==null || !frozen.containsKey("contract") && !frozen.containsKey("model"))
+                        throw new IllegalArgumentException();
+                    evidence.put(id,deliverable);
+                    if (frozen.containsKey("contract")) {
+                        var mapping = new TreeMap<>(object(step.get("input")));
+                        // 同轮只允许显式依赖，跨轮只允许读取已交付的历史值。
+                        for (var item : mapping.entrySet()) {
+                            var source = PlanBindings.source(item.getValue());
+                            if (source==null) continue;
+                            if (deps.contains(source)) {
+                                item.setValue(item.getValue().toString().replace("steps."+source+".","steps."+complete.get(source)+"."));
+                            } else if (!completed.containsKey(source) || !done(rows.get(source))) throw new IllegalArgumentException();
+                        }
+                        var operation = cc.guyimaple.project.babata.capability.CapabilityBinding.digest(JSON.valueToTree(mapping));
+                        var keys = usage.computeIfAbsent(ref,ignored -> new HashMap<>());
+                        var original = keys.putIfAbsent(operation,id);
+                        // 引用已成功的原行，不给模型改名后的同一操作创建新步骤或消耗新额度。
+                        if (original!=null && completed.containsKey(original) && done(rows.get(original))) {
+                            evidence.remove(id);
+                            complete.put(entry.getKey(),original);
+                            all.put(original,"");
+                            it.remove();
+                            continue;
+                        }
+                        if (keys.size()>(int)frozen.get("quota")) return pause(plan,planner,rows,completed);
+                        var call = new HashMap<>(frozen);
+                        call.remove("path");
+                        call.putAll(Map.of("id",id,"parents",links,"mapping",mapping,"deliverable",deliverable));
+                        plan.add(call);
                     } else {
-                        // 模型不能指定任意资产 ID，只能引用同轮已授权的图像前驱。
-                        if (deps.size()!=1 || plan.stream().noneMatch(n -> parents.containsKey(n.get("id"))
-                                && "comfy.image@1".equals(n.get("ref")))) throw new IllegalArgumentException();
-                        plan.add(Map.of("id",id,"type","TOOL","ref",ref,"parents",links,
-                                "path","steps."+parents.keySet().iterator().next()+".output.artifactId"));
+                        plan.add(agent(frozen,id,links,field(step,"input")+"\n交付物 "+deliverable+outputs(parents,rows)));
                     }
                     complete.put(entry.getKey(),id);
                     all.put(id,"");
@@ -84,16 +113,19 @@ public final class DynamicPlan {
                 }
                 if (size == pending.size()) throw new IllegalArgumentException();
             }
+            PlanBindings.verify(plan,object(snapshot.get("input")));
             completed.putAll(all);
             plan.add(agent(pool.get(config.get("evaluator")), evaluate, all,
-                    "仅返回 JSON 对象，禁止 Markdown，仅含 decision 和非空字符串 reason，decision 取 PASS/FAIL/REPLAN/USER_INPUT。目标 " + objective + outputs(completed,rows)));
+                    "仅返回 JSON 对象，禁止 Markdown，仅含 decision 和非空字符串 reason，decision 取 PASS/FAIL/REPLAN/USER_INPUT。依据交付标准和证据评估，失败项不得通过。目标 " + objective + " 标准 " + JSON.writeValueAsString(evidence) + outputs(completed,rows)));
             if (!done(rows.get(evaluate))) return plan;
             var result = parse(rows.get(evaluate));
             if (result.size()!=2) throw new IllegalArgumentException();
             feedback = field(result,"reason");
             var decision = field(result,"decision");
+            if ("PASS".equals(decision) && all.keySet().stream().anyMatch(k -> !done(rows.get(k))
+                    || Objects.toString(rows.get(k).getOutput().get("text"),"").isBlank())) decision="REPLAN";
             // 最多三次局部重规划，剩余步数不足时也交由用户决定是否接受已有成果。
-            if ("REPLAN".equals(decision) && (round == 4 || plan.size()+4 > max)) decision = "USER_INPUT";
+            if ("REPLAN".equals(decision) && (round == 4 || plan.size()+4 > max || plan.size()+3>calls)) decision = "USER_INPUT";
             switch (decision) {
                 case "PASS" -> {
                     plan.add(Map.of("id","result","type","JOIN","parents",Map.copyOf(completed)));
@@ -101,7 +133,7 @@ public final class DynamicPlan {
                 }
                 case "USER_INPUT" -> {
                     String wait = prefix + "confirm";
-                    if (plan.size()+2 > max) wait = "result";
+                    if (plan.size()+2 > max || completed.keySet().stream().noneMatch(k -> done(rows.get(k)))) wait = "result";
                     plan.add(Map.of("id",wait,"type","WAIT_EVENT","ref","USER_INPUT",
                             "prompt","confirm-" + rows.get(evaluate).getId(),"parents",Map.of(evaluate,""),
                             "confirmedOutput",outputs(completed, rows)));
@@ -120,6 +152,15 @@ public final class DynamicPlan {
         throw new IllegalArgumentException();
     }
 
+    private static List<Map<String,Object>> pause(List<Map<String,Object>> plan,String planner,
+                Map<String,TaskStepEntity> rows,Map<String,String> completed) {
+        // 超限轮次整轮不派发，不把部分合法前缀误当作已获准计划。
+        while (!planner.equals(plan.getLast().get("id"))) plan.removeLast();
+        plan.add(Map.of("id","result","type","WAIT_EVENT","ref","USER_INPUT","parents",Map.of(planner,""),
+                "prompt","confirm-"+rows.get(planner).getId(),"confirmedOutput",outputs(completed,rows)));
+        return plan;
+    }
+
     private static Map<String,Object> agent(Map<String,Object> frozen,String id,Map<String,String> parents,String prompt) {
         return Map.of("type","AGENT","ref",frozen.get("ref"),"model",frozen.get("model"),
                 "id",id,"parents",parents,"prompt",prompt);
@@ -127,7 +168,11 @@ public final class DynamicPlan {
 
     private static String outputs(Map<String,String> parents,Map<String,TaskStepEntity> rows) {
         var results = new TreeMap<String,Object>();
-        for (var key : parents.keySet()) if (done(rows.get(key))) results.put(key,rows.get(key).getOutput().get("text"));
+        for (var key : parents.keySet()) {
+            var row = rows.get(key);
+            if (done(row)) results.put(key,row.getOutput().get("text"));
+            else if (row!=null) results.put(key,Map.of("state",row.getStatus(),"reason",Objects.toString(row.getReason(),"")));
+        }
         return results.isEmpty() ? "" : "\n前驱输出 " + JSON.writeValueAsString(results);
     }
 

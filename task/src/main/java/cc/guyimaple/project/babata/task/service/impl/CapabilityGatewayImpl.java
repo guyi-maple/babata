@@ -11,8 +11,7 @@ import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.task.domain.entity.*;
 import cc.guyimaple.project.babata.task.domain.repository.*;
 import cc.guyimaple.project.babata.task.service.*;
-import com.networknt.schema.SchemaRegistry;
-import com.networknt.schema.SpecificationVersion;
+import static cc.guyimaple.project.babata.orchestration.PlanBindings.validate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +27,6 @@ import java.util.*;
 @RequiredArgsConstructor
 public class CapabilityGatewayImpl implements CapabilityGateway {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final SchemaRegistry SCHEMAS = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
     private final Clock clock;
     private final OwnerContext owners;
     private final AccountRepository accounts;
@@ -39,6 +37,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     private final List<CapabilityProvider> providers;
     private final DeviceTools devices;
     private final ManualTaskService tasks;
+    private final TaskStepRepository steps;
     private final TaskRunRepository history;
     private final TaskRepository records;
     private final TaskRunService runs;
@@ -105,25 +104,6 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 && binding.equals(p.getBinding()) && p.getRemaining()>0).orElseThrow(TaskConflict::new);
     }
 
-    private void validate(CapabilityCandidate c, JsonNode value, String direction) {
-        var schema = "INPUT".equals(direction) ? c.inputSchema() : c.outputSchema();
-        if (value == null || !SCHEMAS.getSchema(schema).validate(value).isEmpty()) throw new IllegalArgumentException();
-        for (var rule : c.policy().assets()) {
-            if (!rule.direction().equals(direction)) continue;
-            var assets = value.path(rule.field());
-            if (assets.isMissingNode() && rule.minItems()==0) continue;
-            if (!assets.isArray() || assets.size()<rule.minItems() || assets.size()>rule.maxItems())
-                throw new IllegalArgumentException();
-            for (var asset : assets) {
-                field(asset,"ref");
-                var size = asset.path("bytes");
-                if (!rule.mediaType().equals(field(asset,"mediaType")) || !size.isIntegralNumber()
-                        || !size.canConvertToLong() || size.asLong()<0 || size.asLong()>rule.maxBytes())
-                    throw new IllegalArgumentException();
-            }
-        }
-    }
-
     /** 校验当前实例和真实输入。已发布图沿用原有节点授权。 */
     @Transactional
     public long preflight(String ref, String binding, JsonNode input) {
@@ -140,10 +120,16 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 || !attempt.equals(identity.attempt()) || !identity.active()) throw new TaskConflict();
         var run = history.findByOwnerIdAndId(attempt.ownerId(),attempt.runId()).orElseThrow();
         var snapshot = run.getVersionSnapshot();
+        boolean graph = run.getGraphReady()!=null;
+        if (graph) snapshot = steps.findByOwnerIdAndId(attempt.ownerId(),attempt.stepId())
+                .filter(s -> s.getRunId().equals(run.getId())).orElseThrow().getInput();
         if (!"capability".equals(snapshot.get("kind")) || !attempt.executorRef().equals(snapshot.get("ref")))
             throw new TaskConflict();
         var policy = (Map<?,?>) snapshot.get("policy");
-        var key = "reserved/"+attempt.idempotencyKey();
+        // 写入必须单独向账户展示实际参数，模型和后台执行身份不能代签。
+        boolean manual = graph && !"READ_ONLY".equals(policy.get("effect"));
+        var key = graph ? (manual ? "plan/" : "reserved/graph/")+run.getId()+"/"+policy.get("operation")
+                : "reserved/"+attempt.idempotencyKey();
         var receipt = transactions.execute(tx -> {
             var body = JSON.createObjectNode().put("ref",attempt.executorRef()).put("binding",(String)policy.get("binding"));
             body.set("input",JSON.readTree((String)policy.get("input")));
@@ -153,8 +139,13 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         });
         long id = Long.parseLong((String)receipt.get("id"));
         if ("WAITING_USER".equals(receipt.get("status"))) {
+            if (manual) {
+                receipt = inspect(id,false);
+                if ("WAITING_USER".equals(receipt.get("status")))
+                    return new StepOutcome(ExecutionState.FAILED,null,null,"APPROVE_"+id);
+            }
             if (!identity.active()) throw new TaskConflict();
-            receipt = decide(id,JSON.createObjectNode().put("digest",(String)receipt.get("digest")).put("approved",true));
+            if (!manual) receipt = decide(id,JSON.createObjectNode().put("digest",(String)receipt.get("digest")).put("approved",true));
         }
         // 首次回执丢失时先按原键查账，无法核实时停止，不自动重发。
         if (Set.of("UNKNOWN_EFFECT","DISPATCHING").contains(receipt.get("status"))
@@ -209,6 +200,12 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 throw new TaskConflict();
             if (!field(body,"digest").equals(row.getDigest())) throw new TaskConflict();
             if (!"WAITING_USER".equals(row.getStatus())) return null;
+            if (row.getOperationKey().startsWith("plan/") && body.get("approved").asBoolean()) {
+                var run = history.findByOwnerIdAndId(owner,Long.valueOf(row.getOperationKey().split("/")[1])).orElseThrow();
+                if (run.getState()!=ExecutionState.RUNNING || !clock.instant().isBefore(run.getDeadline())
+                        || SecurityContextHolder.getContext().getAuthentication() instanceof TaskAuthentication)
+                    throw new TaskConflict();
+            }
             row.setDecidedAt(clock.instant());
             if (!row.getDecidedAt().isBefore(row.getDeadline()) || !body.get("approved").asBoolean()) {
                 row.setStatus(row.getDecidedAt().isBefore(row.getDeadline()) ? "REJECTED" : "EXPIRED");

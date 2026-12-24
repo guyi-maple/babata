@@ -60,6 +60,15 @@ public class DelegationServiceImpl implements TaskClient {
         if (command.input() == null || command.input().isBlank() || command.input().length() > 32000)
             throw new IllegalArgumentException();
         if (command.executorRef() == null) throw new IllegalArgumentException();
+        if ("plan:generated".equals(command.executorRef())) {
+            if (command.trigger()!=null || command.steps()!=null || command.tokenBudget()!=null) throw new IllegalArgumentException();
+            var value = request(command.input());
+            var binding = plans.preview(value.get("plan"),value.get("input"));
+            var label = value.get("plan").containsKey("planner") ? "动态计划" : "固定工作流";
+            return draft(command.conversationId(),command.messageId(),new ProposalContent(command.objective(),
+                    List.of("核对步骤输出及交付回执"),Map.of("scope","GENERATED","executorName",label,"binding",binding),
+                    new ProposalTrigger("IMMEDIATE",null,null,null),command.executorRef(),command.input(),List.of()));
+        }
         if (!command.executorRef().startsWith("agent-connector:")) return capability(command);
         if (command.steps() != null || command.trigger() != null || command.tokenBudget() != null
                 || command.misfire() != null || command.reentry() != null)
@@ -77,6 +86,12 @@ public class DelegationServiceImpl implements TaskClient {
                 Map.of("executorName", choice.name(), "scope", "TEXT_ONLY"),
                 new ProposalTrigger("IMMEDIATE", null, null, null), choice.ref(), command.input(), List.of());
         return draft(command.conversationId(), command.messageId(), content);
+    }
+
+    private Map<String,Map<String,Object>> request(String payload) {
+        Map<String,Map<String,Object>> value = JSON.readValue(payload,new tools.jackson.core.type.TypeReference<>() {});
+        if (!value.keySet().equals(Set.of("plan","input"))) throw new IllegalArgumentException();
+        return value;
     }
 
     private TaskCard workflow(Delegation command) {
@@ -162,6 +177,19 @@ public class DelegationServiceImpl implements TaskClient {
         }
         var content = proposals.get(id).content();
         var scope = content.constraints().get("scope");
+        if ("GENERATED".equals(scope)) {
+            var value = request(content.input());
+            var graph = value.get("plan");
+            if (!plans.preview(graph,value.get("input")).equals(content.constraints().get("binding"))) throw new TaskConflict();
+            var title = content.objective();
+            var def = plans.create("workflows",title.substring(0,title.offsetByCodePoints(0,
+                    Math.min(38,title.codePointCount(0,title.length()))))+" #"+id,graph);
+            long definition = Long.parseLong((String)def.get("id"));
+            plans.publish("workflows",definition,(long)def.get("version"));
+            row.setRunId(plans.invoke("workflows",definition,"proposal-"+id,value.get("input")));
+            proposals.recordSubmission(id,decision.revision(),decision.digest(),Long.parseLong((String)def.get("taskId")));
+            return view(row);
+        }
         if ("PUBLISHED".equals(scope) || "CAPABILITY".equals(scope)) {
             var ref = content.executorRef();
             var binding = content.constraints().get("binding");

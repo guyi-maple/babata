@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import cc.guyimaple.project.babata.orchestration.FlowGramDocument;
 
 import static cc.guyimaple.project.babata.domain.task.ExecutionState.*;
 import static cc.guyimaple.project.babata.orchestration.PlanCompiler.object;
@@ -44,6 +45,10 @@ public class FlowGramServiceImpl implements FlowGramService {
     public Map<String, Object> validate(long id, Integer revision, Map<String, Object> inputs) {
         long owner = owners.currentId();
         var body = object(plans.get("workflows", id, revision).get("body"));
+        if (Integer.valueOf(1).equals(FlowGramDocument.plan(body).get("schemaVersion"))) {
+            plans.validateGraph(body,inputs);
+            return Map.of("valid",true,"errors",List.of());
+        }
         return worker.request(owner, "/task/validate", Map.of("schema", submission.schema(body), "inputs", inputs));
     }
 
@@ -52,12 +57,18 @@ public class FlowGramServiceImpl implements FlowGramService {
     @Transactional
     public Map<String, Object> run(long id, int revision, String key, Map<String, Object> inputs) {
         long owner = owners.currentId();
-        if (!worker.enabled(owner)) throw new AccessDeniedException("FlowGram disabled");
         if (revision <= 0 || key.isBlank() || key.length() > 128) throw new IllegalArgumentException();
         var definition = definitions.findLockedByOwnerIdAndKindAndId(owner, "workflows", id).orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, definition.getTaskId()).orElseThrow();
         var version = versions.findByOwnerIdAndDefinitionIdAndRevision(owner, id, revision).orElseThrow();
         var previous = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, task.getId(), "PLAN:" + key);
+        if (Integer.valueOf(1).equals(FlowGramDocument.plan(version.getBody()).get("schemaVersion"))) {
+            if (previous.isEmpty() && definition.getPublished()!=revision
+                    || previous.isPresent() && !version.getId().toString().equals(previous.get().getVersionSnapshot().get("versionId")))
+                throw new TaskConflict();
+            return accepted(runs.findByOwnerIdAndId(owner,plans.invoke("workflows",id,key,inputs)).orElseThrow());
+        }
+        if (!worker.enabled(owner)) throw new AccessDeniedException("FlowGram disabled");
         var run = submission.submit(task, version, key, inputs, previous);
         return accepted(run);
     }

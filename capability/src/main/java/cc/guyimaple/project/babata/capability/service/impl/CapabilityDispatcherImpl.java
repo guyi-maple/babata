@@ -72,9 +72,7 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     @Transactional
     public long registerPlan(long definition, int revision, String scope) {
         var owner = owners.currentId();
-        if ("asr.transcribe".equals(scope) && transforms.stream().noneMatch(t -> t.ref().equals(scope+"@1")))
-            throw new AccessDeniedException("Provider unavailable");
-        if (!List.of("team.invoke","creative.render","asr.transcribe").contains(scope)) throw new IllegalArgumentException();
+        if (scope==null || scope.isBlank()) throw new IllegalArgumentException();
         var capability = new CapabilityEntity();
         capability.setOwnerId(owner);
         capability.setCode(scope + "." + definition);
@@ -115,49 +113,27 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         }
     }
 
-    /** 一次锁定本轮渲染额度，未选中的分支不产生调用。 */
-    @Override
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public java.util.function.BiPredicate<String,String> renderer(long owner, long grantId, long definition,
-                                                                 int revision, long runId) {
-        var resource = capabilities.findByOwnerIdAndCodeAndVersionNo(owner,"creative.render."+definition,revision)
-                .orElseThrow();
-        var grant = grants.findLockedByOwnerIdAndId(owner,grantId).orElseThrow();
-        return (job,template) -> {
-            if (!resource.getId().equals(grant.getResourceId()) || !"creative.render".equals(grant.getScope())
-                    || !"local".equals(grant.getOrigin()) || !"private".equals(grant.getDataScope())
-                    || !"READ_ONLY".equals(grant.getApprovalMode()) || grant.getRevokedAt()!=null
-                    || !grant.getExpiresAt().isAfter(Instant.now()) || grant.getUsedCalls()>=grant.getMaxCalls())
-                return false;
-            grant.setUsedCalls(grant.getUsedCalls()+1);
-            grant.setVersion(grant.getVersion()+1);
-            recordPlan(owner,grantId,resource.getId(),"render:"+job,Map.of("template",template,"runId",Long.toString(runId)),
-                    Map.of("status","ACCEPTED","jobId",job));
-            return true;
-        };
-    }
-
     /** 在同一推进事务内复用授权行锁，每次调用前单独校验余额与有效期。 */
     @Override
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public java.util.function.BiFunction<String, String, java.util.Map<String, Object>> transcriber(
-            long owner, long grantId, long definition, int revision, long runId) {
-        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner, "asr.transcribe." + definition, revision)
+    public java.util.function.BiFunction<String, String, java.util.Map<String, Object>> extension(
+            long owner, long grantId, long definition, int revision, long runId,String scope,boolean async) {
+        var capability = capabilities.findByOwnerIdAndCodeAndVersionNo(owner, scope+"." + definition, revision)
                 .orElseThrow();
         var grant = grants.findLockedByOwnerIdAndId(owner, grantId).orElseThrow();
-        return (node, audioId) -> {
-            if (!capability.getId().equals(grant.getResourceId()) || !"asr.transcribe".equals(grant.getScope())
+        return (node, value) -> {
+            if (!capability.getId().equals(grant.getResourceId()) || !scope.equals(grant.getScope())
                     || !"local".equals(grant.getOrigin()) || !"private".equals(grant.getDataScope())
                     || !"READ_ONLY".equals(grant.getApprovalMode()) || grant.getRevokedAt() != null
                     || !grant.getExpiresAt().isAfter(Instant.now()) || grant.getUsedCalls() >= grant.getMaxCalls())
-                throw new AccessDeniedException("Transcription unavailable");
+                throw new AccessDeniedException("Extension unavailable");
             grant.setUsedCalls(grant.getUsedCalls() + 1);
             grant.setVersion(grant.getVersion() + 1);
-            var output = transforms.stream().filter(t -> t.ref().equals("asr.transcribe@1"))
-                    .findFirst().orElseThrow(() -> new AccessDeniedException("Provider unavailable")).apply(owner,audioId);
+            var output = async ? Map.<String,Object>of("jobId",node) : transforms.stream().filter(t -> t.ref().equals(scope+"@1"))
+                    .findFirst().orElseThrow(() -> new AccessDeniedException("Provider unavailable")).apply(owner,value);
             // 逻辑节点和运行号构成稳定的调用键，图锁与唯一键共同防止重复记账。
-            recordPlan(owner, grantId, capability.getId(), "asr:" + runId + ":" + node,
-                    java.util.Map.of("audioId", audioId), output);
+            recordPlan(owner, grantId, capability.getId(), scope.split("[.]")[0]+":" + runId + ":" + node,
+                    java.util.Map.of("input",value), output);
             return output;
         };
     }

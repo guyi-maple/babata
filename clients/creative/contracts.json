@@ -1,0 +1,42 @@
+{
+  "comfy.image@1": {
+    "field": "prompt",
+    "scope": "creative.render",
+    "file": "image.png",
+    "produces": "image/png"
+  },
+  "video.compose@1": {
+    "field": "artifactId",
+    "scope": "creative.render",
+    "file": "video.mp4",
+    "produces": "video/mp4",
+    "consumes": "image/png"
+  },
+  "video.montage@1": {
+    "field": "artifactId",
+    "scope": "creative.render",
+    "file": "video.mp4",
+    "produces": "video/mp4",
+    "consumes": "image/png"
+  },
+  "blender.model@1": {
+    "field": "artifactId",
+    "scope": "creative.render",
+    "file": "model.glb",
+    "produces": "model/gltf-binary",
+    "consumes": "image/png",
+    "option": "targetHeightMm",
+    "default": "160",
+    "max": "500"
+  },
+  "blender.hull@1": {
+    "field": "artifactId",
+    "scope": "creative.render",
+    "file": "model.glb",
+    "produces": "model/gltf-binary",
+    "consumes": "image/png",
+    "option": "targetHeightMm",
+    "default": "160",
+    "max": "500"
+  }
+}

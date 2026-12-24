@@ -422,15 +422,26 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 
 会话发送会调用所选模型，可能产生费用。用量为成功轮次的模型报告值，不代表实际账单。失败、取消时保留用户消息及状态，不把增量文本当作助手回复。服务重启后仍能查询和使用已完成历史。异常退出留下的运行中记录，在创建时间满 150 秒后的下次发送时标记为中断。
 
-## P5 智能编排与创作
+## 按目标自动编排
+
+向 Babata 描述目标和输入。单个能力或已有流程足够时，助手可直接引用目录版本。需要组合时，助手生成固定图，或者在需要中间证据时提出动态计划。生成计划当前使用即时触发，确认后才在同一事务内发布和启动。定时与事件能力的范围见[持续任务](#b2-对话创建持续任务)。
+
+### 参数与授权
+
+- 通过 `GET /api/v1/capabilities/search` 读取完整引用、Schema 和权限。先发布需要的能力并配置调用额度。图的发布不代替能力发布。
+- 固定图的 `CALL` 节点使用目录引用。每个输入字段可填 JSON 常量、`${input.start}`、`${steps.a.output}` 或 `${steps.a.output.next}`，直接传值，保留类型。引用必须占整个字段。图入口使用实际参数复核，前驱值在投递前复核。资产字段按媒体类型、件数和单件大小校验。
+- 声明式画布使用 `schemaVersion: 2`，顶层含 `entry` 与 `policy`。节点 `id`、`type` 放在节点顶层，`ref` 与 `input` 放在 `data`。边使用 `sourceNodeID` 和 `targetNodeID`。自由布局读取 `document`，固定布局读取 `execution`。声明式节点复用持久图执行器。原生插件文档保留独立的运行审批。
+- 查看 `GET /api/v1/runs/{runId}/steps`。图内非只读操作以 `APPROVE_调用编号` 标出。用该编号读取 `GET /api/v1/capabilities/calls/{id}`，核对引用、输入和摘要后向对应的 `/decision` 提交 `approved` 和原始 `digest`。重复确认只返回原回执。异步调用释放租约，按原键查账。
+- 操作以同次运行、版本引用和规范化实参识别。修订不重置预算。未知结果、授权变化或预算耗尽时暂停，查看步骤原因并人工核账，必要时取消该轮。只有明确的 `USER_INPUT` 订阅可通过信号确认。不要用新键重发结果未知的操作。
 
 FlowGram 原生画布的保存、审批和持久运行见[后端接入说明](docs/flowgram.md)。
 
-### 运行演示
+### 文件队列扩展的隔离测试
 
 在 Linux 安装 Python 3.11、带 libx264 的 FFmpeg 和 ffprobe。为后端和 Worker 准备同一私有目录，目录须持久化，禁止通过 Web 静态资源直接暴露。在仓库根目录执行以下命令。
 
 ```bash
+export BABATA_CREATIVE_CONTRACTS="$PWD/clients/creative/contracts.json"
 export BABATA_CREATIVE_DIRECTORY="$HOME/.local/share/babata/creative"
 install -d -m 700 "$BABATA_CREATIVE_DIRECTORY"
 python3.11 -m venv /tmp/babata-creative
@@ -439,7 +450,7 @@ export P5_PYTHON=/tmp/babata-creative/bin/python
 "$P5_PYTHON" -B clients/creative/worker.py "$BABATA_CREATIVE_DIRECTORY" --demo
 ```
 
-在后端启动环境也设置相同的 `BABATA_CREATIVE_DIRECTORY`，按前文启动后端和 Web Studio。未配置目录时创作步骤会失败。演示模式用提示词生成测试色卡，视频和模型均由本地工具实际制作。
+在后端启动环境中设置相同的目录与清单。清单属于可选扩展，未配置时平台不注册这些模板。旧文件队列的下载也需要保留对应注册表和私有目录。演示模式用提示词生成测试色卡，视频和模型均由本地工具实际制作。
 
 1. 打开“工作流工作室”，输入新名称。默认图将 `concept` 的图片资产传入 `clip`。点击“校验并发布”，输入一段文字后点击“运行已发布版本”。
 2. 在任务中心检查等待和完成状态，分别下载 PNG、3 秒 MP4 和质检报告。API 使用 `GET /api/v1/creative/{stepId}/asset` 和 `/qa`，仅已完成步骤的所属账户可下载。
@@ -450,25 +461,25 @@ export P5_PYTHON=/tmp/babata-creative/bin/python
 
 ### 动态计划和团队
 
-下面的请求路径相对 `/api/v1`。把 Agent 引用换成本账户已发布的定义和版本 ID。向 `POST /workflows` 提交以下草稿，使用创建响应中的 version 作为 If-Match 调用 `POST /workflows/{id}/publish`，再携带 Idempotency-Key 向 `POST /workflows/{id}/runs` 发送 `{"text":"设计一张蓝色海报并生成短片"}`。
+下面的请求路径相对 `/api/v1`。把 Agent 引用换成本账户已发布的定义和版本 ID。向 `POST /workflows` 提交以下草稿，使用创建响应中的 version 作为 If-Match 调用 `POST /workflows/{id}/publish`，再携带 Idempotency-Key 向 `POST /workflows/{id}/runs` 发送 `{"text":"根据给定材料整理结论并复核"}`。
 
 ```json
 {
-  "name": "创作计划",
+  "name": "证据复核",
   "schemaVersion": 1,
   "planner": "agent:101@202",
   "evaluator": "agent:102@203",
-  "candidates": ["agent:103@204", "comfy.image@1", "video.compose@1", "blender.model@1"],
+  "candidates": ["agent:103@204"],
   "policy": {"tokenBudget": 32000, "timeoutSeconds": 900, "maxSteps": 20, "maxParallel": 2}
 }
 ```
 
-Planner 输出一个 JSON 对象，示例如下。每个视频或浮雕只引用本轮的一个图片前驱。静态图及动态计划均不允许调用用户传入的命令。
+Planner 仅能引用候选池中的版本。助手输入为文本，网关能力输入为字段映射。同轮依赖使用本轮的 stepId，可乱序声明。历史成功输出以完整步骤编号引用，例如 `${steps.v1_work_collect.output.items}`。以下是使用单个文本助手的示例。
 
 ```json
 {"steps":[
-  {"stepId":"art","ref":"comfy.image@1","input":"蓝色海报","dependsOn":[],"deliverable":"PNG"},
-  {"stepId":"film","ref":"video.compose@1","input":"制作短片","dependsOn":["art"],"deliverable":"MP4"}
+  {"stepId":"check","ref":"agent:103@204","input":"复核依据","dependsOn":["collect"],"deliverable":"复核结果"},
+  {"stepId":"collect","ref":"agent:103@204","input":"整理材料","dependsOn":[],"deliverable":"结论和依据"}
 ]}
 ```
 
@@ -476,7 +487,9 @@ Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多�
 
 嵌套团队沿用 `/teams` 的草稿和发布接口。将成员 ref 设为 `team:子团队定义ID@子团队发布版本ID`，取自发布响应的 definitionId 和 id。父团队示例策略为 `{"maxDepth":2,"maxCalls":2,"maxParallel":1}`。示例允许一次子团队委派和一次叶子 Agent 调用。各层关键词都须命中，最多四层，父层深度须大于子层，父层的并发、预算和时限不能超过子层上限。每层使用各自的版本授权。
 
-### 回归
+### 回归与回退
+
+执行 `mvn clean verify` 后运行 `python3 scripts/check-core-package.py`。本次无数据库迁移。回退前停止创建新图，等待或取消活动运行并核对未决回执。旧服务不能消费新的 CALL 步骤，应保留对应版本的执行器直至运行结束。保留历史版本、账户授权记录和目录资产，再切换应用版本。
 
 ```bash
 (cd clients/creative && "$P5_PYTHON" -B -m unittest)
@@ -490,9 +503,9 @@ mvn -pl application -am test '-Dtest=DynamicPlanTest,SecurityIntegrationTest#dyn
 
 先在账户中发布工作流，在对话中说明目标和输入。Babata 可从目录选择适用版本，无需固定命令或工作流编号。核对提案中的版本与输入后确认。若定义重新发布，旧提案不可执行。重复确认已提交的卡片只返回原回执。
 
-动态计划的 `policy.allow` 需留空。模型只使用已经授权的文本助手和计划指定的渲染模板。每次运行每种渲染模板只允许提交一次。三次重规划之后仍需修订或下一轮放不下时，前往任务中心查看各轮成果，选择确认或取消。
+动态计划的 `policy.allow` 需留空。模型只使用本次冻结的助手和已授权能力。同一能力可用于多个不同的获准操作。三次重规划之后仍需修订或下一轮放不下时，前往任务中心查看各轮成果，选择确认或取消。
 
-两个新增模板都以当前账户的图片步骤为唯一直接前驱。
+以下为可选文件队列清单中的旧版固定图模板，输入资产须来自当前账户。
 
 - `blender.hull@1` 接收横排等宽的正、侧、俯三张方形轮廓图，白色为实体，三图须等比例对齐。按 32³ 体素求交、焊接、校正法线、三角化、导出并回读 GLB。适合轮廓近似，无法还原轮廓不可见的凹面。
 - `video.montage@1` 将偶数宽图片的左右两幅各显示两秒。管理员在当前私有作业目录放入已获授权的 `0.wav`、`1.wav` 和对应的单行 UTF-8 字幕 `0.txt`、`1.txt`。素材齐备后启动，每段音频裁剪或补静音至两秒。交付 H.264、AAC、mov_text 三轨 MP4。未开放聊天指定文件路径或远程下载。

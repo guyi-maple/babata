@@ -4,19 +4,21 @@ import cc.guyimaple.project.babata.domain.BuiltinTools;
 import java.util.*;
 import java.util.regex.Pattern;
 
-/** 校验封闭的字符串输入 DSL，生成只含常量、路径和前驱标识的拓扑计划。 */
+/** 校验声明式节点和受限引用，生成只含常量、路径和前驱标识的拓扑计划。 */
 public final class PlanCompiler {
     private static final Pattern PATH = Pattern.compile(
-            "\\$\\{(input\\.[a-zA-Z][a-zA-Z0-9_]*|steps\\.[a-zA-Z][a-zA-Z0-9_-]*\\.output(?:\\.(?:text|artifactId))?)\\}");
-    /** 已注册的受限本地创作模板及其固定交付文件名。 */
-    public static final Map<String,String> FILES = Map.of("comfy.image@1","image.png",
-            "video.compose@1","video.mp4","blender.model@1","model.glb",
-            "blender.hull@1","model.glb","video.montage@1","video.mp4");
+            "\\$\\{(input\\.[a-zA-Z][a-zA-Z0-9_]*|steps\\.[a-zA-Z][a-zA-Z0-9_-]*\\.output(?:\\.[a-zA-Z_][a-zA-Z0-9_-]*)?)\\}");
     private static final Set<String> FORKS = Set.of("PARALLEL", "CONDITION");
     private PlanCompiler() {}
 
     /** 编译工作流或按关键词选择团队成员，发布阶段检查全部候选。 */
     public static List<Map<String, Object>> compile(Map<String, Object> body, boolean team, String request) {
+        return compile(body,team,request,Map.of());
+    }
+
+    /** 用显式注册的兼容契约解析旧版节点，其余能力统一交给网关。 */
+    public static List<Map<String,Object>> compile(Map<String,Object> body,boolean team,String request,
+                                                    Map<String,Map<String,String>> adapters) {
         require(Integer.valueOf(1).equals(body.get("schemaVersion")));
         var policy = object(body.get("policy"));
         keys(policy, "tokenBudget", "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "maxCalls", "allow", "target");
@@ -28,7 +30,7 @@ public final class PlanCompiler {
         var max = limit(policy, "maxSteps", 20, 64);
         var allow = policy.getOrDefault("allow", List.of());
         require(allow instanceof List<?> list && list.stream().allMatch(ref -> ref instanceof String
-                && (BuiltinTools.implicit(ref) || "mock.write@1".equals(ref))));
+                && (BuiltinTools.implicit(ref) || ref.equals(adapters.getOrDefault(ref,Map.of()).get("approval")))));
         if (team) return supervisor(body, policy, request, max);
         if (body.containsKey("planner")) {
             require(((List<?>) allow).isEmpty());
@@ -40,11 +42,17 @@ public final class PlanCompiler {
             var candidates = array(body.get("candidates"),16);
             require(!candidates.isEmpty());
             for (var ref : candidates) {
-                if (ref instanceof String template && FILES.containsKey(template)) pool.add(template);
-                else pool.add(agent(Collections.singletonMap("ref",ref)));
+                require(ref instanceof String s && !s.isBlank());
+                pool.add((String)ref);
             }
-            return pool.stream().map(ref -> Map.<String,Object>of("id",ref,"ref",ref,"type",FILES.containsKey(ref) ? "TOOL" : "AGENT",
-                    "path","input.text","parents",Map.of())).toList();
+            return pool.stream().map(ref -> {
+                var node = new HashMap<String,Object>(Map.of("id",ref,"ref",ref,"path","input.text","parents",Map.of()));
+                if (ref.startsWith("agent:") || ref.startsWith("agent-connector:")) {
+                    agent(node);
+                    node.put("type","AGENT");
+                } else node.put("type","CALL");
+                return (Map<String,Object>)node;
+            }).toList();
         }
         keys(body, "schemaVersion", "id", "version", "entry", "nodes", "edges", "policy", "layout");
         if (body.containsKey("id")) string(body, "id");
@@ -56,7 +64,7 @@ public final class PlanCompiler {
             var node = object(raw);
             var id = string(node, "id");
             require(id.matches("[a-zA-Z][a-zA-Z0-9_-]{0,63}") && !nodes.containsKey(id));
-            nodes.put(id, normalize(node, policy));
+            nodes.put(id, normalize(node, policy, adapters));
             parents.put(id, new LinkedHashMap<>());
             children.put(id, new HashSet<>());
         }
@@ -115,19 +123,27 @@ public final class PlanCompiler {
                 var source = path.split("\\.")[1];
                 require(prior.contains(source) && scope.size() >= scopes.get(source).size()
                         && scope.subList(0, scopes.get(source).size()).equals(scopes.get(source)));
-                var sourceRef = nodes.get(source).getOrDefault("ref","");
-                if (path.endsWith(".artifactId")) require("asr.transcribe@1".equals(sourceRef) || FILES.containsKey(sourceRef));
-                // 图内视频和浮雕只能消费图片资产，拒绝把模型文本或其他媒体当作图片标识。
-                if (Set.of("blender.model@1","video.compose@1","video.montage@1","blender.hull@1").contains(node.getOrDefault("ref","")))
-                    require(path.endsWith(".artifactId") && "comfy.image@1".equals(sourceRef));
+                var producer = nodes.get(source);
+                if (!"CALL".equals(producer.get("type")) && path.split("\\.").length==4 && !path.endsWith(".text"))
+                    require(path.endsWith(".artifactId") && producer.containsKey("produces"));
+                if (node.containsKey("consumes"))
+                    require(path.endsWith(".artifactId") && node.get("consumes").equals(producer.get("produces")));
+            }
+            // 声明式映射同样受分支可见性约束。
+            if (node.containsKey("mapping")) {
+                for (var value : object(node.get("mapping")).values()) {
+                    var source = PlanBindings.source(value);
+                    if (source!=null) require(prior.contains(source) && scope.size()>=scopes.get(source).size()
+                            && scope.subList(0,scopes.get(source).size()).equals(scopes.get(source)));
+                }
             }
             if (type.equals("WAIT_EVENT") || type.equals("APPROVAL")) require(scope.isEmpty());
             if (type.equals("APPROVAL")) {
                 require(outgoing.size() == 1);
                 var publish = nodes.get(outgoing.iterator().next());
-                require("mock.write@1".equals(publish.get("ref")) && path.equals(publish.get("path")));
+                require(publish.containsKey("approval") && path.equals(publish.get("path")));
             }
-            if ("mock.write@1".equals(node.get("ref"))) {
+            if (node.containsKey("approval")) {
                 require(outgoing.isEmpty() && incoming.size() == 1 && incoming.containsValue("approved"));
             }
             node.put("parents", incoming);
@@ -163,7 +179,8 @@ public final class PlanCompiler {
         return path;
     }
 
-    private static Map<String, Object> normalize(Map<String, Object> raw, Map<String, Object> policy) {
+    private static Map<String, Object> normalize(Map<String, Object> raw, Map<String, Object> policy,
+                                                  Map<String,Map<String,String>> adapters) {
         var type = string(raw, "type");
         var node = new HashMap<String, Object>();
         node.put("id", raw.get("id"));
@@ -173,6 +190,13 @@ public final class PlanCompiler {
             return node;
         }
         var input = object(raw.get("input"));
+        if (type.equals("CALL") || type.equals("TOOL") && !adapters.containsKey(raw.get("ref"))) {
+            keys(raw,"id","type","ref","input");
+            node.put("type","CALL");
+            node.put("ref",string(raw,"ref"));
+            node.put("mapping",input);
+            return node;
+        }
         require(input.size() == 1);
         var key = input.keySet().iterator().next();
         var matcher = PATH.matcher(string(input, key));
@@ -181,24 +205,25 @@ public final class PlanCompiler {
         switch (type) {
             case "TOOL" -> {
                 var ref = string(raw, "ref");
-                if (Set.of("blender.model@1","blender.hull@1").contains(ref)) {
-                    keys(raw,"id","type","ref","input","targetHeightMm");
-                    node.put("targetHeightMm",limit(raw,"targetHeightMm",160,500));
-                } else keys(raw, "id", "type", "ref", "input");
-                if ("asr.transcribe@1".equals(ref)) require(key.equals("audioId"));
-                else if (FILES.containsKey(ref)) {
-                    require(key.equals(ref.startsWith("comfy") ? "prompt" : "artifactId"));
-                } else {
-                    require(Set.of("feishu.doc.publish@1", "mock.write@1").contains(ref) && key.equals("draft"));
-                    require(((List<?>) policy.getOrDefault("allow", List.of())).contains("mock.write@1"));
-                    require(string(policy, "target").length() <= 256);
-                    ref = "mock.write@1";
+                var contract = adapters.get(ref);
+                require(contract!=null && key.equals(contract.get("field")));
+                node.putAll(contract);
+                if (contract.containsKey("option")) {
+                    var option = contract.get("option");
+                    keys(raw,"id","type","ref","input",option);
+                    node.put("options",Map.of(option,limit(raw,option,Integer.parseInt(contract.get("default")),
+                            Integer.parseInt(contract.get("max")))));
+                } else keys(raw,"id","type","ref","input");
+                if (contract.containsKey("approval")) {
+                    ref = contract.get("approval");
+                    require(((List<?>)policy.getOrDefault("allow",List.of())).contains(ref));
+                    require(string(policy,"target").length()<=256);
                 }
-                node.put("ref", ref);
+                node.put("ref",ref);
             }
             case "AGENT" -> {
                 keys(raw, "id", "type", "ref", "input");
-                require(Set.of("text", "transcriptId").contains(key));
+                require(key.equals("text") || matcher.group(1).endsWith(".artifactId") && !adapters.isEmpty());
                 node.put("ref", agent(raw));
             }
             case "CONDITION" -> {

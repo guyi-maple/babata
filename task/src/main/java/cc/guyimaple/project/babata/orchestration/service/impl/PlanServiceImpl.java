@@ -38,6 +38,10 @@ import static cc.guyimaple.project.babata.orchestration.PlanCompiler.*;
 @RequiredArgsConstructor
 @Transactional
 public class PlanServiceImpl implements PlanService, OrchestrationProvider {
+    private final cc.guyimaple.project.babata.capability.service.CapabilitySearch catalog;
+    private final GatewayPublicationRepository publications;
+    private final List<PlanAdapter> adapters;
+    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final OwnerContext owners;
     private final FlowGramSubmission flowGram;
     private final PlanDefinitionRepository definitions;
@@ -64,7 +68,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         if (owner != owners.currentId()) throw new NoSuchElementException();
         var version = versions.findByOwnerIdAndId(owner, Long.parseLong(ref)).orElseThrow();
         var definition = definitions.findById(version.getDefinitionId()).orElseThrow();
-        var plan = resolve(owner, definition.getId(), definition.getKind(), version.getBody(), null);
+        var plan = resolve(owner, definition.getId(), definition.getKind(), FlowGramDocument.plan(version.getBody()), null);
         return plan.stream().map(n -> new PlanNode((String) n.get("id"),
                 (String) n.getOrDefault("ref", n.get("type")), List.copyOf(object(n.get("parents")).keySet()))).toList();
     }
@@ -114,11 +118,12 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var def = locked(kind, id, version);
         if (tasks.findByOwnerIdAndId(def.getOwnerId(), def.getTaskId()).orElseThrow()
                 .getPolicySnapshot().containsKey("boundVersion")) validateText(def.getBody());
-        // 原生画布版本只冻结文档，禁止借发布创建工具授权或进入持久 DAG 调度器。
+        // 保留编辑文档原貌，声明式画布与自动生成的图共用编译器。
         List<Map<String, Object>> nodes;
         if ("workflows".equals(kind) && Integer.valueOf(2).equals(def.getBody().get("schemaVersion"))) {
             FlowGramDocument.validate(def.getBody());
-            nodes = List.of();
+            var executable = FlowGramDocument.plan(def.getBody());
+            nodes = executable==def.getBody() ? List.of() : resolve(def.getOwnerId(),id,kind,executable,null);
         } else {
             nodes = resolve(def.getOwnerId(), id, kind, def.getBody(), null);
         }
@@ -128,13 +133,11 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         row.setBody(def.getBody());
         row.setRevision(def.getPublished() + 1);
         boolean team = "teams".equals(kind);
-        boolean creative = nodes.stream().anyMatch(this::creative);
-        boolean asr = nodes.stream().anyMatch(n -> "asr.transcribe@1".equals(n.get("ref")));
-        if (creative && asr) throw new IllegalArgumentException();
-        if (team || creative || asr) {
-            row.setGrantId(capabilities.registerPlan(id, row.getRevision(),
-                    team ? "team.invoke" : creative ? "creative.render" : "asr.transcribe"));
-        }
+        var scopes = nodes.stream().filter(node -> node.containsKey("scope"))
+                .map(node -> (String)node.get("scope")).distinct().toList();
+        if (scopes.size()>1) throw new IllegalArgumentException();
+        if (team || !scopes.isEmpty()) row.setGrantId(capabilities.registerPlan(id,row.getRevision(),
+                team ? "team.invoke" : scopes.getFirst()));
         versions.save(row);
         def.setPublished(row.getRevision());
         definitions.flush();
@@ -188,7 +191,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var revision = previous.map(r -> Math.toIntExact(r.getPlanVersion())).orElse(def.getPublished());
         if (revision == 0) throw new TaskConflict();
         var version = versions.findByOwnerIdAndDefinitionIdAndRevision(owner, id, revision).orElseThrow();
-        if ("workflows".equals(kind) && Integer.valueOf(2).equals(version.getBody().get("schemaVersion"))) {
+        if ("workflows".equals(kind) && Integer.valueOf(2).equals(FlowGramDocument.plan(version.getBody()).get("schemaVersion"))) {
             return flowGram.submit(task, version, key, input, previous).getId();
         }
         return enqueue(task, version, "PLAN:" + key, input, Instant.now(), false, false);
@@ -221,24 +224,21 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var owner = task.getOwnerId();
         var id = version.getDefinitionId();
         var kind = task.getExecutorRef();
-        if (input.size() > 64 || input.values().stream()
-                .anyMatch(v -> !(v instanceof String s) || s.isBlank() || s.length() > 32000 || s.indexOf(0) >= 0))
-            throw new IllegalArgumentException();
+        if (input.size()>64 || JSON.writeValueAsBytes(input).length>262144) throw new IllegalArgumentException();
         var hash = digest(input);
         if (task.getState() != TaskState.ACTIVE ||
                 !overlap && runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner, task.getId(), Set.of(
                         ExecutionState.SUCCEEDED, ExecutionState.CANCELLED, ExecutionState.FAILED)).isPresent())
             throw new TaskConflict();
         boolean team = "teams".equals(kind);
-        if (team && !input.keySet().equals(Set.of("text"))) throw new IllegalArgumentException();
-        var plan = resolve(owner, id, kind, version.getBody(), team ? (String) input.get("text") : null);
-        var fields = new HashSet<String>();
-        for (var node : plan) {
-            if (node.get("path") instanceof String path && path.startsWith("input.")) fields.add(path.substring(6));
-        }
-        if (!fields.equals(input.keySet())) throw new IllegalArgumentException();
-        var policy = new HashMap<>(object(version.getBody().get("policy")));
+        if (team && (!input.keySet().equals(Set.of("text")) || !(input.get("text") instanceof String))) throw new IllegalArgumentException();
+        var executable = FlowGramDocument.plan(version.getBody());
+        var plan = resolve(owner, id, kind, executable, team ? (String) input.get("text") : null);
+        checkInput(plan,input);
+        var policy = new HashMap<>(object(executable.get("policy")));
         policy.put("mode", "SYNC");
+        if (plan.stream().anyMatch(node -> node.containsKey("contract")) || !policy.containsKey("allow"))
+            policy.put("textOnly",true);
         policy.put("definitionId", Long.toString(id));
         policy.put("revision", version.getRevision());
         if (version.getGrantId() != null) policy.put("grantId", version.getGrantId().toString());
@@ -257,7 +257,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
                 "plan", plan, "input", input, "exit", plan.getLast().get("id"),
                 "maxParallel", limit(policy, "maxParallel", 2, 8), "capabilityRefs", policy.getOrDefault("allow", List.of())));
         if (version.getBody().containsKey("planner")) {
-            // 所有规划、评估及文本步骤均禁用隐式工具，渲染只走独立的版本授权。
+            // 规划与评估只使用文本，结构化能力调用必须单独通过网关。
             policy.put("textOnly", true);
             snapshot.put("dynamic",version.getBody());
             snapshot.put("exit","result");
@@ -285,15 +285,11 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
 
     private String digest(Map<String, Object> input) {
         try {
-            var bytes = tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(new TreeMap<>(input));
+            var bytes = JSON.writeValueAsString(new TreeMap<>(input));
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException(failure);
         }
-    }
-
-    private boolean creative(Map<String,Object> node) {
-        return FILES.containsKey(node.getOrDefault("ref",""));
     }
 
     private List<Map<String,Object>> team(Long owner,long root,Map<String,Object> body,String text) {
@@ -318,10 +314,14 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     }
 
     private List<Map<String, Object>> resolve(Long owner, long root, String kind, Map<String, Object> body, String text) {
-        var plan = "teams".equals(kind) ? team(owner,root,body,text) : PlanCompiler.compile(body,false,text);
-        var allow = (List<?>) object(body.get("policy")).getOrDefault("allow", List.of());
-        if ("teams".equals(kind) && allow.contains("mock.write@1"))
+        if (!(object(body.get("policy")).getOrDefault("allow",List.of()) instanceof List<?> allow))
+            throw new IllegalArgumentException();
+        if ("teams".equals(kind) && allow.stream().anyMatch(ref -> !cc.guyimaple.project.babata.domain.BuiltinTools.implicit(ref)))
             throw new AccessDeniedException("Read-only delegation");
+        var contracts = adapters.stream().flatMap(a -> a.contracts().entrySet().stream())
+                .collect(Collectors.toMap(Map.Entry::getKey,Map.Entry::getValue));
+        var plan = "teams".equals(kind) ? team(owner,root,body,text) : PlanCompiler.compile(body,false,text,contracts);
+        bind(owner,plan,body);
         // 每一层去重后批量读取，所有节点共享同一份版本和模型查询结果。
         var refs = plan.stream().filter(n -> "AGENT".equals(n.get("type")))
                 .map(n -> n.get("ref").toString()).collect(Collectors.toSet());
@@ -408,6 +408,72 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var version = versions.findByOwnerIdAndDefinitionIdAndRevision(owner, def.getId(), def.getPublished()).orElseThrow();
         validateText(version.getBody());
         return published(version);
+    }
+
+    private void checkInput(List<Map<String,Object>> plan,Map<String,Object> input) {
+        if (!PlanBindings.fields(plan).equals(input.keySet())) throw new IllegalArgumentException();
+        for (var node : plan) {
+            if (node.get("path") instanceof String p && p.startsWith("input.")
+                    && (!(input.get(p.substring(6)) instanceof String s) || s.isBlank() || s.length()>32000
+                    || s.indexOf(0)>=0)) throw new IllegalArgumentException();
+        }
+        PlanBindings.verify(plan,input);
+    }
+
+    private void bind(long owner,List<Map<String,Object>> plan,Map<String,Object> body) {
+        var calls = plan.stream().filter(n -> "CALL".equals(n.get("type"))).toList();
+        var policy = object(body.get("policy"));
+        if (body.containsKey("planner")) limit(policy,"maxCalls",64,64);
+        if (body.containsKey("entry") && policy.containsKey("maxCalls")
+                && plan.stream().filter(n -> Set.of("AGENT","CALL","TOOL").contains(n.get("type"))).count()
+                > limit(policy,"maxCalls",20,64)) throw new IllegalArgumentException();
+        if (calls.isEmpty()) return;
+        var counts = calls.stream().collect(Collectors.groupingBy(n -> (String)n.get("ref"),
+                Collectors.mapping(n -> JSON.valueToTree(n.get("mapping")),Collectors.toSet())));
+        var visible = catalog.resolveAll(counts.keySet()).stream()
+                .collect(Collectors.toMap(c -> c.ref(),Function.identity()));
+        var grants = publications.findByOwnerId(owner).stream()
+                .collect(Collectors.toMap(GatewayPublicationEntity::getRef,Function.identity()));
+        for (var node : calls) {
+            var c = visible.get(node.get("ref"));
+            var grant = grants.get(node.get("ref"));
+            if (c==null || !Set.of("PROVIDER","TOOL","DEVICE").contains(c.kind())
+                    || !"AVAILABLE".equals(c.status()) || !"PUBLISHED".equals(c.publication())
+                    || grant==null || !grant.isEnabled() || !grant.getBinding().equals(c.binding())
+                    || grant.getRemaining()<counts.get(c.ref()).size()) throw new AccessDeniedException("Capability unavailable");
+            node.put("contract",JSON.convertValue(c,Map.class));
+            node.put("publication",Long.toString(grant.getRevision()));
+            node.put("quota",grant.getRemaining());
+        }
+        PlanBindings.verify(plan,null);
+    }
+
+    /** 预检自动生成的图，摘要只绑定实际版本及授权，排除可变的剩余额度。 */
+    @Override
+    public String preview(Map<String,Object> body,Map<String,Object> input) {
+        var policy = object(body.get("policy"));
+        if (!policy.containsKey("tokenBudget") || policy.containsKey("allow") || policy.containsKey("target"))
+            throw new IllegalArgumentException();
+        var plan = resolve(owners.currentId(),0,"workflows",body,null);
+        checkInput(plan,input);
+        var pins = new TreeMap<String,Object>();
+        for (var node : plan) {
+            if (node.containsKey("contract")) pins.put((String)node.get("ref"),
+                    List.of(object(node.get("contract")).get("binding"),node.get("publication")));
+            else if ("AGENT".equals(node.get("type")) && node.get("ref").toString().startsWith("agent-connector:"))
+                pins.put((String)node.get("ref"),node.get("model"));
+            else if (!Set.of("CONDITION","PARALLEL","JOIN","WAIT_EVENT").contains(node.get("type")))
+                throw new IllegalArgumentException();
+        }
+        return cc.guyimaple.project.babata.capability.CapabilityBinding.digest(
+                JSON.valueToTree(pins));
+    }
+
+    /** 从画布提取执行语义，验证布局、引用、权限与本次实参。 */
+    @Override
+    public void validateGraph(Map<String,Object> body,Map<String,Object> input) {
+        if (Integer.valueOf(2).equals(body.get("schemaVersion"))) FlowGramDocument.validate(body);
+        checkInput(resolve(owners.currentId(),0,"workflows",FlowGramDocument.plan(body),null),input);
     }
 
 }

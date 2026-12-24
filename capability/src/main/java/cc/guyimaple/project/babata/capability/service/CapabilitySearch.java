@@ -13,4 +13,7 @@ public interface CapabilitySearch {
     /** 按完整引用核对所属账户及当前版本，不依赖搜索的分页与排序。 */
     CapabilityCandidate resolve(String ref);
 
+    /** 在一次账户目录快照中核对整个计划的候选。 */
+    List<CapabilityCandidate> resolveAll(java.util.Set<String> refs);
+
 }

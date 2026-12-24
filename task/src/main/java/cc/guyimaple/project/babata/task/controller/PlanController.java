@@ -15,17 +15,6 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class PlanController {
     private final PlanService plans;
-    private final cc.guyimaple.project.babata.task.service.RenderService renders;
-
-    /** 校验账户后流式下载创作主文件或对应的 QA 清单。 */
-    @GetMapping("/creative/{step}/{part:asset|qa}")
-    public ResponseEntity<org.springframework.core.io.Resource> download(@PathVariable("step") long step,
-                                                                        @PathVariable("part") String part) {
-        var path = renders.download(step,part.equals("qa"));
-        return ResponseEntity.ok().header("Content-Disposition","attachment; filename="+path.getFileName())
-                .header("Cache-Control","private, no-store")
-                .body(new org.springframework.core.io.FileSystemResource(path));
-    }
 
     /** 保存首次编辑的定义，校验名称并绑定当前账户。 */
     @PostMapping("/{kind:workflows|teams}")

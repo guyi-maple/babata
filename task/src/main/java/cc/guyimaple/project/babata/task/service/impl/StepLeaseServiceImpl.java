@@ -172,10 +172,13 @@ public class StepLeaseServiceImpl implements StepLeaseService {
         } else if (state == FAILED) {
             row.setError(outcome.reason());
             // 已接收的异步操作释放线程，下一次领取只能读原回执。
-            if ("RECEIPT_PENDING".equals(outcome.reason()) && "capability".equals(run.getVersionSnapshot().get("kind"))) {
+            if (("RECEIPT_PENDING".equals(outcome.reason()) || outcome.reason()!=null && outcome.reason().startsWith("APPROVE_"))
+                    && "capability".equals((run.getGraphReady()==null ? run.getVersionSnapshot() : step.getInput()).get("kind"))) {
                 step.setDueAt(now.plusSeconds(2));
                 state = RETRY_WAIT;
-            } else if ("UNKNOWN_EFFECT".equals(outcome.reason())) state = WAITING_EVENT;
+            } else if ("UNKNOWN_EFFECT".equals(outcome.reason()) || run.getGraphReady()!=null
+                    && ("BUDGET_EXHAUSTED".equals(outcome.reason()) || "AUTHORIZATION_CHANGED".equals(outcome.reason())))
+                state = WAITING_EVENT;
             else if (retry(run, step, outcome.reason(), now)) state = RETRY_WAIT;
         } else {
             step.setOutput(output(outcome));
@@ -184,7 +187,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
         row.setEndedAt(now);
         // 本次尝试已经结束，等待重试的是步骤本身。
         row.setStatus(state == RETRY_WAIT || state == WAITING_EVENT ? FAILED : state);
-        String reason = state == CANCELLED ? "CANCELLED" : state == WAITING_EVENT ? "RECONCILE" : row.getError();
+        String reason = state == CANCELLED ? "CANCELLED" : "UNKNOWN_EFFECT".equals(row.getError()) ? "RECONCILE" : row.getError();
         move(run, step, state, reason);
         step.setLeaseOwner(null);
         step.setLeaseUntil(null);

@@ -32,6 +32,14 @@ class BabataPlanner {
                 deviceId 非空的候选仅限明确指定设备的 ACP 单次委派。使用 action=acp，附准确 deviceId、
                 ref、objective 和 input（原样保留工程需求、文件范围和验收命令）。设备或工作区不明确先澄清。
                 本轮用户输入必须包含完整设备名或 #设备编号。禁止改投其他设备，不保证有写权限，不能擅自提交、推送或部署。
+                按目标自动选择最小可行方案，单个能力或已发布流程能满足时优先 propose，不要求用户指定助手或绘图。
+                已知依赖时返回 {"action":"plan","objective":"目标","input":{},"plan":{"schemaVersion":1,
+                "entry":"a","nodes":[{"id":"a","type":"CALL","ref":"目录完整引用","input":{}}],
+                "edges":[],"policy":{"tokenBudget":8192,"timeoutSeconds":600,"maxSteps":20}}}。
+                按输入模式使用常量、${input.字段} 或 ${steps.a.output.字段}，依赖用 {"from":"a","to":"b"}。
+                文本节点用 AGENT 和 {"text":"${input.text}"}。需根据中间证据修订时改用 action=dynamic，
+                input 为 {"text":"目标及原文"}，plan 以 planner、evaluator（可用文本助手引用）和 candidates（引用数组）
+                代替 entry、nodes、edges。仅使用本轮已发布可用能力或文本助手。写操作另行核对实际参数。
                 多步或重复文本委派在 delegate 中增加 steps（按顺序的完整 ref 数组，首项等于 ref，后一步接收前一步输出），
                 可选 tokenBudget（每轮总量）。trigger 支持 IMMEDIATE、MANUAL、CRON（六字段 cron 和明确 timezone）、
                 EVENT（明确 event），默认立即。文本流程的定时任务也可附加 event。
@@ -79,6 +87,32 @@ class BabataPlanner {
                         data.get("input").toString(),null,JSON.convertValue(data.get("trigger"),Schedule.class),
                         null,data.path("misfire").asString(null),data.path("reentry").asString(null)));
                 return new PlannerReply("已生成能力提案，请核对目标版本、输入、额度与触发条件。",Long.valueOf(card.id()));
+            }
+            if ("plan".equals(action) || "dynamic".equals(action)) {
+                var plan = data.path("plan");
+                if (!data.path("input").isObject() || !plan.isObject() || data.has("trigger")
+                        || plan.has("planner")!="dynamic".equals(action)) throw new IllegalArgumentException();
+                var available = new java.util.HashSet<String>();
+                choices.stream().filter(c -> c.deviceId()==null).forEach(c -> available.add(c.ref()));
+                for (var c : catalog) {
+                    if ("AVAILABLE".equals(c.path("status").asString("")) && "PUBLISHED".equals(c.path("publication").asString(""))
+                            && java.util.Set.of("PROVIDER","TOOL").contains(c.path("kind").asString("")))
+                        available.add(c.path("ref").asString());
+                }
+                var refs = new java.util.ArrayList<String>();
+                for (var node : plan.path("nodes")) if (node.has("ref") && !"WAIT_EVENT".equals(node.path("type").asString("")))
+                    refs.add(node.path("ref").asString(""));
+                if (plan.has("planner")) {
+                    refs.add(plan.path("planner").asString(""));
+                    refs.add(plan.path("evaluator").asString(""));
+                    for (var c : plan.path("candidates")) refs.add(c.asString(""));
+                }
+                if (refs.isEmpty() || !available.containsAll(refs))
+                    return new PlannerReply("计划包含本轮未授权的能力，请先核对配置。",null);
+                var payload = JSON.writeValueAsString(java.util.Map.of("plan",plan,"input",data.get("input")));
+                var card = tasks.preview(new Delegation(conversationId,messageId,"plan:generated",
+                        data.path("objective").asString(""),payload,null,null,null,null,null));
+                return new PlannerReply("已生成编排提案，请核对目标、依赖、输入与预算。写入须另行确认。",Long.valueOf(card.id()));
             }
             if ("manage".equals(action)) {
                 var reply = tasks.manage(new Management(conversationId, messageId, data.path("task").asString(""),

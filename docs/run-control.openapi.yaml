@@ -132,6 +132,7 @@ paths:
   /capabilities/calls:
     post:
       summary: 申请调用或读取同一操作的回执
+      description: reserved/ 与 plan/ 为后台任务保留的操作键前缀。图内非只读步骤通过 APPROVE_ 后的编号查询调用，核对后使用 decision 接口确认。
       parameters:
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
       requestBody:
@@ -396,7 +397,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: v1 仅接受 input 路径引用的字符串，v2 按开始节点接收结构化输入并进入审批
+              description: 声明式图按引用字段接收结构化输入，文本节点接受字符串。原生插件图按开始节点接收输入并进入审批。
               additionalProperties: true
       responses:
         '202': {description: 返回 runId 和 statusUrl}
@@ -822,10 +823,12 @@ components:
         - {$ref: '#/components/schemas/FlowGramBody'}
     FlowGramBody:
       type: object
-      description: 仅用于 workflows。自由布局发布时要求 document.edges，固定布局按块顺序保存。
+      description: 仅用于 workflows。声明式图使用 entry 和 policy，节点 data 包含 ref 和 input，边使用 sourceNodeID 和 targetNodeID。自由布局读取 document，固定布局读取 execution。
       required: [schemaVersion, layout, document]
       properties:
         schemaVersion: {type: integer, enum: [2]}
+        entry: {type: string}
+        policy: {$ref: '#/components/schemas/LegacyPlan/properties/policy'}
         layout: {type: string, enum: [free, fixed]}
         editor: {description: 编辑器视口和插件状态}
         execution:
@@ -843,10 +846,13 @@ components:
             edges: {type: array, items: {type: object}}
     LegacyPlan:
       type: object
-      description: 草稿发布时校验。工作流使用 entry、nodes、edges，团队使用 members。输入值限字符串路径。
+      description: 草稿发布时校验。固定图使用 entry、nodes、edges，动态计划使用 planner、evaluator、candidates，团队使用 members。动态计划必须提供 tokenBudget 和 timeoutSeconds。
       required: [schemaVersion, policy]
       properties:
         schemaVersion: {type: integer, enum: [1]}
+        planner: {type: string}
+        evaluator: {type: string}
+        candidates: {type: array, minItems: 1, maxItems: 16, items: {type: string}}
         entry: {type: string}
         nodes:
           type: array
@@ -856,9 +862,12 @@ components:
             required: [id, type]
             properties:
               id: {type: string}
-              type: {type: string, enum: [TOOL, AGENT, APPROVAL, WAIT_EVENT, CONDITION, PARALLEL, JOIN]}
+              type: {type: string, enum: [CALL, TOOL, AGENT, APPROVAL, WAIT_EVENT, CONDITION, PARALLEL, JOIN]}
               ref: {type: string}
-              input: {type: object, additionalProperties: {type: string}}
+              input:
+                type: object
+                description: CALL 的字段支持 JSON 常量、${input.name}、${steps.id.output} 或 ${steps.id.output.field}。其他节点使用字符串路径。
+                additionalProperties: true
               equals: {type: string}
         edges:
           type: array
@@ -884,8 +893,8 @@ components:
             allow: {type: array, items: {type: string}}
             target: {type: string}
             tokenBudget: {type: integer, minimum: 1, maximum: 131072, description: 分支共享的运行预算，省略时不限额}
-            maxDepth: {type: integer, enum: [1]}
-            maxCalls: {type: integer, minimum: 1, maximum: 16, default: 1}
+            maxDepth: {type: integer, minimum: 1, maximum: 4}
+            maxCalls: {type: integer, minimum: 1, maximum: 64, description: 团队上限 16 且默认为 1，动态计划包括规划和评估调用}
             maxSteps: {type: integer, minimum: 1, maximum: 64, default: 20}
             maxParallel: {type: integer, minimum: 1, maximum: 8, default: 2}
             timeoutSeconds: {type: integer, minimum: 1, maximum: 3600, default: 3600}

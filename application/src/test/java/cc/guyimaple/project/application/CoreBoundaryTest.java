@@ -10,7 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 /** 检查所有模块的生产源码、依赖和打包输入，迁移历史只允许保留在数据库目录。 */
 class CoreBoundaryTest {
     private static final List<String> RETIRED = List.of("recruitment","jobsearch","/recruit","salaryk",
-            "重庆后端","求职","java-v1","go-v1","mock-transcript:","模拟转写 ","运行工作流 #");
+            "重庆后端","求职","java-v1","go-v1","mock-transcript:","模拟转写 ","运行工作流 #",
+            "asr.transcribe@","mock.write@","feishu.doc.publish@","comfy.image@","video.compose@",
+            "video.montage@","blender.model@","blender.hull@");
     private static final List<String> SAMPLES = List.of("fixture","-demo.json","-sample.json","testconfiguration",
             "securityintegrationtest","/test-classes/","/src/test/");
 

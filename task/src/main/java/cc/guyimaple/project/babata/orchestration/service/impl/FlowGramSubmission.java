@@ -35,6 +35,8 @@ final class FlowGramSubmission {
 
     String schema(Map<String, Object> body) {
         if (!Integer.valueOf(2).equals(body.get("schemaVersion"))) throw new IllegalArgumentException();
+        if (cc.guyimaple.project.babata.orchestration.FlowGramDocument.plan(body)!=body)
+            throw new IllegalArgumentException();
         // 固定布局的分支语义由注册表决定，只接受显式附带的可执行图。
         return json.writeValueAsString(object(body.get("free".equals(body.get("layout")) ? "document" : "execution")));
     }

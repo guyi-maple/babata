@@ -20,13 +20,9 @@ public interface CapabilityDispatcher {
     /** 在启动运行的事务内扣减团队额度并记录已接受的运行。 */
     void acceptPlans(long runId, List<PlanCall> calls);
 
-    /** 锁定该版本的创作授权，供就绪节点逐个扣减并记录实际模板。 */
-    java.util.function.BiPredicate<String,String> renderer(long owner, long grantId, long definition,
-                                                          int revision, long runId);
-
-    /** 在推进事务中一次锁定转写授权，返回按逻辑节点记账的执行函数。 */
-    BiFunction<String, String, Map<String, Object>> transcriber(
-            long owner, long grantId, long definition, int revision, long runId);
+    /** 一次锁定扩展授权，按实际调用记录回执。 */
+    BiFunction<String, String, Map<String, Object>> extension(
+            long owner, long grantId, long definition, int revision, long runId,String scope,boolean async);
 
     /** 校验账户和幂等键后调用内置工具。 */
     InvocationResult invoke(Long capabilityId, String key, JsonNode input);
