@@ -1,9 +1,9 @@
 package cc.guyimaple.project.babata.orchestration.planner;
 
+import cc.guyimaple.project.babata.orchestration.config.CreativeProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,8 +15,8 @@ public final class FilePlanAdapter implements PlanAdapter {
     private final Map<String,Map<String,String>> entries;
 
     /** 启动时固定映射并禁止清单注册本地转换或审批执行器。 */
-    public FilePlanAdapter(@Value("${babata.creative.contracts}") String path) throws java.io.IOException {
-        Map<String,Map<String,String>> data = JsonMapper.builder().build().readValue(Files.readString(Path.of(path)),
+    public FilePlanAdapter(CreativeProperties creative) throws java.io.IOException {
+        Map<String,Map<String,String>> data = JsonMapper.builder().build().readValue(Files.readString(Path.of(creative.getContracts())),
                 new tools.jackson.core.type.TypeReference<>() {});
         entries = data.entrySet().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey,e -> {
             var item = e.getValue();

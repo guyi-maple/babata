@@ -1,5 +1,6 @@
 package cc.guyimaple.project.application;
 
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionStatementTree;
@@ -43,6 +44,19 @@ class SourceLayoutTest extends TreePathScanner<Void, Path> {
                 scan(unit, file);
             }
         }
+    }
+
+    /** 检查字段、构造器参数和方法参数等位置，防止绕过配置实体注入配置值。 */
+    @Override
+    public Void visitAnnotation(AnnotationTree annotation, Path file) {
+        String name = annotation.getAnnotationType().toString();
+        String springValue = "org.springframework.beans.factory.annotation.Value";
+        boolean imported = name.equals("Value") && getCurrentPath().getCompilationUnit().getImports().stream()
+                .map(entry -> entry.getQualifiedIdentifier().toString())
+                .anyMatch(type -> type.equals(springValue) || type.equals("org.springframework.beans.factory.annotation.*"));
+        assertTrue(!imported && !name.equals(springValue),
+                () -> file + " 必须通过 @ConfigurationProperties 配置实体加载配置");
+        return super.visitAnnotation(annotation, file);
     }
 
     /** 遍历类型声明并拒绝同文件中的额外具名类型。 */

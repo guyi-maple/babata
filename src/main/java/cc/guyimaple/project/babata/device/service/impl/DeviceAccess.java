@@ -1,10 +1,10 @@
 package cc.guyimaple.project.babata.device.service.impl;
 
+import cc.guyimaple.project.babata.device.config.DeviceProperties;
 import cc.guyimaple.project.babata.device.domain.entity.DeviceConnectorEntity;
 import cc.guyimaple.project.babata.device.domain.entity.DeviceEntity;
 import cc.guyimaple.project.babata.device.domain.repository.DeviceConnectorRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import java.time.Clock;
 import java.util.*;
@@ -16,11 +16,11 @@ import java.util.stream.Collectors;
 class DeviceAccess {
     private final DeviceConnectorRepository connectors;
     private final Clock clock;
-    @Value("${babata.devices.offline:45}") private int offline = 45;
+    private final DeviceProperties settings;
 
     boolean online(DeviceEntity d) {
         return !d.isRevoked() && d.getSessionId() != null && d.getExpiresAt().isAfter(clock.instant())
-                && d.getLastSeen().plusSeconds(offline).isAfter(clock.instant());
+                && d.getLastSeen().plusSeconds(settings.getOffline()).isAfter(clock.instant());
     }
 
     Map<Long, DeviceConnectorEntity> instances(long owner) {

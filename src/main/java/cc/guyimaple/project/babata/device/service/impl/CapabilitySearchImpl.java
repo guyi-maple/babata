@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.device.service.impl;
 
+import cc.guyimaple.project.babata.model.config.ModelProperties;
 import cc.guyimaple.project.babata.task.domain.enums.TaskState;
 import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
 import cc.guyimaple.project.babata.capability.domain.dto.CapabilityPolicy;
@@ -49,8 +50,7 @@ public class CapabilitySearchImpl implements CapabilitySearch {
             """);
     private static final JsonNode TEXT = JSON.readTree("{\"type\":\"string\"}");
     private static final JsonNode OBJECT = JSON.readTree("{\"type\":\"object\"}");
-    @org.springframework.beans.factory.annotation.Value("${babata.models.allowed-base-urls}")
-    private Set<String> allowed;
+    private final ModelProperties modelProperties;
     private final OwnerContext owners;
     private final cc.guyimaple.project.babata.capability.service.resource.ResourceCatalog resources;
     private final AgentConnectorRepository agents;
@@ -201,7 +201,7 @@ public class CapabilitySearchImpl implements CapabilitySearch {
         modelMap.values().forEach(m -> revisionIds.add(m.getRevisionId()));
         published.values().forEach(v -> revisionIds.add(v.getModelRevisionId()));
         var ready = revisionIds.isEmpty() ? Map.<Long, Long>of() : revisions.findAllById(revisionIds).stream()
-                .filter(r -> r.getOwnerId() == owner && r.getApiKeyCiphertext() != null && allowed.contains(r.getBaseUrl()))
+                .filter(r -> r.getOwnerId() == owner && r.getApiKeyCiphertext() != null && modelProperties.getAllowedBaseUrls().contains(r.getBaseUrl()))
                 .collect(Collectors.toMap(ModelRevisionEntity::getId, ModelRevisionEntity::getConnectorId));
         for (var m : modelMap.values()) {
             var status = modelStatus(m, ready, m.getRevisionId());

@@ -1,5 +1,6 @@
 package cc.guyimaple.project.babata.device.service.impl;
 
+import cc.guyimaple.project.babata.device.config.DeviceProperties;
 import cc.guyimaple.project.babata.common.domain.AcpTool;
 import cc.guyimaple.project.babata.common.domain.AgentConnector;
 import cc.guyimaple.project.babata.common.domain.RunIdentificationRef;
@@ -15,7 +16,6 @@ import cc.guyimaple.project.babata.device.domain.repository.PairTicketRepository
 import cc.guyimaple.project.babata.device.service.DeviceService;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.security.*;
@@ -37,8 +37,7 @@ public class DeviceServiceImpl implements DeviceService {
     private final DeviceConnectorRepository connectors;
     private final DeviceAccess access;
     private final Clock clock;
-    @Value("${babata.devices.heartbeat:15}") private int heartbeat;
-    @Value("${babata.devices.offline:45}") private int offline = 45;
+    private final DeviceProperties settings;
 
     private static String token() {
         byte[] bytes = new byte[32];
@@ -279,7 +278,7 @@ public class DeviceServiceImpl implements DeviceService {
             if (!tag.matches("[a-zA-Z0-9_-]{1,32}")) throw new IllegalArgumentException();
             d.setTag(tag);
             return Map.of("type", type.equals("HELLO") ? "WELCOME" : "EVENT_ACK",
-                    "heartbeat", heartbeat, "offline", offline);
+                    "heartbeat", settings.getHeartbeat(), "offline", settings.getOffline());
         }
         if ("SITES_RESULT".equals(type)) {
             // 晚到的回执不能覆盖用户随后提交的版本。

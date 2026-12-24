@@ -4,7 +4,6 @@ import cc.guyimaple.project.babata.security.domain.SecretResolver;
 import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
 import cc.guyimaple.project.babata.security.service.impl.OwnerContextImpl;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -39,13 +38,11 @@ public class SecurityConfiguration {
     }
 
     @Bean
-    JwtDecoder jwtDecoder(@Value("${babata.oidc.issuer}") String issuer,
-                          @Value("${babata.oidc.jwks}") String jwks,
-                          @Value("${babata.oidc.audience}") String audience) {
-        var decoder = NimbusJwtDecoder.withJwkSetUri(jwks).build();
+    JwtDecoder jwtDecoder(OidcProperties oidc) {
+        var decoder = NimbusJwtDecoder.withJwkSetUri(oidc.getJwks()).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer(issuer),
-                new JwtClaimValidator<java.util.List<String>>("aud", aud -> aud != null && aud.contains(audience)),
+                JwtValidators.createDefaultWithIssuer(oidc.getIssuer()),
+                new JwtClaimValidator<java.util.List<String>>("aud", aud -> aud != null && aud.contains(oidc.getAudience())),
                 new JwtClaimValidator<String>("sub", sub -> sub != null && !sub.isBlank()),
                 new JwtClaimValidator<java.time.Instant>("exp", exp -> exp != null && exp.isAfter(java.time.Instant.now()))));
         return decoder;

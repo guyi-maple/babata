@@ -1,6 +1,6 @@
 ---
 name: babata-java
-description: 在 Babata 项目生成、修改、重构或审查 Java 后端代码时使用。规范中文注释、按业务模块分层的 Java 包结构、PostgreSQL 实体映射和 Spring Data JPA 查询。
+description: 在 Babata 项目生成、修改、重构或审查 Java 后端代码时使用。规范中文注释、按业务模块分层的 Java 包结构、配置实体绑定、PostgreSQL 实体映射和 Spring Data JPA 查询。
 ---
 
 # Babata Java 开发规范
@@ -40,6 +40,13 @@ description: 在 Babata 项目生成、修改、重构或审查 Java 后端代�
 - 通用 HTTP 返回、分页、事件流和统一异常处理放在 `api.web` 下，共用响应实体放在 `api.web.response`。业务异常放在所属模块的 `exception` 包，如 `agent.exception`。跨模块共享的领域异常放在 `common.exception`。
 - 跨模块共享的领域类型放在 `common.domain`，持久化基类放在 `common.domain.entity`。模块内需要进一步细分时，在技术分层之后追加业务子包，如 `capability.domain.entity.resource` 和 `capability.service.impl.resource`。
 
+## 配置加载
+
+- 禁止使用 Spring 的 `@Value` 加载配置，包括字段、构造器参数、方法参数和 `@Bean` 工厂方法参数。应用配置必须通过 `@ConfigurationProperties` 配置实体统一绑定。
+- 按配置前缀组织属性，配置实体放在所属模块的 `config` 包，名称以 `Properties` 结尾。例如 `task.config.TaskProperties` 绑定 `babata.tasks`。配置实体不使用 JPA 的 `@Entity`。
+- 将配置实体注册为 Spring Bean，通过构造器或 `@Bean` 方法参数注入。多个组件使用同一组配置时复用同一配置实体。禁止在业务代码中通过 `Environment.getProperty`、`System.getProperty` 或 `System.getenv` 直接读取应用配置。
+- 配置字段使用明确的类型，集中声明默认值和必要的校验。定时任务的可配置间隔引用已绑定的配置实体，例如 `@Scheduled(fixedDelayString = "#{@taskProperties.pollMs}")`。不得将密钥、令牌等敏感字段输出到日志或生成的 `toString()` 中。
+
 ## 实体映射与 Lombok
 
 - 所有 Entity 类必须继承 `cc.guyimaple.project.babata.common.domain.entity.SuperEntity`。
@@ -60,6 +67,8 @@ description: 在 Babata 项目生成、修改、重构或审查 Java 后端代�
 4. 仅当前述方案均无法实现需求时，才允许在 Repository 方法上使用 `@Query(value = "...", nativeQuery = true)`。注释说明限制，使用固定 PostgreSQL SQL 和绑定参数，确保结果列完整映射到对应 Entity。
 
 ## 交付检查
+
+配置变更时确认所有配置项均通过配置实体绑定，运行 `SourceLayoutTest` 检查是否引入 Spring 的 `@Value`。核对配置前缀、环境变量映射、默认值及覆盖行为，补充并运行相关配置绑定测试。
 
 新增或移动类型时，核对模块归属、分层、源码目录、包声明和导入。同步检查 Spring 组件、实体与仓库扫描范围、自动配置注册文件、测试和文档中的包路径。包结构变更后运行 `SourceLayoutTest` 和 `ArchitectureTest`，验证目录布局和模块依赖方向。
 

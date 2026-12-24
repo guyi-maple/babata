@@ -13,7 +13,7 @@ public final class TaskPoller {
     private final cc.guyimaple.project.babata.task.service.WaitService waits;
     private final java.time.Clock clock;
 
-    @Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")
+    @Scheduled(fixedDelayString = "#{@taskProperties.pollMs}")
     void maintain() {
         timers.fire(clock.instant());
         waits.deliver();
@@ -24,7 +24,7 @@ public final class TaskPoller {
         }
     }
 
-    @Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")
+    @Scheduled(fixedDelayString = "#{@taskProperties.pollMs}")
     void poll() {
         worker.poll();
     }

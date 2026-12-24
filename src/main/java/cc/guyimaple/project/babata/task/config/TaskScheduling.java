@@ -8,7 +8,6 @@ import cc.guyimaple.project.babata.task.service.StepLeaseService;
 import cc.guyimaple.project.babata.task.service.TaskMaintenance;
 import cc.guyimaple.project.babata.task.service.WaitService;
 import java.time.Clock;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,17 +31,15 @@ class TaskScheduling {
     }
 
     @Bean
-    SchedulerLimits limits(@Value("${babata.tasks.global-limit:5}") int global,
-                           @Value("${babata.tasks.owner-limit:3}") int owner,
-                           @Value("${babata.tasks.model-limit:2}") int model,
-                           @Value("${babata.tasks.max-attempts:3}") int maxAttempts) {
-        return new SchedulerLimits(global, owner, model, maxAttempts);
+    SchedulerLimits limits(TaskProperties tasks) {
+        return new SchedulerLimits(tasks.getGlobalLimit(), tasks.getOwnerLimit(),
+                tasks.getModelLimit(), tasks.getMaxAttempts());
     }
 
     @Bean
     StepWorker stepWorker(StepLeaseService leases, StepExecutor executor,
-                          @Value("${babata.tasks.lease-seconds:60}") int seconds) {
-        return new StepWorker(leases, executor, seconds);
+                          TaskProperties tasks) {
+        return new StepWorker(leases, executor, tasks.getLeaseSeconds());
     }
 
     @Bean

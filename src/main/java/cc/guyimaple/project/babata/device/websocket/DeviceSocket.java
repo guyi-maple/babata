@@ -46,7 +46,7 @@ public class DeviceSocket {
                 }).build());
     }
 
-    @Scheduled(fixedDelayString = "${babata.devices.poll-ms:1000}")
+    @Scheduled(fixedDelayString = "#{@deviceProperties.pollMs}")
     void dispatch() {
         links.values().forEach(DeviceLink::poll);
     }

@@ -1,5 +1,7 @@
 package cc.guyimaple.project.babata.orchestration.service.impl;
 
+import cc.guyimaple.project.babata.orchestration.config.CreativeProperties;
+import cc.guyimaple.project.babata.task.config.TaskProperties;
 import cc.guyimaple.project.babata.capability.domain.dto.ProviderCall;
 import cc.guyimaple.project.babata.task.domain.entity.CheckpointEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
@@ -11,7 +13,6 @@ import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import cc.guyimaple.project.babata.task.service.RenderService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,20 +36,18 @@ public class RenderServiceImpl implements RenderService {
     }
 
     /** 只在显式启用文件队列时轮询。 */
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "${babata.tasks.poll-ms:1000}")
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "#{@taskProperties.pollMs}")
     @Transactional
     public void tick() {
-        if (enabled && !directory.isBlank()) poll();
+        if (tasks.isEnabled() && !creative.getDirectory().isBlank()) poll();
     }
 
-    @Value("${babata.tasks.enabled:true}")
-    private boolean enabled;
+    private final TaskProperties tasks;
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
     private final CheckpointRepository checkpoints;
     private final OwnerContext owners;
-    @Value("${babata.creative.directory:}")
-    private String directory;
+    private final CreativeProperties creative;
 
     /** 先锁运行再锁步骤，取消或超时后不再接收迟到结果。 */
     @Override
@@ -60,7 +59,7 @@ public class RenderServiceImpl implements RenderService {
         if (step == null) return false;
         var run = runs.findByOwnerIdAndId(step.getOwnerId(),step.getRunId()).orElseThrow();
         try {
-            if (directory.isBlank() || Instant.now().isAfter(run.getDeadline())) throw new IOException();
+            if (creative.getDirectory().isBlank() || Instant.now().isAfter(run.getDeadline())) throw new IOException();
             var contract = contracts.get(step.getExecutorRef());
             var input = new HashMap<>(step.getInput());
             var media = contract.get("consumes");
@@ -71,7 +70,7 @@ public class RenderServiceImpl implements RenderService {
                 input.put("source",source.getInput().get("jobId"));
             }
             var call = new ProviderCall(run.getOwnerId(),step.getExecutorRef(),(String)input.get("jobId"),run.getDeadline());
-            var receipt = new FileJobProvider(Path.of(directory),contract).poll(call,input);
+            var receipt = new FileJobProvider(Path.of(creative.getDirectory()),contract).poll(call,input);
             if ("ACCEPTED".equals(receipt.status())) {
                 step.setDueAt(Instant.now().plusSeconds(1));
                 return true;
@@ -103,9 +102,9 @@ public class RenderServiceImpl implements RenderService {
     /** 下载路径只从服务端模板映射取值，报告与主资产执行同一归属检查。 */
     @Override
     public Path download(long stepId,boolean report) {
-        if (directory.isBlank()) throw new NoSuchElementException();
+        if (creative.getDirectory().isBlank()) throw new NoSuchElementException();
         var row = asset(owners.currentId(),stepId);
-        var file = new FileJobProvider(Path.of(directory),files().get(row.getExecutorRef()))
+        var file = new FileJobProvider(Path.of(creative.getDirectory()),files().get(row.getExecutorRef()))
                 .asset((String)row.getInput().get("jobId"),report);
         if (!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)) throw new NoSuchElementException();
         return file;
