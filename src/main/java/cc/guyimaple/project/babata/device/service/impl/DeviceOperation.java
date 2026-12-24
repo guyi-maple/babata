@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 平台定义参数白名单，客户端不能注入工具说明或脚本。 */
+/** 平台定义参数白名单，本机只读操作不接受模型传入参数。 */
 record DeviceOperation(String description, List<String> fields) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 

@@ -11,7 +11,7 @@ public interface ResourceExecution {
     /** 根据网关冻结的账户、资源修订与操作执行只读调用，拒绝过期目标。 */
     JsonNode invoke(long ownerId, long resourceId, long revision, long capabilityId, JsonNode input);
 
-    /** 在网关完成审批和额度预留后执行，每次发送前重查授权。 */
+    /** 在网关完成审批和派发后执行，每次发送前重查授权。 */
     JsonNode dispatch(long ownerId, long resourceId, long revision, long capabilityId, JsonNode input,
                       java.util.function.BooleanSupplier authorized);
 }

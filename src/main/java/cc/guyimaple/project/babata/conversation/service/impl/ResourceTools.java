@@ -30,6 +30,7 @@ public class ResourceTools {
         var principal = SecurityContextHolder.getContext().getAuthentication();
         if (!(principal instanceof JwtAuthenticationToken jwt) || !jwt.isAuthenticated()
                 || !event.active().getAsBoolean() || event.owner() != owners.currentId()) return;
+        if (!event.babata() && event.refs().stream().noneMatch(ref -> ref.startsWith("resource/"))) return;
         Map<String, JsonNode> targets = new ConcurrentHashMap<>();
         event.callbacks().add(callback(event, jwt, targets, true));
         event.callbacks().add(callback(event, jwt, targets, false));
@@ -64,7 +65,7 @@ public class ResourceTools {
                     SecurityContextHolder.setContext(context);
                     var body = JSON.readTree(input);
                     if (!body.isObject()) throw new IllegalArgumentException();
-                    return (search ? discover(body, targets) : submit(body, targets)).toString();
+                    return (search ? discover(event, body, targets) : submit(event, body, targets)).toString();
                 } catch (RuntimeException unavailable) {
                     // 不向模型暴露内部错误、地址或身份信息。
                     return "{\"errorCode\":\"RESOURCE_REQUEST_REJECTED\"}";
@@ -75,7 +76,7 @@ public class ResourceTools {
         };
     }
 
-    private JsonNode discover(JsonNode body, Map<String, JsonNode> targets) {
+    private JsonNode discover(InteractiveTools event, JsonNode body, Map<String, JsonNode> targets) {
         if (!Set.of("query", "limit").containsAll(body.propertyNames())
                 || body.has("query") && !body.path("query").isString()
                 || body.has("limit") && (!body.path("limit").isIntegralNumber() || !body.path("limit").canConvertToInt()))
@@ -83,8 +84,8 @@ public class ResourceTools {
         var request = JSON.createObjectNode().put("action", "search").put("query", body.path("query").asString(""))
                 .put("limit", body.path("limit").asInt(10));
         var results = JSON.createArrayNode();
-        for (var target : tasks.resourceTool(request)) {
-            if (targets.size() >= 256) throw new IllegalArgumentException();
+        for (var target : tasks.resourceTool(request, event::allows)) {
+            // 只有本轮授权目标才能取得调用编号，提交时仍校验绑定和发布修订。
             String id = "ai-" + UUID.randomUUID();
             targets.put(id, target);
             var item = results.addObject().put("invocationId", id);
@@ -94,7 +95,7 @@ public class ResourceTools {
         return results;
     }
 
-    private JsonNode submit(JsonNode body, Map<String, JsonNode> targets) {
+    private JsonNode submit(InteractiveTools event, JsonNode body, Map<String, JsonNode> targets) {
         if (!body.propertyNames().equals(Set.of("invocationId", "resourceId", "capability", "input")))
             throw new IllegalArgumentException();
         String id = body.path("invocationId").asString("");
@@ -105,6 +106,6 @@ public class ResourceTools {
         for (String field : List.of("resourceId","capability","binding","publicationRevision"))
             request.set(field, target.get(field));
         request.set("input", body.get("input"));
-        return tasks.resourceTool(request);
+        return tasks.resourceTool(request, event::allows);
     }
 }

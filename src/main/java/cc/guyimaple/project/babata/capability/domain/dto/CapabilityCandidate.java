@@ -1,7 +1,4 @@
-package cc.guyimaple.project.babata.capability.web.response;
-
-import cc.guyimaple.project.babata.capability.domain.dto.CapabilityPolicy;
-import cc.guyimaple.project.babata.capability.domain.dto.ResourceTarget;
+package cc.guyimaple.project.babata.capability.domain.dto;
 
 import java.util.List;
 import tools.jackson.databind.JsonNode;

@@ -68,13 +68,13 @@ function Prepare({ target, go }: { target: Candidate; go: Go }) {
       'publish',
       async () => {
         await api('capabilities/publications', {
-          body: { ref: target.ref, binding: target.binding, revision: 0, enabled: true, quota: 1 },
+          body: { ref: target.ref, binding: target.binding, revision: 0, enabled: true },
         })
         await cache.invalidateQueries({
           predicate: (q) => String(q.queryKey[0]).startsWith('capabilities/search?'),
         })
       },
-      '已发布，额度 1 次',
+      '已发布，可持续调用',
     )
   const prepare = () =>
     run('prepare', async () => {
@@ -137,13 +137,13 @@ function Prepare({ target, go }: { target: Candidate; go: Go }) {
         </Button>
       ) : target.status === 'AVAILABLE' && target.publication === 'UNPUBLISHED' && target.kind !== 'MODEL' ? (
         <Popconfirm
-          title="向当前账户发布此版本并授予一次调用额度？"
-          description="发布后可供任务使用，当前不会发起调用。"
+          title="允许当前账户持续调用此版本？"
+          description="停用或目标变更后授权失效。发布本身不会执行操作。"
           okText="确认发布"
           cancelText="返回"
           onConfirm={publish}
         >
-          <Button disabled={!!busy}>发布能力 · 1 次额度</Button>
+          <Button disabled={!!busy}>发布能力</Button>
         </Popconfirm>
       ) : (
         <p>需要可用且已发布的能力。模型仅作为依赖。</p>

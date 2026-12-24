@@ -17,7 +17,7 @@ createServer(async (req, res) => {
     ? '行内 $x^2$\n\n~~~ts\nconst value = 42\n~~~\n\n~~~mermaid\nflowchart LR\nA[开始] --> B[完成]\n~~~'
     : tool && called ? '时间查询成功' : raw.includes('新版指令') ? '新版摘要' : '测试回复'
   const message = { role: 'assistant', content }
-  if (raw.includes('预算分支') && raw.includes('不应调用')) return res.writeHead(400).end()
+  if (raw.includes('模拟模型拒绝')) return res.writeHead(400).end()
   if (!body.stream)
     return res
       .writeHead(200, { 'Content-Type': 'application/json' })
@@ -34,6 +34,12 @@ createServer(async (req, res) => {
     res.write(
       'data: ' + JSON.stringify({ ...base, object: 'chat.completion.chunk', choices, ...extra }) + '\n\n',
     )
+  if (plan && input !== '帮我整理摘要') {
+    send([{ index: 0, delta: {role:'assistant', tool_calls:[{index:0,id:'task',type:'function',
+      function:{name:'task_request',arguments:content}}]}, finish_reason:'tool_calls' }])
+    return res.end('data: [DONE]\n\n')
+  }
+  if (plan) message.content = '请提供需要整理的材料。'
   if (tool && !called) {
     send([{ index: 0, delta: { role:'assistant', tool_calls:[{index:0, id:'time', type:'function',
       function:{ name:'current_time', arguments:'{}' }}] }, finish_reason:null }])

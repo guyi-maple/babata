@@ -32,19 +32,20 @@ public class ResourceInvocationsImpl implements ResourceInvocations {
     private final GatewayCallRepository calls;
     private final TransactionTemplate transactions;
 
-    /** 当前账户可调用列表与模型检索使用相同的发布和额度过滤。 */
+    /** 当前账户可调用列表与模型检索使用相同的发布授权检查。 */
     public List<Map<String, Object>> available(long resourceId) {
         catalog.requireOwned(resourceId);
-        return search(Long.toString(resourceId), "", Integer.MAX_VALUE);
+        return search(Long.toString(resourceId), "", Integer.MAX_VALUE, ref -> true);
     }
 
-    private List<Map<String, Object>> search(String resourceId, String query, int limit) {
+    private List<Map<String, Object>> search(String resourceId, String query, int limit, java.util.function.Predicate<String> allowed) {
         if (query.length() > 128 || limit < 1) throw new IllegalArgumentException();
         var grants = publications.findByOwnerId(owners.currentId()).stream()
-                .filter(p -> p.isEnabled() && p.getRemaining() > 0)
+                .filter(GatewayPublicationEntity::isEnabled)
                 .collect(Collectors.toMap(GatewayPublicationEntity::getRef, Function.identity()));
         var results = new ArrayList<Map<String, Object>>();
         for (var c : catalog.candidates()) {
+            if (!allowed.test(c.ref())) continue;
             var grant = grants.get(c.ref());
             if (grant == null || !grant.getBinding().equals(c.binding())) continue;
             var id = c.resourceTarget().resourceId();
@@ -68,13 +69,15 @@ public class ResourceInvocationsImpl implements ResourceInvocations {
     }
 
     /** 模型检索最多返回五十个目标，调用时携带宿主保留的绑定和发布版本。 */
-    public JsonNode tool(JsonNode request) {
+    public JsonNode tool(JsonNode request, java.util.function.Predicate<String> allowed) {
         if ("search".equals(request.path("action").asString(""))) {
             int limit = request.path("limit").asInt(10);
             if (limit > 50) throw new IllegalArgumentException();
-            return JSON.valueToTree(search(null, request.path("query").asString(""), limit));
+            return JSON.valueToTree(search(null, request.path("query").asString(""), limit, allowed));
         }
         if (!"invoke".equals(request.path("action").asString(""))) throw new IllegalArgumentException();
+        if (!allowed.test("resource/" + text(request, "resourceId") + "/" + text(request, "capability")))
+            throw new AccessDeniedException("Resource unavailable");
         return JSON.valueToTree(invoke(request, true));
     }
 
@@ -99,7 +102,7 @@ public class ResourceInvocationsImpl implements ResourceInvocations {
         var ref = "resource/" + resource + "/" + capability;
         var input = request.get("input");
         long owner = owners.currentId();
-        // 同一账户先串行检查原键。地址变更和额度耗尽后仍能读取原结果。
+        // 同一账户先串行检查原键。地址变更和撤权后仍能读取原结果。
         var prepared = transactions.execute(tx -> {
             accounts.findLockedById(owner).orElseThrow();
             var prior = calls.findByOwnerIdAndOperationKey(owner, operation);
@@ -111,7 +114,7 @@ public class ResourceInvocationsImpl implements ResourceInvocations {
             catalog.requireOwned(Long.parseLong(resource));
             var candidate = catalog.candidates().stream().filter(c -> ref.equals(c.ref())).findFirst()
                     .orElseThrow(() -> new AccessDeniedException("Resource unavailable"));
-            var grant = publications.findByOwnerIdAndRef(owner, ref).filter(p -> p.isEnabled() && p.getRemaining() > 0)
+            var grant = publications.findByOwnerIdAndRef(owner, ref).filter(GatewayPublicationEntity::isEnabled)
                     .orElseThrow(() -> new AccessDeniedException("Publication required"));
             if (!candidate.binding().equals(grant.getBinding()) || tool && (!candidate.binding().equals(text(request, "binding"))
                     || grant.getRevision() != request.path("publicationRevision").asLong(-1))) throw new TaskConflict();
@@ -145,6 +148,6 @@ public class ResourceInvocationsImpl implements ResourceInvocations {
 
     /** 使用与调用列表相同的有效性检查，不受模型检索的分页上限影响。 */
     public boolean published(long resourceId) {
-        return !search(Long.toString(resourceId), "", 1).isEmpty();
+        return !search(Long.toString(resourceId), "", 1, ref -> true).isEmpty();
     }
 }

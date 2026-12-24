@@ -52,17 +52,16 @@ class ConfigurationRuntime {
 
     private Map<String,Object> graph(Map<String,Object> body) {
         if (!(body.get("steps") instanceof List<?> steps) || steps.isEmpty() || steps.size()>20
-                || steps.stream().anyMatch(s -> !(s instanceof String ref) || !ref.matches("agent-connector:[1-9][0-9]{0,18}@1"))
-                || !(body.get("tokenBudget") instanceof Integer budget) || budget<1 || budget>131072)
+                || steps.stream().anyMatch(s -> !(s instanceof String ref) || !ref.matches("agent-connector:[1-9][0-9]{0,18}@1")))
             throw new IllegalArgumentException();
-        return TextWorkflow.build(steps.stream().map(String.class::cast).toList(),budget);
+        return TextWorkflow.build(steps.stream().map(String.class::cast).toList());
     }
 
     String check(long owner, String kind, Map<String,Object> body, List<ConfigurationEventEntity> current) {
         var allowed = switch (kind) {
             case "SKILL" -> Set.of("text");
             case "AGENT" -> Set.of("instructions","skill");
-            case "WORKFLOW" -> Set.of("steps","tokenBudget");
+            case "WORKFLOW" -> Set.of("steps");
             case "CONNECTOR" -> Set.of("implementation","source");
             default -> throw new IllegalArgumentException();
         };
@@ -78,7 +77,7 @@ class ConfigurationRuntime {
                 yield "TEXT_ONLY";
             }
             case "WORKFLOW" -> {
-                // 编译真实图并校验入口与预算，但不创建任务、消费额度或请求模型。
+                // 编译真实图并校验入口与触发配置，但不创建任务或请求模型。
                 var graph = graph(body);
                 var refs = new HashSet<String>();
                 ((List<?>)body.get("steps")).forEach(step -> refs.add(step.toString()));

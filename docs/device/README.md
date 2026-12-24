@@ -4,13 +4,13 @@
 
 ## 能力上报与工具映射
 
-在「设备连接器」生成配对码。配对会创建与设备 ID 相同的 `device-hub` 实例，默认停用。核对名称、ID 和能力后启用。授权以整台设备为单位，后续新增的普通工具也会对内部 Agent 开放。仅启用可信设备。
+在「设备连接器」生成配对码。配对会创建与设备 ID 相同的 `device-hub` 实例，默认停用。核对名称、ID 和能力后启用。启用连接器后，普通 Agent 还须在定义中选择具体能力。仅启用可信设备。
 
 通过 `PUT /api/v1/connectors/devices/{id}` 提交 `{"enabled":true}` 或 `{"enabled":false}`。停用保留配对和心跳，停止新调用和网站设置下发。已发送的操作可能已生效。再次启用后需要重新获取工具。撤销会使凭据失效，重新配对产生新 ID，原 Agent 不会自动改绑。
 
 设备连接器与设备使用同一 ID，配对后按账户配置启用状态。
 
-客户端通过 HELLO 上报版本化能力列表，后续 CAPABILITIES_UPDATED 全量替换。列表最多 16 项，允许为空。启用连接器后，当前账户的内部 Agent 可使用该设备在线时声明的普通工具。撤下能力后停止投递，重新上报后自动恢复。设备与能力的组合具有唯一约束。
+客户端通过 HELLO 上报版本化能力列表，后续 CAPABILITIES_UPDATED 全量替换。列表最多 16 项，允许为空。启用连接器后，当前账户的普通 Agent 可使用该设备在线时声明且已选择的工具。撤下能力后停止投递，重新上报后自动恢复。设备与能力的组合具有唯一约束。
 
 ## 本地 ACP Agent
 
@@ -64,7 +64,7 @@ go run . -server http://127.0.0.1:8080 -acp-only -acp /absolute/path/to/tools.js
 
 ## 网站规则与同步
 
-浏览器工具是可选能力。每次连接时，桌面客户端默认尝试启动有窗口的浏览器。如果缺少 Node.js、Playwright、Chromium 或图形显示环境，客户端仍会连接平台，只上报可用的 ACP 工具。未配置 ACP 时上报空列表。浏览器适配器进程退出后，客户端撤下浏览器能力，保持平台连接，下次重连时重新探测。指定 `-acp-only` 可跳过探测。
+浏览器工具是可选能力。每次连接时，桌面客户端默认尝试启动有窗口的浏览器。如果缺少 Node.js、Playwright、Chromium 或图形显示环境，客户端仍会连接平台，上报可用的 ACP 工具和预配置的本机只读操作。两者均未配置时上报空列表。浏览器适配器进程退出后，客户端撤下浏览器能力，保持平台连接，下次重连时重新探测。指定 `-acp-only` 可跳过探测。
 
 如需无窗口运行浏览器，在安装工作台依赖与 Playwright Chromium 后，从仓库根目录执行以下命令。`-headless` 仍会保留锁屏检查。首次运行默认允许所有 HTTP 和 HTTPS 网站。如果设备已保存平台配置，会沿用该配置。
 
@@ -133,3 +133,33 @@ Agent 每次创建运行时按账户、在线状态和当前声明装配工具�
 |设备到平台|SITES_RESULT|updateId、status（APPLIED 或 REJECTED）及当前 allowedSites|
 |平台到设备|TOOL_CALL|指定调用号、能力、参数和截止时间|
 |设备到平台|TOOL_RESULT|返回调用号、状态和结构化输出|
+
+## 桌面只读 CLI、MCP 与 HTTP
+
+在本机创建 reads.json，使用 `go run . -reads reads.json -acp-only` 连接平台。此模式关闭浏览器，仍可与 `-acp` 同时使用。
+
+```json
+{
+  "cli.clock@1": {
+    "description": "读取开发机当前时间",
+    "readOnly": true,
+    "command": "/bin/date",
+    "args": ["-u"]
+  },
+  "mcp.health@1": {
+    "description": "读取内部服务健康情况",
+    "readOnly": true,
+    "command": "/opt/tools/health-mcp",
+    "tool": "health"
+  },
+  "http.state@1": {
+    "description": "读取本机服务状态",
+    "readOnly": true,
+    "url": "http://127.0.0.1:8080/state"
+  }
+}
+```
+
+仅配置可信、无副作用且输出允许发送给模型的查询。readOnly 是本机用户对操作的声明，客户端不提供进程沙箱。程序使用绝对路径和固定参数，可配置绝对工作目录 dir。HTTP 仅执行固定 GET，要求成功的 JSON 响应，拒绝跟随重定向。MCP 每次使用官方 Go SDK 启动独立 stdio 会话，发现并核对指定的 tool，只调用显式声明 readOnlyHint 的工具。返回结构化结果或单条文本，包装为 result。三类操作都只接受空对象输入，输出上限为 8192 字节。CLI 返回 stdout 和 exitCode，HTTP 返回 result。
+
+客户端随 HELLO 和 CAPABILITIES_UPDATED 上报 capabilities 和 readDescriptions。平台校验标识和说明，生成无参数契约。本机参数、程序路径与 URL 不上报。设备启用后，Babata 可直接查询，普通助手还需选择对应引用。修改操作目标时应提升标识版本并重启客户端。

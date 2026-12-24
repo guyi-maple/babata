@@ -7,10 +7,10 @@ import org.springframework.data.jpa.repository.Lock;
 
 import java.util.List;
 
-/** 负责资源授权及调用额度的持久化和实体查询。 */
+/** 负责资源授权的持久化和实体查询。 */
 public interface PermissionGrantRepository extends JpaRepository<PermissionGrantEntity, Long> {
 
-    /** 按账户读取全部资源授权及调用额度。 */
+    /** 按账户读取全部资源授权。 */
     List<PermissionGrantEntity> findByOwnerId(Long ownerId);
 
     /** 按固定顺序批量锁定运行涉及的本地授权，避免嵌套团队逐条查库。 */

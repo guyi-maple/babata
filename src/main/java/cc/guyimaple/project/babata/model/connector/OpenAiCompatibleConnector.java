@@ -28,7 +28,7 @@ public final class OpenAiCompatibleConnector implements ModelConnector {
         return new OpenAiCompatibleConnector(OpenAiChatModel.builder().options(options.build()).build(), enabled);
     }
 
-    /** 提供框架合并请求参数和预算预留所需的模型选项。 */
+    /** 提供框架合并请求参数和用量统计所需的模型选项。 */
     @Override
     public ChatOptions getOptions() {
         return delegate.getOptions();

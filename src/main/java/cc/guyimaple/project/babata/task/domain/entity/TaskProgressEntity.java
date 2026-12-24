@@ -10,7 +10,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.util.Map;
 
-/** 保存任务偏好、授权余额或外部业务对象的一次调用回执。 */
+/** 保存任务偏好、授权状态或外部业务对象的一次调用回执。 */
 @Entity
 @Data
 @EqualsAndHashCode(callSuper = true)

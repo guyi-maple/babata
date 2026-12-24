@@ -10,7 +10,7 @@ import org.springframework.ai.agent.checkpoint.CheckpointStore;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
-/** 每次构建智能体时读取当前线程的执行身份，避免不同任务共用预算或检查点。 */
+/** 每次构建智能体时读取当前线程的执行身份，避免不同任务共用用量记录或检查点。 */
 @Component
 @RequiredArgsConstructor
 final class TaskAgentExecution implements AgentExecution {
@@ -24,10 +24,10 @@ final class TaskAgentExecution implements AgentExecution {
                 ? new TaskCheckpointStore(task, journal) : null;
     }
 
-    /** 后台调用绑定任务预算，交互调用沿用账户模型。 */
+    /** 后台调用绑定任务用量记录，交互调用沿用账户模型。 */
     @Override
     public ModelConnector model(Long revisionId) {
         return SecurityContextHolder.getContext().getAuthentication() instanceof TaskAuthentication task
-                ? new BudgetedChatModel(models.forTask(revisionId), task, journal) : models.byRevision(revisionId);
+                ? new UsageChatModel(models.forTask(revisionId), task, journal) : models.byRevision(revisionId);
     }
 }

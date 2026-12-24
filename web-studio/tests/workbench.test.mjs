@@ -175,6 +175,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     if (path === 'runs/44')
       return json({
         runId: '44',
+        usedTokens: 0,
         taskId: '12',
         kind: 'agent',
         state: ++taskReads > 1 && cursors.length > 1 ? 'SUCCEEDED' : 'RUNNING',
@@ -244,7 +245,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     }
     if (ref === 'a') {
       await expect(page.getByText(/默认可用 · 无需发布/).first()).toBeVisible()
-      await expect(button('发布能力 · 1 次额度')).toHaveCount(0)
+      await expect(button('发布能力')).toHaveCount(0)
     }
     await button('生成调用预览').click()
     await expect(page.getByText(/风险 HIGH/)).toBeVisible()

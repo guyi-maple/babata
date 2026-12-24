@@ -41,7 +41,7 @@ public final class HttpJsonDriver implements DirectDriver {
         }
     }
 
-    /** 固定 GET 只接受空对象，在额度预留之前拒绝多余字段。 */
+    /** 固定 GET 只接受空对象，在派发之前拒绝多余字段。 */
     @Override
     public JsonNode inputSchema(JsonNode declared) {
         var effective = JSON.createObjectNode().setAll((tools.jackson.databind.node.ObjectNode) declared);

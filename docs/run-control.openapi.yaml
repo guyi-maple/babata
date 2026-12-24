@@ -55,7 +55,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ConfigurationReceipt'}
-        '400': {description: 配置字段、预算或引用格式非法}
+        '400': {description: 配置字段或引用格式非法}
         '403': {description: 无用户权限}
         '409': {description: 幂等键冲突、执行绑定失效或授权不适用}
   /configurations/{kind}/{name}/history:
@@ -118,7 +118,7 @@ paths:
               schema: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/Candidate'}}
   /capabilities/publications:
     get:
-      summary: 查看本人的显式发布与剩余额度，不含默认工具
+      summary: 查看本人的显式发布，不含默认工具
       responses:
         '200':
           description: 当前发布列表
@@ -126,7 +126,7 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/Publication'}}
     post:
-      summary: 按修订发布、重置额度或停用
+      summary: 按修订发布或停用
       requestBody:
         required: true
         content:
@@ -160,7 +160,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/GatewayReceipt'}
         '400': {description: 输入不符合声明}
-        '409': {description: 目标、授权、额度或幂等冲突}
+        '409': {description: 目标、授权或幂等冲突}
   /capabilities/calls/{id}/decision:
     post:
       summary: 确认或拒绝固定参数的调用
@@ -173,7 +173,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/GatewayReceipt'}
         '404': {description: 调用或来源不存在}
-        '409': {description: 摘要、额度或授权失效}
+        '409': {description: 摘要或授权失效}
   /capabilities/calls/{id}:
     get:
       summary: 查询原调用并按原键对账
@@ -363,7 +363,7 @@ paths:
       responses:
         '202': {description: 返回 runId 和 statusUrl}
         '400': {description: 输入非法或未匹配成员}
-        '403': {description: 授权失效或调用额度不足}
+        '403': {description: 授权失效}
   /runs/{id}/tree:
     get:
       summary: 查询已冻结的调用关系、步骤状态与尝试次数
@@ -401,6 +401,7 @@ paths:
                   properties:
                     modelConnectorId: {$ref: '#/components/schemas/Id'}
                     acpModelId: {type: string, maxLength: 256}
+                    executeAt: {type: string, format: date-time, description: 仅在该时刻执行一次，不能同时指定 Cron 或周期策略}
                     cron: {type: string, description: Spring 六字段 Cron}
                     timezone: {type: string, example: Asia/Shanghai}
                     misfire: {type: string, enum: [SKIP, ONCE], default: SKIP}
@@ -408,11 +409,6 @@ paths:
                     waitType: {type: string, enum: [USER_INPUT, TASK_COMPLETED]}
                     correlation: {type: string, maxLength: 128}
                     target: {type: string, maxLength: 256, description: 执行前的人工审批目标}
-                tokenBudget:
-                  type: integer
-                  minimum: 1
-                  maximum: 131072
-                  description: 本地 ACP 必须省略。省略时不限额。设置后每个新运行有独立额度，自动重试沿用同一余额
                 objective: {type: string, pattern: '\S', maxLength: 2000}
       responses:
         '201':
@@ -499,7 +495,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [runId, taskId, state, tokenBudget, reservedTokens, usedTokens]
+                required: [runId, taskId, state, usedTokens]
                 properties:
                   runId:
                     $ref: '#/components/schemas/Id'
@@ -511,8 +507,6 @@ paths:
                   planVersion: {type: integer, format: int64}
                   write: {type: boolean, description: 运行需要人工审批}
                   retryable: {type: boolean, description: 当前运行是否符合人工重试类型与状态限制}
-                  tokenBudget: {type: integer, format: int64, nullable: true, description: null 表示未设置运行总额度}
-                  reservedTokens: {type: integer, format: int64, description: 等待结算或提供方未报告用量的预留}
                   usedTokens: {type: integer, format: int64, description: 提供方已报告的用量}
                   text:
                     type: string
@@ -612,14 +606,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [preferences, operation, target, payload, quota, expiresAt]
+              required: [preferences, operation, target, payload, expiresAt]
               properties:
                 namespace: {type: string, pattern: '^[a-zA-Z0-9_-]{1,64}$', default: default}
                 preferences: {type: object, additionalProperties: {type: string}}
                 operation: {type: string}
                 target: {type: string}
                 payload: {type: string}
-                quota: {type: integer, minimum: 1}
                 expiresAt: {type: string, format: date-time}
       responses:
         '204': {description: 已授权}
@@ -808,11 +801,10 @@ components:
                 implementation: {type: string, description: builtin 或 local-acp，未知实现仅保存草稿}
                 source: {type: string, description: 本人已启用的原始连接器引用}
             - type: object
-              required: [steps, tokenBudget]
+              required: [steps]
               additionalProperties: false
               properties:
                 steps: {type: array, minItems: 1, maxItems: 20, items: {type: string}}
-                tokenBudget: {type: integer, minimum: 1, maximum: 131072}
     ConfigurationReceipt:
       type: object
       properties:
@@ -848,13 +840,13 @@ components:
         binding: {type: string}
         publication: {type: string}
         grantRevision: {type: string}
-        type: {type: string, enum: [CRON, EVENT, MANUAL, IMMEDIATE]}
+        type: {type: string, enum: [AT, CRON, EVENT, MANUAL, IMMEDIATE]}
+        executeAt: {type: string, format: date-time}
         cron: {type: string}
         timezone: {type: string}
         misfire: {type: string, enum: [ONCE, SKIP]}
         event: {type: string}
         allowOverlap: {type: boolean}
-        tokenBudget: {type: integer}
         timeoutSeconds: {type: integer}
         failurePolicy: {type: string}
     TaskRequirements:
@@ -879,8 +871,6 @@ components:
         binding: {type: string}
         revision: {type: integer, format: int64, minimum: 0}
         enabled: {type: boolean}
-        quota: {type: integer, minimum: 1, maximum: 10000, writeOnly: true, description: 启用时必填}
-        remaining: {type: integer, readOnly: true}
     Candidate:
       type: object
       properties:
@@ -895,7 +885,7 @@ components:
         publication:
           type: string
           enum: [DEFAULT, UNPUBLISHED, PUBLISHED, DISABLED, STALE, EXHAUSTED]
-          description: DEFAULT 仅用于服务端内置只读工具，免发布和发布额度，保留账户绑定、任务确认和计划预算。
+          description: DEFAULT 仅用于服务端内置只读工具，免发布，保留账户绑定、任务确认。
         policy:
           type: object
           properties:
@@ -928,7 +918,7 @@ components:
         toolId: {type: string, nullable: true}
     PlanBody:
       type: object
-      description: 草稿发布时校验。固定图使用 entry、nodes、edges，动态计划使用 planner、evaluator、candidates，团队使用 members。动态计划必须提供 tokenBudget 和 timeoutSeconds。
+      description: 草稿发布时校验。固定图使用 entry、nodes、edges，动态计划使用 planner、evaluator、candidates，团队使用 members。动态计划必须提供 timeoutSeconds。
       required: [schemaVersion, policy]
       properties:
         schemaVersion: {type: integer, enum: [1]}
@@ -974,9 +964,7 @@ components:
           properties:
             allow: {type: array, items: {type: string}}
             target: {type: string}
-            tokenBudget: {type: integer, minimum: 1, maximum: 131072, description: 分支共享的运行预算，省略时不限额}
             maxDepth: {type: integer, minimum: 1, maximum: 4}
-            maxCalls: {type: integer, minimum: 1, maximum: 64, description: 团队上限 16 且默认为 1，动态计划包括规划和评估调用}
             maxSteps: {type: integer, minimum: 1, maximum: 64, default: 20}
             maxParallel: {type: integer, minimum: 1, maximum: 8, default: 2}
             timeoutSeconds: {type: integer, minimum: 1, maximum: 3600, default: 3600}

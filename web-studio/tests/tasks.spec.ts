@@ -43,7 +43,7 @@ async function seed(page: Page) {
   const agent = await api('agents', { name })
   const publish = async (instructions:string, version:number) => {
     await api('agents/' + agent.id + '/draft', {instructions,
-      capabilityRefs:[]}, {version})
+      capabilityRefs:['current.time@1']}, {version})
     return api('agents/' + agent.id + '/publish', {}, {version:version+1})
   }
   const first = await publish('原始指令',0)
@@ -81,7 +81,7 @@ test('任务中心 · 手动、定时、刷新恢复、工具调用和越权拒�
   await click('立即运行')
   await expect(page.locator('.taskStep')).toContainText('时间查询成功', {timeout:20000})
   await expect(page.locator('.taskStats')).toContainText('已用 Token')
-  await expect(page.locator('.taskStats')).toContainText('不限额')
+  await expect(page.locator('.taskStats')).toContainText('9')
   await page.reload()
   await expect(page.getByRole('heading',{name:'运行详情'})).toBeVisible({timeout:15000})
   await page.screenshot({path:info.outputPath('run.png')})
@@ -201,7 +201,7 @@ test('模拟会议 · 等待重启、版本固定、断线续传、移动端审�
   }
 })
 
-test('并行分支共享预算，超额停止并保留前一分支结果', async ({page}) => {
+test('并行分支均执行并汇总实际用量', async ({page}) => {
   const {api,name,ref} = await seed(page)
   const def = await api('workflows',{
     name:'并行'+name, schemaVersion:1,entry:'fork',nodes:[
@@ -210,24 +210,19 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
       {id:'large',type:'AGENT',ref,input:{text:'${input.large}'}},
       {id:'join',type:'JOIN'},
     ],edges:[{from:'fork',to:'small'},{from:'fork',to:'large'},{from:'small',to:'join'},{from:'large',to:'join'}],
-    policy:{tokenBudget:4096,maxParallel:2},
+    policy:{maxParallel:2},
   })
   const path = 'workflows/'+def.id
   await api(path+'/publish',{}, {version:def.version})
-  const {runId} = await api(path+'/runs',{small:'短输入',large:'预算分支不应调用'.repeat(1000)},{key:name})
-  // 图运行预算不足时等待人工处理，保留已成功的分支，禁止自动重投。
-  await expect.poll(async () => (await api('runs/'+runId)).state).toBe('WAITING_EVENT')
+  const {runId} = await api(path+'/runs',{small:'短输入',large:'长输入'.repeat(1000)},{key:name})
+  await expect.poll(async () => (await api('runs/'+runId)).state).toBe('SUCCEEDED')
   await button(page,'任务中心').click()
   await page.getByText('并行'+name,{exact:true}).click()
   await page.locator('.taskRow').filter({hasText:runId}).click()
-  await expect(page.locator('.taskStats')).toContainText((4096).toLocaleString())
-  await expect(page.locator('.taskStep').filter({hasText:'small ·'})).toContainText('测试回复')
-  await expect(page.locator('.taskStep').filter({hasText:'large ·'})).toContainText('Token 预算不足')
-  await expect(page.locator('.taskStep').filter({hasText:'join ·'})).toContainText('等待前序步骤')
-  expect((await api('runs/'+runId)).usedTokens).toBe(9)
-  await button(page,'取消运行').click()
-  await button(page,'确认取消').click()
-  await expect.poll(async () => (await api('runs/'+runId)).state).toBe('CANCELLED')
+  for (const branch of ['small', 'large']) {
+    await expect(page.locator('.taskStep').filter({hasText:branch+' ·'})).toContainText('测试回复')
+  }
+  expect((await api('runs/'+runId)).usedTokens).toBe(18)
 })
 
 test('受控重试保留历史，审批后继续运行', async ({page}) => {
@@ -245,15 +240,14 @@ test('受控重试保留历史，审批后继续运行', async ({page}) => {
   await page.getByLabel('任务目标').fill('失败'+name)
   await page.getByLabel('执行 Agent').click()
   await page.locator('.ant-select-item-option').filter({hasText:name}).filter({hasNotText:'固定-'}).click()
-  await page.getByLabel('每次运行 Token 上限').fill('1')
   await click('创建任务')
-  await page.getByLabel('本次输入').fill('模拟正文')
+  await page.getByLabel('本次输入').fill('模拟模型拒绝')
   await click('立即运行')
-  await expect(page.locator('.taskStep')).toContainText('Token 预算不足')
+  await expect(page.locator('.taskStep')).toContainText('模型拒绝请求')
   const task = (await api('tasks')).find((t:{objective:string}) => t.objective === '失败'+name)
   const failedPath = 'tasks/'+task.id+'/runs'
   const [failed] = await api(failedPath)
-  expect((await api('runs/'+failed.runId)).tokenBudget).toBe(1)
+  expect((await api('runs/'+failed.runId)).tokenBudget).toBeUndefined()
   await click('重试运行')
   await expect.poll(async () => (await api(failedPath)).length).toBe(2)
   await expect(page.locator('.pageHead')).toContainText('失败')

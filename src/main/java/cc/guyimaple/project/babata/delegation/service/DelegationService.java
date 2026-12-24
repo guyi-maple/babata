@@ -37,5 +37,5 @@ public interface DelegationService {
     String configure(ConfigurationTurn turn);
 
     /** 在可信会话内搜索资源或提交已经绑定的调用，不允许签发授权。 */
-    tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request);
+    tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request, java.util.function.Predicate<String> allowed);
 }

@@ -132,7 +132,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         return view(definitions.saveAndFlush(def));
     }
 
-    /** 先验证完整图和候选权限，再冻结版本并为团队开通受限调用额度。 */
+    /** 先验证完整图和候选权限，再冻结版本并为团队开通调用权限。 */
     @Override
     public Map<String, Object> publish(String kind, long id, long version) {
         var def = locked(kind, id, version);
@@ -183,7 +183,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
                 "definitionId", version.getDefinitionId().toString(), "body", version.getBody());
     }
 
-    /** 锁定定义与任务，先重放幂等键，再校验长期任务、输入和执行额度。 */
+    /** 锁定定义与任务，先重放幂等键，再校验长期任务、输入和执行授权。 */
     @Override
     public long invoke(String kind, long id, String key, Map<String, Object> input) {
         if (key.isBlank() || key.length() > 128) throw new IllegalArgumentException();
@@ -211,7 +211,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     /** 预检所有节点，禁止将本地进程或带工具的图伪装成文本委派。 */
     public void validateText(Map<String,Object> body) {
         var plan = resolve(owners.currentId(), 0, "workflows", body, null);
-        if (body.containsKey("planner") || !object(body.get("policy")).containsKey("tokenBudget")
+        if (body.containsKey("planner")
                 || plan.stream().anyMatch(node -> !"AGENT".equals(node.get("type"))
                 || !node.get("ref").toString().startsWith("agent-connector:")
                 || Boolean.TRUE.equals(object(node.get("model")).get("localAcp"))
@@ -261,8 +261,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         run.setRequestHash(hash);
         run.setGraphReady(true);
         run.setState(ExecutionState.QUEUED);
-        // 所有分支共享同一运行预算，重试不会重置余额。
-        if (policy.get("tokenBudget") instanceof Number budget) run.setTokenBudget(budget.longValue());
+        // 运行统一设置截止时间。
         run.setDeadline(now.plusSeconds(limit(policy, "timeoutSeconds", 3600, 3600)));
         var snapshot = new HashMap<String,Object>(Map.of("kind", kind, "versionId", version.getId().toString(), "policy", policy,
                 "plan", plan, "input", input, "exit", plan.getLast().get("id"),
@@ -358,8 +357,6 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         return plan.stream().map(node -> {
             if (!"AGENT".equals(node.get("type"))) return node;
             if (external.contains(node.get("ref"))) {
-                if (body.containsKey("tokenBudget") || object(body.get("policy")).containsKey("tokenBudget"))
-                    throw new TaskConflict();
                 Map<String,Object> local = new HashMap<>(node);
                 local.put("model", Map.of("localAcp", true));
                 return local;
@@ -419,11 +416,6 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
 
     private void bind(long owner,List<Map<String,Object>> plan,Map<String,Object> body) {
         var calls = plan.stream().filter(n -> "CALL".equals(n.get("type"))).toList();
-        var policy = object(body.get("policy"));
-        if (body.containsKey("planner")) limit(policy,"maxCalls",64,64);
-        if (body.containsKey("entry") && policy.containsKey("maxCalls")
-                && plan.stream().filter(n -> Set.of("AGENT","CALL").contains(n.get("type"))).count()
-                > limit(policy,"maxCalls",20,64)) throw new IllegalArgumentException();
         if (calls.isEmpty()) return;
         var counts = calls.stream().collect(Collectors.groupingBy(n -> (String)n.get("ref"),
                 Collectors.mapping(n -> JSON.valueToTree(n.get("mapping")),Collectors.toSet())));
@@ -434,29 +426,26 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         for (var node : calls) {
             var c = visible.get(node.get("ref"));
             var grant = grants.get(node.get("ref"));
-            // 默认工具仍固定账户、版本和输入契约，调用上限由计划预算控制。
+            // 默认工具仍固定账户、版本和输入契约。
             if (c!=null && "DEFAULT".equals(c.publication()) && "AVAILABLE".equals(c.status())) {
                 node.put("contract",JSON.convertValue(c,Map.class));
                 node.put("publication","0");
-                node.put("quota",limit(policy,"maxCalls",64,64));
                 continue;
             }
             if (c==null || !Set.of("PROVIDER","TOOL","DEVICE","RESOURCE").contains(c.kind())
                     || !"AVAILABLE".equals(c.status()) || !"PUBLISHED".equals(c.publication())
-                    || grant==null || !grant.isEnabled() || !grant.getBinding().equals(c.binding())
-                    || grant.getRemaining()<counts.get(c.ref()).size()) throw new AccessDeniedException("Capability unavailable");
+                    || grant==null || !grant.isEnabled() || !grant.getBinding().equals(c.binding())) throw new AccessDeniedException("Capability unavailable");
             node.put("contract",JSON.convertValue(c,Map.class));
             node.put("publication",Long.toString(grant.getRevision()));
-            node.put("quota",grant.getRemaining());
         }
         PlanBindings.verify(plan,null);
     }
 
-    /** 预检自动生成的图，摘要只绑定实际版本及授权，排除可变的剩余额度。 */
+    /** 预检自动生成的图，摘要只绑定实际版本及授权。 */
     @Override
     public String preview(Map<String,Object> body,Map<String,Object> input) {
         var policy = object(body.get("policy"));
-        if (!policy.containsKey("tokenBudget") || policy.containsKey("allow") || policy.containsKey("target"))
+        if (policy.containsKey("allow") || policy.containsKey("target"))
             throw new IllegalArgumentException();
         var plan = resolve(owners.currentId(),0,"workflows",body,null);
         checkInput(plan,input);

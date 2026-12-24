@@ -30,7 +30,7 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                   AND NOT EXISTS (SELECT 1 FROM task_step f WHERE f.run_id = r.id AND f.status = 'FAILED'
                       AND (r.version_snapshot->'dynamic' IS NULL OR f.logical_step_id !~ '^v[1-4]_work_'))
                   AND NOT EXISTS (SELECT 1 FROM task_step w WHERE w.run_id=r.id AND w.status='WAITING_EVENT'
-                      AND w.reason IN ('RECONCILE','AUTHORIZATION_CHANGED','BUDGET_EXHAUSTED'))
+                      AND w.reason IN ('RECONCILE','AUTHORIZATION_CHANGED'))
                   AND (SELECT count(*) FROM task_step a JOIN task_run t ON t.id = a.run_id
                        WHERE t.task_id = r.task_id AND a.status IN ('RUNNING','CANCEL_REQUESTED')
                          AND a.lease_until > statement_timestamp())

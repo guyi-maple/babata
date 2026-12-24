@@ -102,7 +102,10 @@ public class TaskProposalServiceImpl implements TaskProposalService {
             if (content.executorRef() == null || content.executorRef().isBlank() || trigger == null
                     || trigger.type() == null || content.acceptance().isEmpty()
                     || content.acceptance().stream().anyMatch(String::isBlank)) throw new IllegalArgumentException();
+            if (!"AT".equals(trigger.type()) && trigger.executeAt() != null) throw new IllegalArgumentException();
             boolean valid = switch (trigger.type()) {
+                case "AT" -> trigger.executeAt() != null && trigger.executeAt().isAfter(clock.instant())
+                        && trigger.cron() == null && trigger.event() == null && trigger.timezone() == null;
                 case "IMMEDIATE", "MANUAL" -> trigger.cron() == null && trigger.timezone() == null && trigger.event() == null;
                 case "CRON" -> (trigger.event() == null || "WORKFLOW".equals(content.constraints().get("scope"))
                         && !trigger.event().isBlank()) && CronExpression.isValidExpression(trigger.cron())

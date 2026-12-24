@@ -6,7 +6,7 @@ import jakarta.persistence.*;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
-/** 账户对确切能力版本的网关启用决定与剩余调用额度。 */
+/** 账户对确切能力版本的网关启用决定。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity
@@ -17,6 +17,5 @@ public class GatewayPublicationEntity extends SuperEntity {
     private String ref;
     private String binding;
     private boolean enabled;
-    private int remaining;
     private long revision;
 }

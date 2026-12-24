@@ -23,8 +23,8 @@ public interface AgentConnectorService {
     /** 绑定在线设备的外部 Agent。 */
     AgentConnector external(Long id);
 
-    /** 使用系统规划指令构造无工具主助手。 */
-    AgentConnector babata(Long revision, String instructions);
+    /** 使用系统规划指令和获准工具构造主助手。 */
+    AgentConnector babata(Long revision, String instructions, org.springframework.ai.tool.ToolCallback taskTool);
 
     /** 使用运行时模型执行已发布的内部助手，受限任务禁用工具。 */
     AgentConnector internal(Long id, Long revision, boolean restricted);

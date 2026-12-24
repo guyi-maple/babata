@@ -85,7 +85,6 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         grant.setApprovalMode("READ_ONLY");
         grant.setDataScope("private");
         grant.setExpiresAt(Instant.now().plusSeconds(86400));
-        grant.setMaxCalls(100);
         return grants.save(grant).getId();
     }
 
@@ -104,9 +103,8 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
                     || resource.getVersionNo()!=call.revision() || !grant.getScope().equals(TEAM_SCOPE)
                     || !"local".equals(grant.getOrigin()) || !"private".equals(grant.getDataScope())
                     || !"READ_ONLY".equals(grant.getApprovalMode()) || grant.getRevokedAt()!=null
-                    || !grant.getExpiresAt().isAfter(Instant.now()) || grant.getUsedCalls()>=grant.getMaxCalls())
+                    || !grant.getExpiresAt().isAfter(Instant.now()))
                 throw new AccessDeniedException("Grant unavailable");
-            grant.setUsedCalls(grant.getUsedCalls()+1);
             grant.setVersion(grant.getVersion()+1);
             recordPlan(owner,grant.getId(),resource.getId(),call.key(),Map.of("revision",call.revision()),
                     Map.of("status","ACCEPTED","runId",Long.toString(runId)));

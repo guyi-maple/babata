@@ -1,6 +1,6 @@
 import { useRuntimeModel } from './useRuntimeModel'
 import { useRef, useState } from 'react'
-import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
+import { Button, Form, Input, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, CalendarClock, ChevronRight, CircleCheck, ListChecks, Play, Plus, MessageCircle, ShieldCheck } from 'lucide-react'
 import { api, ApiError, cache, refresh, useList, type AgentConnector } from './api'
@@ -15,12 +15,12 @@ import './tasks.css'
 
 type Task = {
   id: string; objective: string; executor: string; version: number; state: string; nextFireAt?: string
-  spec?: unknown; policy: { namespace?:string; publication?: string; type?: string; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
+  spec?: unknown; policy: { namespace?:string; publication?: string; type?: string; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; executeAt?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
 }
 type History = { planVersion?: number; triggerVersion?: number; runId: string; createdAt: string; state: string; usedTokens: number }
 type Run = History & {
   taskId: string; text?: string; deadline: string; planVersion: number; kind: string; agentVersionId?: string
-  write: boolean; retryable: boolean; tokenBudget: number | null; reservedTokens: number
+  write: boolean; retryable: boolean
 }
 type Step = { logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
 type Node = { confirmation?: string; id: string; type: string; parents: string[]; executor: string; state: string }
@@ -87,20 +87,21 @@ function TaskList({ go }: { go: Go }) {
   </>
 }
 
-type Draft = { tokenBudget?: number | null; agentConnectorId: string; objective: string; schedule: string; cron?: string; timezone?: string }
+type Draft = { agentConnectorId: string; objective: string; schedule: string; executeAt?: string; cron?: string; timezone?: string }
 function CreateTask({ go, close }: { go: Go; close: () => void }) {
   const agents = useList<AgentConnector>('connectors/agents', 15000)
   const { run, busy } = useAction()
   const [form] = Form.useForm<Draft>()
-  const timed = Form.useWatch('schedule', form) === 'cron'
+  const schedule = Form.useWatch('schedule', form)
+  const timed = schedule === 'cron'
   const target = Form.useWatch('agentConnectorId', form)
   const agent = agents.data?.find(a => a.id === target)
   const local = !!agent?.toolId
   const runtime = useRuntimeModel(agent)
   const published = agents.data?.filter(a => a.available)
   const submit = (values: Draft) => run('create', async () => {
-    const options = { ...runtime.request, ...(timed ? { cron: values.cron, timezone: values.timezone } : {}) }
-    const { id } = await api<Task>('tasks', { body: { agentConnectorId: values.agentConnectorId, objective: values.objective, tokenBudget: local ? undefined : values.tokenBudget ?? undefined, options } })
+    const options = { ...runtime.request, ...(schedule === 'at' ? { executeAt: new Date(values.executeAt!).toISOString() } : {}), ...(timed ? { cron: values.cron, timezone: values.timezone } : {}) }
+    const { id } = await api<Task>('tasks', { body: { agentConnectorId: values.agentConnectorId, objective: values.objective, options } })
     await refresh('tasks')
     go('tasks', detail(id))
   }, '任务已创建')
@@ -121,17 +122,17 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
             placeholder="请先配置可用模型" onChange={runtime.choose}/>
         </Form.Item>}
         <Form.Item name="schedule" label="触发方式"><Select options={[
-          { value:'manual', label:'手动 · 单次运行' }, { value:'cron', label:'定时 · 持续运行' }]}/></Form.Item>
+          { value:'manual', label:'手动 · 单次运行' }, { value:'at', label:'指定时间 · 仅一次' }, { value:'cron', label:'定时 · 持续运行' }]}/></Form.Item>
+        {schedule === 'at' && <Form.Item name="executeAt" label="执行时间" extra={Intl.DateTimeFormat().resolvedOptions().timeZone}
+          rules={[{ required: true }, { validator: (_, value) => Date.parse(value) > Date.now()
+            ? Promise.resolve() : Promise.reject(new Error('请选择未来的执行时间')) }]}>
+          <Input type="datetime-local"/>
+        </Form.Item>}
         {timed && <>
           <Form.Item name="cron" label="Cron 表达式" extra="秒 分 时 日 月 周。默认周一至周五 09:00，以任务目标作为输入。"
             rules={[{ required: true, pattern: /^\S+(\s+\S+){5}$/, message:'请填写六个字段' }]}><Input/></Form.Item>
           <Form.Item name="timezone" label="IANA 时区" rules={[{ required: true }]}><Input/></Form.Item>
         </>}
-        {local ? <p>本地 ACP 工具不提供平台 Token 预算控制。</p> : <Form.Item name="tokenBudget" label="每次运行 Token 上限" rules={[
-          { type: 'integer', min: 1, max: 131072, message: '请输入 1 到 131072 之间的整数，或留空' },
-        ]}>
-          <InputNumber style={{ width: '100%' }} placeholder="不限额（可选）"/>
-        </Form.Item>}
       </Form>}
   </Modal>
 }
@@ -171,6 +172,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     {t.policy.gatewayCall && <Button onClick={()=>go('tasks','call-'+t.policy.gatewayCall)}>查看调用回执</Button>}
     {t.spec!=null && <details className="panel taskNote"><summary>当前要求、交付与停止条件</summary><Delivery value={t.spec}/></details>}
     <Progress key={t.policy.namespace} id={id} namespace={t.policy.namespace || 'default'}/>
+    {t.policy.executeAt && <p>单次执行 · {time(t.policy.executeAt)} · {active && t.nextFireAt ? '等待触发' : t.state === 'PAUSED' ? '已暂停' : '无下次触发'}</p>}
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
       <strong>{t.policy.cron} · {t.policy.timezone}</strong>
       <p>{active && t.nextFireAt ? '下次触发 ' + time(t.nextFireAt) : t.state === 'PAUSED' ? '定时触发已暂停' : '无下次触发'}</p>
@@ -248,8 +250,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
     </Header>
     {(offline || q.isError) && <p role="status">连接中断，正在重新同步。当前显示上次获取的状态。</p>}
     <div className="panel taskStats">
-      {[[ '已用 Token', r.usedTokens ], ['预留 Token', r.reservedTokens], ['总预算', r.tokenBudget]].map(([label, value]) =>
-        <div key={label}><small>{label}</small><strong>{value == null ? '不限额' : Number(value).toLocaleString()}</strong></div>)}
+      <div><small>已用 Token</small><strong>{r.usedTokens.toLocaleString()}</strong></div>
     </div>
     {receipt && <section className="panel taskNote">
       <div className="row"><ShieldCheck size={18}/><strong className="grow">{labels[receipt.operation] || receipt.operation} · {receipt.target}</strong><State value={receipt.status}/></div>

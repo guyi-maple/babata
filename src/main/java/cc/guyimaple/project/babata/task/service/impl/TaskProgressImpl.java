@@ -21,7 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** 用任务行锁串行化授权变更、额度消费和回执登记。 */
+/** 用任务行锁串行化授权变更和回执登记。 */
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -58,7 +58,7 @@ public class TaskProgressImpl implements TaskProgress {
         check(a.operation(), 128);
         check(a.target(), 512);
         check(a.payload(), 32000);
-        if (a.quota() < 1 || a.expiresAt() == null || !clock.instant().isBefore(a.expiresAt())
+        if (a.expiresAt() == null || !clock.instant().isBefore(a.expiresAt())
                 || a.preferences() == null || a.preferences().size() > 64) throw new IllegalArgumentException();
         a.preferences().forEach((k,v) -> { check(k,128); check(v,1024); });
         var task = locked(id);
@@ -69,19 +69,18 @@ public class TaskProgressImpl implements TaskProgress {
         var config = entry(task, prefix(namespace) + "config");
         var grant = Long.toString(task.getTriggerVersion() + 1);
         config.setData(new HashMap<>(Map.of("preferences", a.preferences(), "operation", a.operation(),
-                "target", a.target(), "payload", a.payload(), "remaining", a.quota(),
+                "target", a.target(), "payload", a.payload(),
                 "expires", a.expiresAt().toString(), "grant", grant)));
         progress.save(config);
         task.getPolicySnapshot().put("grantRevision", grant);
         log.record(task);
     }
 
-    /** 撤销引用并清零余额，迟到的对账结果仍可登记。 */
+    /** 撤销引用，迟到的对账结果仍可登记。 */
     public void revoke(long id, long version) {
         var task = locked(id);
         if (task.getVersion() != version || task.getPolicySnapshot().remove("grantRevision") == null)
             throw new TaskConflict();
-        entry(task, prefix(active(task)) + "config").getData().put("remaining", 0);
         log.record(task);
     }
 
@@ -176,7 +175,7 @@ public class TaskProgressImpl implements TaskProgress {
                 && Objects.equals(data.get("payload"), request.payload());
     }
 
-    /** 在外部调用前扣减额度，进程崩溃后也不能凭另一个运行号重发。 */
+    /** 在外部调用前登记操作，进程崩溃后也不能凭另一个运行号重发。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public String reserve(long id, TaskEffect request) {
         var task = locked(id);
@@ -186,9 +185,8 @@ public class TaskProgressImpl implements TaskProgress {
         var grant = entry(task, prefix(active(task)) + "config").getData();
         if (task.getState() != TaskState.ACTIVE || !grant.containsKey("grant")
                 || !grant.get("grant").equals(task.getPolicySnapshot().get("grantRevision"))
-                || !matches(grant, request) || (int) grant.get("remaining") <= 0
+                || !matches(grant, request)
                 || !clock.instant().isBefore(Instant.parse((String) grant.get("expires")))) throw new TaskConflict();
-        grant.put("remaining", (int) grant.get("remaining") - 1);
         row.setData(Map.of("operation", request.operation(), "target", request.target(), "payload", request.payload(),
                 "grant", grant.get("grant"), "state", "RECONCILE",
                 "epoch", task.getPolicySnapshot().getOrDefault("cursorEpoch","")));

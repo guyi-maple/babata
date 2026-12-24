@@ -4,11 +4,11 @@ import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
 import cc.guyimaple.project.babata.common.domain.StepAttempt;
 import cc.guyimaple.project.babata.task.domain.entity.CheckpointEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
-import cc.guyimaple.project.babata.task.domain.entity.UsageReservationEntity;
+import cc.guyimaple.project.babata.task.domain.entity.ModelUsageEntity;
 import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
-import cc.guyimaple.project.babata.task.domain.repository.UsageReservationRepository;
+import cc.guyimaple.project.babata.task.domain.repository.ModelUsageRepository;
 import cc.guyimaple.project.babata.task.service.ExecutionJournal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,52 +17,46 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 
-/** 通过运行行锁隔离预算竞争，检查点和预留不依赖模型调用所在的线程。 */
+/** 通过运行行锁保护用量累计，检查点和调用记录不依赖模型调用所在的线程。 */
 @Service
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public class ExecutionJournalImpl implements ExecutionJournal {
     private final TaskStepRepository steps;
     private final TaskRunRepository runs;
-    private final UsageReservationRepository reservations;
+    private final ModelUsageRepository usages;
     private final CheckpointRepository checkpoints;
 
-    /** 串行检查当前尝试和可用余额，只有成功提交预留才允许发起请求。 */
+    /** 核对步骤执行权和截止时间，按尝试与序号登记唯一调用。 */
     @Override
-    public boolean reserve(StepAttempt a, int call, long tokens) {
-        if (tokens <= 0 || call <= 0) throw new IllegalArgumentException();
+    public boolean beginCall(StepAttempt a, int call) {
+        if (call <= 0) throw new IllegalArgumentException();
         var step = locked(a);
         if (step == null || step.getStatus() != ExecutionState.RUNNING) return false;
         var run = runs.findByOwnerIdAndId(a.ownerId(), a.runId()).orElseThrow();
-        // 无上限时仍按轮次预留和结算，保留租约、截止时间与重复请求检查。
-        var budget = run.getTokenBudget();
         if (!run.getDeadline().isAfter(Instant.now())
-                || (budget != null && tokens > budget - run.getUsedTokens() - run.getReservedTokens())
-                || reservations.findByOwnerIdAndStepIdAndAttemptNoAndCallNo(
+                || usages.findByOwnerIdAndStepIdAndAttemptNoAndCallNo(
                         a.ownerId(), a.stepId(), a.attemptNo(), call).isPresent()) return false;
-        var row = new UsageReservationEntity();
+        var row = new ModelUsageEntity();
         row.setOwnerId(a.ownerId());
         row.setRunId(a.runId());
         row.setStepId(a.stepId());
         row.setAttemptNo(a.attemptNo());
         row.setCallNo(call);
-        row.setReserved(tokens);
-        reservations.save(row);
-        run.setReservedTokens(Math.addExact(run.getReservedTokens(), tokens));
+        usages.save(row);
         return true;
     }
 
-    /** 迟到的真实账单仍应结算原预留，但不能修改执行结果或重复扣费。 */
+    /** 按框架报告累计真实用量，迟到的回执不能修改结果或重复计数。 */
     @Override
     public void settle(StepAttempt a, int call, long tokens) {
         if (tokens < 0) throw new IllegalArgumentException();
         var run = runs.findLockedByOwnerIdAndId(a.ownerId(), a.runId()).orElseThrow();
-        var row = reservations.findByOwnerIdAndStepIdAndAttemptNoAndCallNo(
+        var row = usages.findByOwnerIdAndStepIdAndAttemptNoAndCallNo(
                 a.ownerId(), a.stepId(), a.attemptNo(), call).orElseThrow();
         if (!row.getRunId().equals(run.getId())) throw new IllegalArgumentException();
         if (row.getActual() != null) return;
         row.setActual(tokens);
-        run.setReservedTokens(run.getReservedTokens() - row.getReserved());
         run.setUsedTokens(Math.addExact(run.getUsedTokens(), tokens));
     }
 
@@ -78,7 +72,7 @@ public class ExecutionJournalImpl implements ExecutionJournal {
                 .filter(step -> step.getAttemptNo() == a.attemptNo()).orElse(null);
     }
 
-    /** 持久化框架序列化状态，与平台运行、步骤、尝试和当前预算绑定。 */
+    /** 持久化框架序列化状态，与平台运行、步骤与尝试绑定。 */
     @Override
     public void save(StepAttempt a, String key, String state) {
         var step = locked(a);

@@ -15,10 +15,7 @@ public final class PlanCompiler {
     public static List<Map<String, Object>> compile(Map<String, Object> body, boolean team, String request) {
         require(Integer.valueOf(1).equals(body.get("schemaVersion")));
         var policy = object(body.get("policy"));
-        keys(policy, "tokenBudget", "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "maxCalls", "allow", "target");
-        if (policy.containsKey("tokenBudget")) {
-            require(policy.get("tokenBudget") instanceof Integer n && n > 0 && n <= 131072);
-        }
+        keys(policy, "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "allow", "target");
         limit(policy, "timeoutSeconds", 3600, 3600);
         limit(policy, "maxParallel", 2, 8);
         var max = limit(policy, "maxSteps", 20, 64);
@@ -28,7 +25,7 @@ public final class PlanCompiler {
         if (body.containsKey("planner")) {
             require(((List<?>) allow).isEmpty());
             keys(body, "schemaVersion", "planner", "evaluator", "candidates", "policy");
-            require(policy.containsKey("tokenBudget") && policy.containsKey("timeoutSeconds") && max >= 4);
+            require(policy.containsKey("timeoutSeconds") && max >= 4);
             var pool = new LinkedHashSet<String>();
             pool.add(agent(Map.of("ref", string(body,"planner"))));
             pool.add(agent(Map.of("ref", string(body,"evaluator"))));
@@ -213,8 +210,7 @@ public final class PlanCompiler {
                                                          String request, int max) {
         keys(body, "schemaVersion", "members", "policy");
         int depth = limit(policy, "maxDepth", 1, 4);
-        int calls = limit(policy, "maxCalls", 1, 16);
-        require(calls + 2 <= max && !policy.containsKey("target"));
+        require(!policy.containsKey("target"));
         var selected = new ArrayList<Map<String, Object>>();
         var seen = new HashSet<String>();
         var parents = new LinkedHashMap<String, String>();
@@ -228,7 +224,7 @@ public final class PlanCompiler {
             else agent(member);
             require(seen.add(ref.split("@")[0]));
             var keyword = string(member, "keyword");
-            if (request != null && (!request.contains(keyword) || parents.size() >= calls)) continue;
+            if (request != null && !request.contains(keyword)) continue;
             var id = "delegate" + seen.size();
             selected.add(Map.of("id", id, "type", nested ? "TEAM" : "AGENT", "ref", ref, "path", "input.text",
                     "parents", Map.of("supervisor", "")));

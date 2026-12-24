@@ -44,7 +44,7 @@ test('登录、配置、发布、调试和流式对话', async ({ page }, testIn
   await fill('助手名称', '助手' + suffix)
   await click('创建并配置')
   await page.getByRole('textbox', { name: '系统指令' }).fill('请用中文回答')
-  await expect(page.getByText(/可调用的能力取决于账户授权/)).toBeVisible()
+  await expect(page.getByText(/未选择时仅进行文本对话/)).toBeVisible()
   await click('发布版本')
   await expect(page.getByText('版本已发布')).toBeVisible()
   await page.getByRole('tab', { name: '版本历史' }).click()

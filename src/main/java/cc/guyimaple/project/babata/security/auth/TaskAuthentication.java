@@ -15,7 +15,7 @@ public final class TaskAuthentication extends AbstractAuthenticationToken {
     private final AtomicInteger toolSequence = new AtomicInteger();
     private volatile String failure;
 
-    /** 取得经过租约校验的尝试，用于绑定框架检查点和预算。 */
+    /** 取得经过租约校验的尝试，用于绑定框架检查点和用量。 */
     public StepAttempt attempt() {
         return attempt;
     }

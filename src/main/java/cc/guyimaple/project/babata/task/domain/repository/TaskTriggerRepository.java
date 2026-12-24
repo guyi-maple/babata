@@ -11,6 +11,10 @@ public interface TaskTriggerRepository extends JpaRepository<TaskTriggerEntity, 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<TaskTriggerEntity> findFirstByEnabledTrueAndNextFireAtLessThanEqualOrderByNextFireAtAscId(java.time.Instant now);
 
+    /** 暂停或恢复时只锁定有下一次触发时刻的定时器，已消费的单次触发器不会再次启用。 */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<TaskTriggerEntity> findLockedByOwnerIdAndTaskIdAndNextFireAtIsNotNull(Long owner, Long task);
+
     /** 暂停与恢复时沿用定时调度的加锁顺序。 */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<TaskTriggerEntity> findLockedByOwnerIdAndTaskIdAndType(Long owner, Long task, String type);

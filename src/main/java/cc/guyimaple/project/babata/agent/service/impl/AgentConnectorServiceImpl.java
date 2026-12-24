@@ -162,11 +162,11 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
 
     /** 主助手没有用户定义或版本，使用系统保留标识和规划器指令。 */
     @Override
-    public AgentConnector babata(Long revision, String instructions) {
+    public AgentConnector babata(Long revision, String instructions, org.springframework.ai.tool.ToolCallback taskTool) {
         var ref = new AgentVersionRef(owners.currentId(), 0L, 0L);
-        return adapt(factory.textOnly(new ResolvedAgentDefinition(ref,
+        return adapt(factory.babata(new ResolvedAgentDefinition(ref,
                 AgentKind.CHAT_CLIENT,
-                revision, instructions, List.of())));
+                revision, instructions, List.of()), taskTool));
     }
 
     /** 以指定修订装配内部助手，受限执行禁用动态工具。 */

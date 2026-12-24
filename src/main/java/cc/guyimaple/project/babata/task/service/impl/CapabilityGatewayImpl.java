@@ -4,7 +4,7 @@ import cc.guyimaple.project.babata.security.auth.TaskAuthentication;
 import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
 import cc.guyimaple.project.babata.common.domain.StepAttempt;
 import cc.guyimaple.project.babata.task.domain.StepOutcome;
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.capability.domain.dto.ProviderCall;
 import cc.guyimaple.project.babata.capability.domain.dto.ProviderReceipt;
 import cc.guyimaple.project.babata.task.domain.entity.GatewayCallEntity;
@@ -66,8 +66,12 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     }
 
     private Map<String,Object> publication(GatewayPublicationEntity row) {
-        return Map.of("ref",row.getRef(),"binding",row.getBinding(),"revision",row.getRevision(),
-                "enabled",row.isEnabled(),"remaining",row.getRemaining());
+        var result = new java.util.HashMap<String,Object>();
+        result.put("ref", row.getRef());
+        result.put("binding", row.getBinding());
+        result.put("revision", row.getRevision());
+        result.put("enabled", row.isEnabled());
+        return result;
     }
 
     /** 发布必须命中当前来源，停用允许来源已经移除。 */
@@ -76,7 +80,8 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         long owner = owners.currentId();
         var ref = field(body,"ref");
         var binding = field(body,"binding");
-        if (BuiltinTool.isDefault(ref)) throw new IllegalArgumentException();
+        if (BuiltinTool.isDefault(ref) || !body.propertyNames().equals(Set.of("ref","binding","revision","enabled")))
+            throw new IllegalArgumentException();
         if (!body.path("enabled").isBoolean() || !body.path("revision").isIntegralNumber()
                 || !body.get("revision").canConvertToLong()) throw new IllegalArgumentException();
         accounts.findLockedById(owner).orElseThrow();
@@ -84,14 +89,10 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         if (row.getRevision() != body.get("revision").asLong()) throw new TaskConflict();
         boolean enable = body.get("enabled").asBoolean();
         if (enable) {
-            var quota = body.path("quota");
-            if (!quota.isIntegralNumber() || !quota.canConvertToInt() || quota.asInt()<1 || quota.asInt()>10000)
-                throw new IllegalArgumentException();
             target(ref,binding);
             row.setOwnerId(owner);
             row.setRef(ref);
             row.setBinding(binding);
-            row.setRemaining(quota.asInt());
         } else if (!binding.equals(row.getBinding())) throw new TaskConflict();
         // 修改授权会废止旧版本，已提交的本地队列必须同步停止。
         if (row.isEnabled()) {
@@ -119,7 +120,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
 
     private GatewayPublicationEntity grant(long owner, String ref, String binding) {
         return publications.findLockedByOwnerIdAndRef(owner,ref).filter(p -> p.isEnabled()
-                && binding.equals(p.getBinding()) && p.getRemaining()>0).orElseThrow(TaskConflict::new);
+                && binding.equals(p.getBinding())).orElseThrow(TaskConflict::new);
     }
 
     private long revision(long owner, String ref, String binding) {
@@ -252,14 +253,13 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 throw new TaskConflict();
             var input = JSON.readTree(row.getPayload());
             validate(c,input,"INPUT");
-            // 只有显式发布的能力扣减额度，默认工具仍须通过上面的账户、指纹和输入校验。
+            // 显式发布的能力需复核授权修订，默认工具仍须通过上面的账户、指纹和输入校验。
             if (!"DEFAULT".equals(c.publication())) {
                 var grant = grant(owner,row.getRef(),row.getBinding());
                 if (grant.getRevision()!=row.getRevision()) throw new TaskConflict();
-                grant.setRemaining(grant.getRemaining()-1);
             }
             row.setDeadline(clock.instant().plusSeconds(c.policy().timeoutSeconds()));
-            // 本地持久任务的回执与预算同事务落库。
+            // 本地持久任务的回执与运行同事务落库。
             switch (c.kind()) {
                 case "AGENT","LOCAL_ACP","TEAM","WORKFLOW" -> {
                     row.setRunId(startRun(row,c,input));
@@ -289,7 +289,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             if (tasks.status(run).planVersion()!=revision) throw new TaskConflict();
             return run;
         }
-        long task = tasks.create(id,"能力调用 "+c.ref(),null,null);
+        long task = tasks.create(id,"能力调用 "+c.ref(),null);
         var policy = records.findByOwnerIdAndId(row.getOwnerId(),task).orElseThrow().getPolicySnapshot();
         policy.put("gatewayCall",row.getId().toString());
         if ("AGENT".equals(c.kind())) policy.put("textOnly",true);

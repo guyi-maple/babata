@@ -21,7 +21,6 @@ public final class TeamGraph {
                                List<Map<String,Object>> result) {
         var policy = object(body.get("policy"));
         var start = result.size();
-        int calls = 0;
         var ends = new LinkedHashMap<String,String>();
         for (var node : compile(body, true, text)) {
             if (result.size() >= 64) throw new IllegalArgumentException();
@@ -38,8 +37,6 @@ public final class TeamGraph {
                     if (limit(policy,"maxDepth",1,4) <= limit(inner,"maxDepth",1,4)
                             || limit(policy,"maxParallel",2,8) > limit(inner,"maxParallel",2,8)
                             || limit(policy,"timeoutSeconds",3600,3600) > limit(inner,"timeoutSeconds",3600,3600)
-                            || (int) policy.getOrDefault("tokenBudget",Integer.MAX_VALUE)
-                            > (int) inner.getOrDefault("tokenBudget",Integer.MAX_VALUE)
                             || !((List<?>) policy.getOrDefault("allow",List.of())).containsAll(
                                     (List<?>) inner.getOrDefault("allow",List.of()))) throw new IllegalArgumentException();
                     int before = result.size();
@@ -62,8 +59,6 @@ public final class TeamGraph {
             }
         }
         // 发布时检查全部候选，运行时按实际委派次数计入嵌套调用。
-        for (var node : result.subList(start,result.size())) if (node.containsKey("ref")) calls++;
-        if (result.size()-start > limit(policy,"maxSteps",20,64)
-                || text != null && calls > limit(policy,"maxCalls",1,16)) throw new IllegalArgumentException();
+        if (result.size()-start > limit(policy,"maxSteps",20,64)) throw new IllegalArgumentException();
     }
 }

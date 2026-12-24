@@ -8,7 +8,7 @@ import lombok.EqualsAndHashCode;
 
 import java.time.Instant;
 
-/** 映射 permission_grant 表，保存资源授权及调用额度。 */
+/** 映射 permission_grant 表，保存资源授权。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity
@@ -27,9 +27,7 @@ public class PermissionGrantEntity extends SuperEntity {
 
     private Instant expiresAt;
 
-    private long maxCalls;
 
-    private long usedCalls;
 
     private String approvalMode = "REQUIRED";
 

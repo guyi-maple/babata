@@ -75,7 +75,7 @@ public class DelegationServiceImpl implements DelegationService {
             throw new IllegalArgumentException();
         if (command.executorRef() == null) throw new IllegalArgumentException();
         if ("plan:generated".equals(command.executorRef())) {
-            if (command.requirements()!=null || command.trigger()!=null || command.steps()!=null || command.tokenBudget()!=null) throw new IllegalArgumentException();
+            if (command.requirements()!=null || command.trigger()!=null || command.steps()!=null) throw new IllegalArgumentException();
             var value = request(command.input());
             var binding = plans.preview(value.get("plan"),value.get("input"));
             var label = value.get("plan").containsKey("planner") ? "动态计划" : "固定工作流";
@@ -84,7 +84,7 @@ public class DelegationServiceImpl implements DelegationService {
                     new ProposalTrigger("IMMEDIATE",null,null,null),command.executorRef(),command.input(),List.of()));
         }
         if (!command.executorRef().startsWith("agent-connector:")) return capability(command);
-        if (command.requirements() != null || command.steps() != null || command.trigger() != null || command.tokenBudget() != null
+        if (command.requirements() != null || command.steps() != null || command.trigger() != null
                 || command.misfire() != null || command.reentry() != null)
             return workflow(command);
         var choice = requireChoice(command.executorRef());
@@ -116,7 +116,7 @@ public class DelegationServiceImpl implements DelegationService {
         if (!available.keySet().containsAll(refs)) throw new TaskConflict();
         var timing = command.trigger();
         var trigger = timing == null ? new ProposalTrigger("IMMEDIATE", null, null, null)
-                : new ProposalTrigger(timing.type(), timing.cron(), timing.timezone(), timing.event());
+                : new ProposalTrigger(timing.type(), timing.cron(), timing.timezone(), timing.event(), timing.executeAt());
         var misfire = Objects.requireNonNullElse(command.misfire(), "SKIP");
         var reentry = Objects.requireNonNullElse(command.reentry(), "SKIP");
         if (!Set.of("SKIP","ONCE").contains(misfire) || !Set.of("SKIP","ALLOW").contains(reentry)
@@ -124,7 +124,7 @@ public class DelegationServiceImpl implements DelegationService {
             throw new IllegalArgumentException();
         var constraints = Map.of("scope", "WORKFLOW", "steps", String.join(",", refs),
                 "executorName", refs.stream().map(available::get).collect(Collectors.joining(" → ")),
-                "budget", Objects.toString(command.tokenBudget(), "131072"), "misfire", misfire, "reentry", reentry);
+                "misfire", misfire, "reentry", reentry);
         var content = new ProposalContent(command.objective(), List.of("交付末步文本"), requirements(command, constraints),
                 trigger, command.executorRef(), command.input(), List.of());
         plans.validateText(body(content));
@@ -132,18 +132,17 @@ public class DelegationServiceImpl implements DelegationService {
     }
 
     private Map<String,Object> body(ProposalContent content) {
-        return TextWorkflow.build(List.of(content.constraints().get("steps").split(",")),
-                Integer.parseInt(content.constraints().get("budget")));
+        return TextWorkflow.build(List.of(content.constraints().get("steps").split(",")));
     }
 
     private TaskCard capability(Delegation command) {
-        if (command.steps()!=null || command.tokenBudget()!=null) throw new IllegalArgumentException();
+        if (command.steps()!=null) throw new IllegalArgumentException();
         var ref = command.executorRef();
         var target = search.resolve(ref);
         boolean plan = Set.of("WORKFLOW","TEAM").contains(target.kind());
         var timing = command.trigger();
         var trigger = timing == null ? new ProposalTrigger("IMMEDIATE",null,null,null)
-                : new ProposalTrigger(timing.type(),timing.cron(),timing.timezone(),timing.event());
+                : new ProposalTrigger(timing.type(),timing.cron(),timing.timezone(),timing.event(), timing.executeAt());
         var misfire = Objects.requireNonNullElse(command.misfire(),"SKIP");
         var reentry = Objects.requireNonNullElse(command.reentry(),"SKIP");
         if (!Set.of("SKIP","ONCE").contains(misfire) || !Set.of("SKIP","ALLOW").contains(reentry)
@@ -279,7 +278,7 @@ public class DelegationServiceImpl implements DelegationService {
             long connector = Long.parseLong(target.ref().split("[:@]")[1]);
             var selected = connectors.select(connector);
             if (!target.deviceId().equals(Objects.toString(selected.deviceConnectorId()))) throw new TaskConflict();
-            var taskId = tasks.create(connector, content.objective(), null, null);
+            var taskId = tasks.create(connector, content.objective(), null);
             var policy = records.findByOwnerIdAndId(owner, taskId).orElseThrow().getPolicySnapshot();
             policy.put("acpDevice", target.deviceId());
             policy.put("acpTrigger", "MANUAL:proposal-" + id);
@@ -294,7 +293,7 @@ public class DelegationServiceImpl implements DelegationService {
         long connector = Long.parseLong(ref.substring("agent-connector:".length(), ref.indexOf('@')));
         var selected = connectors.select(connector);
         if (selected.agentVersionId() == null) throw new TaskConflict();
-        var taskId = tasks.create(connector, content.objective(), null, null);
+        var taskId = tasks.create(connector, content.objective(), null);
         // 在首次快照前收窄工具范围，后续从任务中心手动启动也不能扩大权限。
         var task = records.findByOwnerIdAndId(owner, taskId).orElseThrow();
         // 只校验本任务实际冻结的模型修订，避免并发切换导致二次选择。
@@ -338,6 +337,7 @@ public class DelegationServiceImpl implements DelegationService {
         var label = switch (t.type()) {
             case "CRON" -> t.cron() + " " + t.timezone()
                     + (t.event() == null ? "" : " · 事件 " + t.event()) + " · 漏触发 " + content.constraints().get("misfire");
+            case "AT" -> "单次执行 " + t.executeAt();
             case "EVENT" -> "事件 " + t.event();
             case "MANUAL" -> "手动启动";
             default -> "立即启动";
@@ -345,9 +345,7 @@ public class DelegationServiceImpl implements DelegationService {
         if (content.constraints().containsKey("requirements")) label += " · 要求 " + content.constraints().get("requirements");
         if (capability && cc.guyimaple.project.babata.capability.provider.BuiltinTool.isDefault(content.executorRef()))
             return label + " · 默认工具 · 重入 " + content.constraints().get("reentry");
-        if (capability) return label + " · 每次消耗 1 次发布额度 · 重入 " + content.constraints().get("reentry");
-        return label + " · 重入 " + content.constraints().get("reentry") + " · 每轮 "
-                + content.constraints().get("budget") + " Token";
+        return label + " · 重入 " + content.constraints().get("reentry");
     }
 
     /** 先消除同名歧义，查询只返回摘要，控制操作固定当前版本等待用户确认。 */
@@ -385,7 +383,7 @@ public class DelegationServiceImpl implements DelegationService {
         if ("REBIND".equals(command.operation())) {
             var published = plans.latest(id);
             binding = published.get("id").toString();
-            // 将即将生效的节点、映射和预算一起纳入用户核对的摘要。
+            // 将即将生效的节点、映射和用量一起纳入用户核对的摘要。
             summary += "\n" + tools.jackson.databind.json.JsonMapper.builder().build()
                     .writeValueAsString(published.get("body"));
         }
@@ -550,7 +548,7 @@ public class DelegationServiceImpl implements DelegationService {
 
     /** 独立于提案只读事务执行工具，调用记录由网关短事务维护。 */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
-    public tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request) {
-        return resourceInvocations.tool(request);
+    public tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request, java.util.function.Predicate<String> allowed) {
+        return resourceInvocations.tool(request, allowed);
     }
 }

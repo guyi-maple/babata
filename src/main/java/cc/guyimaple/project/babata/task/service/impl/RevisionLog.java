@@ -18,7 +18,7 @@ public class RevisionLog implements cc.guyimaple.project.babata.task.service.Tas
 
     /** 可能自动收尾的入口与轮询器保持一致，先锁定时器再锁任务。 */
     public void lockTimer(long owner, long id) {
-        triggers.findLockedByOwnerIdAndTaskIdAndType(owner,id,"CRON");
+        triggers.findLockedByOwnerIdAndTaskIdAndNextFireAtIsNotNull(owner,id);
     }
 
     void record(TaskEntity task) {
@@ -41,7 +41,7 @@ public class RevisionLog implements cc.guyimaple.project.babata.task.service.Tas
                 org.springframework.data.domain.PageRequest.of(limit.intValue()-1, 1)).isEmpty()) return;
         task.setState(cc.guyimaple.project.babata.task.domain.enums.TaskState.COMPLETED);
         disableManual(task);
-        triggers.findByOwnerIdAndTaskIdAndType(task.getOwnerId(), task.getId(), "CRON")
+        triggers.findByOwnerIdAndTaskIdAndType(task.getOwnerId(), task.getId(), "AT".equals(task.getPolicySnapshot().get("type")) ? "AT" : "CRON")
                 .ifPresent(timer -> timer.setEnabled(false));
         record(task);
     }

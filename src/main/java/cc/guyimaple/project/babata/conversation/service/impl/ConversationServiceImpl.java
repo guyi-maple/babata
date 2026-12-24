@@ -290,7 +290,7 @@ public class ConversationServiceImpl implements ConversationService {
                 agent = agents.external(conversation.agentConnectorId());
             } else {
                 var revision = models.currentRevision(message.modelConnectorId());
-                agent = conversation.babata() ? agents.babata(revision, planner.instructions(choices, text))
+                agent = conversation.babata() ? agents.babata(revision, planner.instructions(choices, text), planner)
                         : agents.internal(conversation.agentConnectorId(), revision, false);
             }
             var input = new AgentInput(id.toString(), text, history(owner, id), external ? message.acpModelId() : null);
@@ -325,11 +325,10 @@ public class ConversationServiceImpl implements ConversationService {
     private Flux<RunEvent> planned(Long owner, Long id, TurnReservation turn, BabataPlanner planner,
                                    List<Choice> choices, RunHandle run, String source) {
         var identity = SecurityContextHolder.getContext().getAuthentication();
-        // 规划中的 JSON 不进入展示流；仅转发开始和最终结果，重新连续编号。
+        // 沿用框架事件顺序。仅最终结果需将任务工具回执转换为可展示的业务消息。
         return JdkFlowAdapter.flowPublisherToFlux(run.events()).publishOn(Schedulers.boundedElastic())
-                .filter(e -> Set.of("run.started", "run.completed", "run.failed", "run.cancelled").contains(e.type()))
                 .map(e -> {
-                    if (e.type().equals("run.started")) return e;
+                    if (!Set.of("run.completed", "run.failed", "run.cancelled").contains(e.type())) return e;
                     var reply = new PlannerReply(e.payload(), null);
                     if (e.type().equals("run.completed")) {
                         // 工作线程没有 Servlet 上下文，只在受限的解析和提案调用期间恢复身份。
@@ -343,7 +342,7 @@ public class ConversationServiceImpl implements ConversationService {
                             SecurityContextHolder.setContext(previous);
                         }
                     }
-                    var terminal = new RunEvent(turn.runId(), 2, e.type(), reply.text(), e.usage());
+                    var terminal = new RunEvent(turn.runId(), e.sequence(), e.type(), reply.text(), e.usage());
                     if (!finish(owner, id, turn, terminal, reply.proposalId())) throw new ConversationConflict();
                     return terminal;
                 }).doFinally(signal -> {

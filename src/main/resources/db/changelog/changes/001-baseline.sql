@@ -96,6 +96,7 @@ CREATE TABLE device_capability (
     owner_id BIGINT NOT NULL,
     device_id BIGINT NOT NULL,
     declared BOOLEAN NOT NULL,
+    read_description TEXT,
     grant_id BIGINT,
     scope TEXT NOT NULL,
     generation BIGINT DEFAULT 0 NOT NULL,
@@ -295,16 +296,12 @@ CREATE TABLE permission_grant (
     origin TEXT NOT NULL,
     data_scope TEXT NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
-    max_calls BIGINT NOT NULL,
-    used_calls BIGINT DEFAULT 0 NOT NULL,
     approval_mode TEXT DEFAULT 'REQUIRED' NOT NULL,
     revoked_at TIMESTAMPTZ,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL,
     version BIGINT DEFAULT 0 NOT NULL,
     CONSTRAINT permission_grant_approval_mode_check CHECK (approval_mode IN ('REQUIRED', 'READ_ONLY')),
-    CONSTRAINT permission_grant_check CHECK ((used_calls >= 0) AND (used_calls <= max_calls)),
-    CONSTRAINT permission_grant_max_calls_check CHECK (max_calls > 0),
     CONSTRAINT permission_grant_owner_id_id_key UNIQUE (owner_id, id),
     CONSTRAINT permission_grant_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
 );
@@ -332,11 +329,9 @@ CREATE TABLE gateway_publication (
     ref TEXT NOT NULL,
     binding TEXT NOT NULL,
     enabled BOOLEAN NOT NULL,
-    remaining INTEGER NOT NULL,
     revision BIGINT NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    CONSTRAINT gateway_publication_remaining_check CHECK (remaining >= 0),
     CONSTRAINT gateway_publication_owner_id_ref_key UNIQUE (owner_id, ref),
     CONSTRAINT gateway_publication_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
 );
@@ -577,7 +572,7 @@ CREATE UNIQUE INDEX task_creation_receipt ON task_proposal (owner_id, task_id)
 CREATE UNIQUE INDEX task_run_receipt ON task_proposal (owner_id, run_id)
     WHERE ((content #>> '{constraints,scope}') = 'PUBLISHED');
 
--- 运行、调度、预算和检查点
+-- 运行、调度、用量和检查点
 
 CREATE TABLE task_run (
     id BIGINT PRIMARY KEY,
@@ -592,14 +587,10 @@ CREATE TABLE task_run (
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     request_hash VARCHAR(64),
-    token_budget BIGINT,
-    reserved_tokens BIGINT DEFAULT 0 NOT NULL,
     used_tokens BIGINT DEFAULT 0 NOT NULL,
     event_no BIGINT DEFAULT 0 NOT NULL,
     graph_ready BOOLEAN,
-    CONSTRAINT task_run_reserved_tokens_check CHECK (reserved_tokens >= 0),
     CONSTRAINT task_run_state_check CHECK (state IN ('QUEUED', 'RUNNING', 'WAITING_EVENT', 'WAITING_USER', 'RETRY_WAIT', 'CANCEL_REQUESTED', 'SUCCEEDED', 'FAILED', 'CANCELLED')),
-    CONSTRAINT task_run_token_budget_check CHECK (token_budget > 0),
     CONSTRAINT task_run_used_tokens_check CHECK (used_tokens >= 0),
     CONSTRAINT task_run_owner_id_id_key UNIQUE (owner_id, id),
     CONSTRAINT task_run_owner_id_id_plan_version_key UNIQUE (owner_id, id, plan_version),
@@ -692,9 +683,7 @@ CREATE TABLE checkpoint (
     framework_state TEXT,
     reason TEXT,
     plan_version BIGINT DEFAULT 1 NOT NULL,
-    reserved_tokens BIGINT DEFAULT 0 NOT NULL,
     used_tokens BIGINT DEFAULT 0 NOT NULL,
-    token_budget BIGINT,
     input_ref TEXT,
     output_ref TEXT,
     CONSTRAINT checkpoint_owner_id_run_id_step_id_fkey FOREIGN KEY (owner_id, run_id, step_id) REFERENCES task_step(owner_id, run_id, id),
@@ -704,24 +693,22 @@ CREATE INDEX checkpoint_framework ON checkpoint (owner_id, run_id, step_id, id D
     WHERE (framework_state IS NOT NULL);
 CREATE INDEX checkpoint_latest ON checkpoint (run_id, step_id, committed_at DESC);
 
-CREATE TABLE usage_reservation (
+CREATE TABLE model_usage (
     id BIGINT PRIMARY KEY,
     owner_id BIGINT NOT NULL,
     run_id BIGINT NOT NULL,
     step_id BIGINT NOT NULL,
     attempt_no INTEGER NOT NULL,
     call_no INTEGER NOT NULL,
-    reserved BIGINT NOT NULL,
     actual BIGINT,
     version BIGINT DEFAULT 0 NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    CONSTRAINT usage_reservation_actual_check CHECK (actual >= 0),
-    CONSTRAINT usage_reservation_call_no_check CHECK (call_no > 0),
-    CONSTRAINT usage_reservation_reserved_check CHECK (reserved > 0),
-    CONSTRAINT usage_reservation_step_id_attempt_no_call_no_key UNIQUE (step_id, attempt_no, call_no),
-    CONSTRAINT usage_reservation_owner_id_run_id_step_id_fkey FOREIGN KEY (owner_id, run_id, step_id) REFERENCES task_step(owner_id, run_id, id),
-    CONSTRAINT usage_reservation_step_id_attempt_no_fkey FOREIGN KEY (step_id, attempt_no) REFERENCES step_attempt(step_id, attempt_no)
+    CONSTRAINT model_usage_actual_check CHECK (actual >= 0),
+    CONSTRAINT model_usage_call_no_check CHECK (call_no > 0),
+    CONSTRAINT model_usage_step_id_attempt_no_call_no_key UNIQUE (step_id, attempt_no, call_no),
+    CONSTRAINT model_usage_owner_id_run_id_step_id_fkey FOREIGN KEY (owner_id, run_id, step_id) REFERENCES task_step(owner_id, run_id, id),
+    CONSTRAINT model_usage_step_id_attempt_no_fkey FOREIGN KEY (step_id, attempt_no) REFERENCES step_attempt(step_id, attempt_no)
 );
 
 -- 等待、事件与进度

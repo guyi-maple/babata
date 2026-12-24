@@ -20,7 +20,7 @@ java -jar target/babata-1.0-SNAPSHOT.jar
 
 ## 数据库初始化
 
-以 PostgreSQL 17 空库启动应用。Liquibase 按[迁移清单](src/main/resources/db/changelog/db.changelog-master.yaml)建立基线，依次应用配置、任务归档、资源登记、探测和调用迁移。重复启动保留已有数据。
+以 PostgreSQL 17 空库启动应用。Liquibase 按[迁移清单](src/main/resources/db/changelog/db.changelog-master.yaml)建立基线。重复启动保留已有数据。
 
 数据库使用单一 Liquibase 基线 `001-baseline`。本版仅支持空库初始化，不提供旧库升级。切换前停止旧服务，使用新数据库启动应用，再重新配置账户、连接器和任务。不要只清除 Liquibase 历史。需要回退时使用原数据库和匹配的应用版本。
 
@@ -67,13 +67,13 @@ pnpm dev
 
 - 从 Babata 对话或「任务中心 → 配置提案」核对已发布内容与草稿。先查看影响和隔离试运行，再决定是否发布。发布会停用旧绑定，新版本需要另行授权执行绑定。
 - 在任一 Babata 会话按任务编号提出修订，核对原要求、生效范围和待补项。在任务详情选择「在新对话中管理」可预填任务编号，由用户编辑后发送。在任务中心按编号或目标查找任务，查看规格、历史、进度和最近十条回执。运行详情提供审批、调用与交付入口。
-- 「任务中心 → 按能力执行」按本人目录搜索版本。默认工具可直接预览，其他能力首次发布可显式授予一次额度。输入按 Schema 生成，复杂字段填写 JSON。预览后核对目标、风险、权限、参数和截止时间，再确认本次调用。记下调用编号，后续可在同一入口查回执。仅收到受理编号时不要重复提交。
+- 「任务中心 → 按能力执行」按本人目录搜索版本。默认工具可直接预览，其他能力发布后持续有效，停用或目标变化会使授权失效。输入按 Schema 生成，复杂字段填写 JSON。预览后核对目标、风险、权限、参数和截止时间，再确认本次调用。记下调用编号，后续可在同一入口查回执。仅收到受理编号时不要重复提交。
 - 结果按字段或表格展示，未知格式保留为文本。只有绝对 HTTPS 链接可主动打开。任务进度附件通过固定的同源接口下载，提供大小或 SHA-256 时会核验后保存。部署时先升级任务服务再更新工作台。回退时先恢复旧工作台，再回退服务。
 - 在 `web-studio` 运行 `npm run build` 和 `npm run test:workbench`。最后一项需要本机有 Playwright Chromium，使用独立临时构建、模拟身份和接口。
 
 ### 任务与审批工作台
 
-- 在「任务中心 → 对话创建任务」向 Babata 描述目标。主助手会澄清需求、生成任务提案，确认后由后台执行。需要指定单个 Agent 时也可以选择「新建任务」。定时任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、已用与预留 Token、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
+- 在「任务中心 → 对话创建任务」向 Babata 描述目标。主助手会澄清需求、生成任务提案，确认后由后台执行。需要指定单个 Agent 时也可以选择「新建任务」。一次性执行通过 options.executeAt 指定带时区时间，周期任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、实际 Token 用量、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
 - 审批中心按运行展示已登记的目标、摘要和状态。确认仅对本次运行有效，不触发模拟发布。
 - 当前标签页按登录主体记住任务或运行标识和 SSE 序号，刷新、重登或断线后从服务器恢复。会话存储不保存令牌、输入正文或审批内容。通过编排接口创建的运行也可在任务中心查看。
 
@@ -103,7 +103,7 @@ mvn test -Dtest=StudioE2eIT
 - 可通过 BABATA_OIDC_ISSUER、BABATA_OIDC_JWKS、BABATA_OIDC_AUDIENCE 修改配置。默认 issuer 为 http://127.0.0.1:18080/realms/babata。改变端口时需要同步调整 issuer。
 - GET /api/v1/me 返回当前账户的 ownerId。未登录返回 401。服务端按 issuer 与 sub 绑定 Long 类型的账户 ID，不接受请求指定账户。
 - 首次使用模型连接器前，用 `openssl rand -base64 32` 生成一次主密钥，写入受限的外部 Spring 配置文件中的 `babata.models.encryption-key`。所有实例和重启后使用同一值，单独备份，勿提交到仓库或存入数据库。从仓库根目录启动时，可使用已被 Git 忽略的 `config/application.properties`，设置 `babata.models.encryption-key=<Base64 主密钥>` 并限制文件仅本人可读写。已有密文时必须恢复原主密钥。缺少主密钥时保存 API Key 返回 503 和 `MODEL_ENCRYPTION_KEY_MISSING`。
-- 内部 Agent 自动获得内置工具和本人在线设备上报的普通工具。设备操作的结果会返回给模型。
+- 普通 Agent 仅可调用定义中已选择且当前获准的工具。Babata 可直接调用内置工具、[本机只读操作](docs/device/README.md#桌面只读-climcp-与-http)和已授权的助手。设备结果会返回给模型。
 
 ## HTTP 接口约定
 
@@ -135,7 +135,7 @@ mvn test -Dtest=StudioE2eIT
 - POST `/api/v1/connectors/agents` 接受 `{"name":"会议助手","implementation":"builtin","agentVersionId":"202"}` 或 `{"name":"本机助手","implementation":"local-acp","deviceConnectorId":"301","toolId":"coding"}`。
 - PUT `/api/v1/connectors/agents/401` 提交 `{"enabled":false}` 停止接受新调用。更换目标需新建实例。
 - 会话和手动任务使用 `agentConnectorId`，工作流和团队使用 `agent-connector:401@1`。新建任务可通过 `options.modelConnectorId` 指定平台模型，或通过 `options.acpModelId` 选择外部模型。
-- 本地 ACP 需要服务进程接入设备网关。本地工具没有可核验的模型 Token 用量，不能配置 Token 预算。
+- 本地 ACP 需要服务进程接入设备网关。本地工具没有可核验的模型 Token 用量。
 
 ## 通过 Babata 委派一次文本任务
 
@@ -164,11 +164,11 @@ mvn test -Dtest=StudioE2eIT
 
 #### 通过能力网关调用
 
-以下请求均需登录，路径前缀为 `/api/v1/capabilities`。默认只读工具 `current.time@1`、`web.search@1` 标为 `DEFAULT`，所有 Agent 均可使用，无需发布或扣减发布额度。仍需使用当前账户返回的绑定指纹，其他账户不能读取任务和回执。默认工具跳过第 2 步。接口定义见 [OpenAPI](docs/run-control.openapi.yaml)。
+以下请求均需登录，路径前缀为 `/api/v1/capabilities`。默认只读工具 `current.time@1`、`web.search@1` 标为 `DEFAULT`，无需发布，普通 Agent 按已选引用使用。仍需使用当前账户返回的绑定指纹，其他账户不能读取任务和回执。默认工具跳过第 2 步。接口定义见 [OpenAPI](docs/run-control.openapi.yaml)。
 
 1. 从 `GET /search` 原样复制 `ref` 和 `binding`。前者标识来源实例与接口版本，后者固定账户、实际目标、模式、策略及连接代次。来源状态 `AVAILABLE` 仅表示本地检查通过。`OFFLINE`、`DISABLED`、`MISSING_PERMISSION`、`MISSING_CREDENTIAL`、`TOOL_MISSING` 分别表示离线、停用、缺权限、缺凭据、绑定工具已撤下。撤下的独立实例不再返回。模型只作依赖。
-2. 对需要发布的能力，`GET /publications` 查看本人发布记录。首次 `POST /publications` 提交 `{"ref":"<扩展完整引用>","binding":"<指纹>","revision":0,"enabled":true,"quota":3}`。此后修改须使用最新 revision，停用传 enabled=false。每次变更废止旧审批并请求取消旧版本的本地运行。quota 为本次发布允许的调用次数，范围 1–10000，覆盖原额度。来源另行授权，原分类接口保留各自的权限规则。
-3. `POST /calls` 带 `Idempotency-Key` 和 `{"ref":"current.time@1","binding":"<指纹>","input":{"timezone":"UTC"}}`。用户核对输入、目标与风险后，在十分钟内向 `POST /calls/{id}/decision` 发送 `{"approved":true,"digest":"<原摘要>"}`。拒绝传 false。显式发布的能力审批通过后预留一次额度，含结果不明的尝试。同键同参重放已有记录，改参、额度耗尽或授权失效返回 409。参数不符返回 400，无本人记录返回 404。
+2. 对需要发布的能力，`GET /publications` 查看本人发布记录。首次 `POST /publications` 提交 `{"ref":"<扩展完整引用>","binding":"<指纹>","revision":0,"enabled":true}`。此后修改须使用最新 revision，停用传 enabled=false。每次变更废止旧审批并请求取消旧版本的本地运行。来源另行授权，原分类接口保留各自的权限规则。
+3. `POST /calls` 带 `Idempotency-Key` 和 `{"ref":"current.time@1","binding":"<指纹>","input":{"timezone":"UTC"}}`。用户核对输入、目标与风险后，在十分钟内向 `POST /calls/{id}/decision` 发送 `{"approved":true,"digest":"<原摘要>"}`。拒绝传 false。同键同参重放已有记录，改参或授权失效返回 409。参数不符返回 400，无本人记录返回 404。
 4. `GET /calls/{id}` 查询结果。异步受理返回 externalId 或 runId。支持取消时用 `POST /calls/{id}/cancel`，以实际回执为准。投递中断进入 `UNKNOWN_EFFECT`，只按原操作键或外部号对账。来源不支持查询或授权已失效时人工核对，不能直接换键重试。未报告费用标为 UNKNOWN。
 
 扩展在应用中注册可信 `CapabilityProvider` Bean，声明唯一的提供方、资源标识、代码与版本。visibleTo 和 authorized 默认拒绝。资源标识、说明及 Schema 只能包含可公开的元数据，凭据在适配器内部解析。资产字段按方向声明引用数组，每项提供 ref、mediaType、bytes，网关检查声明，提供方还须校验账户归属与实际文件。异步来源实现 start 和 query，支持取消时实现 cancel。来源必须遵守调用 deadline，复用 operationKey，并在实际操作前检查资源许可。变更契约或替换实例须更新版本或资源标识。
@@ -177,7 +177,7 @@ mvn test -Dtest=StudioE2eIT
 
 ## 对话创建持续任务
 
-1. 配置 Babata 和已发布的内置文本助手。发送“每天上海时间九点，先让整理助手整理以下测试数据，再让摘要助手汇总”，附上测试文本。核对任务卡中的执行顺序、输入、预算、时区和触发策略，确认后可关闭网页。
+1. 配置 Babata 和已发布的内置文本助手。发送“每天上海时间九点，先让整理助手整理以下测试数据，再让摘要助手汇总”，附上测试文本。核对任务卡中的执行顺序、输入、时区和触发策略，确认后可关闭网页。
 2. 定时任务等待首个到期点。任务中心显示下次执行时间、运行历史和每轮成果。每轮使用确认时的输入，后续节点读取上一步输出。文本流程不会自动从外部站点拉取新数据。
 3. 在另一会话按任务编号、目标关键词或状态询问历史，或要求“改为每天下午三点”“暂停”“恢复”“取消指定运行”“结束”。同名时补充编号。变更需确认，旧版本冲突时重新核对。暂停保留在途工作，恢复按 SKIP 跳过或 ONCE 最多补一轮。结束会关闭触发并请求取消所有在途运行，未决操作仍须对账。
 
@@ -185,9 +185,9 @@ mvn test -Dtest=StudioE2eIT
 |---|---|
 |会话内任务管理|HISTORY 查询最近十次修订和运行。REVISE、PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
 |`POST /api/v1/tasks/{id}/events`|使用账户令牌、`Idempotency-Key` 消息编号和 `{"event":"ready"}`，仅匹配已绑定事件名的任务。重复投递返回同一运行。唤醒等待步骤仍使用 `POST /api/v1/signals`|
-|`PUT /api/v1/tasks/{id}/authorization`|用 If-Match 任务版本确认可选 namespace（默认 default）、preferences 字符串映射、operation、target、payload、quota 和 expiresAt（UTC 时间）。同一任务同时保留一项生效范围，更新替换原授权|
+|`PUT /api/v1/tasks/{id}/authorization`|用 If-Match 任务版本确认可选 namespace（默认 default）、preferences 字符串映射、operation、target、payload 和 expiresAt（UTC 时间）。同一任务同时保留一项生效范围，更新替换原授权|
 |`DELETE /api/v1/tasks/{id}/authorization`|用 If-Match 撤销当前授权|
-|`GET /api/v1/tasks/{id}/progress?key=业务键`|查询偏好、余额、游标和回执。外部调用预占和对账仅供任务服务内部适配器使用|
+|`GET /api/v1/tasks/{id}/progress?key=业务键`|查询偏好、游标和回执。外部调用预占和对账仅供任务服务内部适配器使用|
 
 持续文本流程和直接能力委派的详情包含 `spec`。例如在另一会话提出“把摘要改成表格，最多运行三次，保留进度”。对话服务用 `REVISE` 生成提案，用户核对新旧要求并确认。示例增量如下。
 
@@ -207,7 +207,7 @@ mvn test -Dtest=StudioE2eIT
 |---|---|
 |SKILL|`text` 为最多 15000 字符的纯文本。发布后返回 `release`，可由 Agent 引用，不安装依赖或执行代码|
 |AGENT|`instructions` 最多 16000 字符，可附 `skill` 引用。绑定时固定技能文本，不授予其他工具权限|
-|WORKFLOW|`steps` 为 1–20 个 `agent-connector:编号@1` 内置文本助手，`tokenBudget` 为 1–131072。多步骤需求可直接在对话中描述|
+|WORKFLOW|`steps` 为 1–20 个 `agent-connector:编号@1` 内置文本助手。多步骤需求可直接在对话中描述|
 |CONNECTOR|`implementation` 仅支持 builtin 和 local-acp，`source` 引用本人已启用的原始 Agent 连接器。派生不替换设备、工具或版本。模型凭据和设备配对继续使用专用入口|
 
 **用户直接配置**　带用户令牌和不同的 `Idempotency-Key` 向 `POST /api/v1/configurations` 提交下列 JSON，每次提交一行。新建时 `expected` 为 0，其余操作使用最新事件的 `revision`。同键同内容重放原回执，同键不同内容返回 409。版本不匹配时返回 `status=CONFLICT` 和差异，不修改状态。
@@ -239,8 +239,8 @@ mvn test -Dtest=StudioE2eIT
 
 Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建议只说明缺口，不授予权限。内置工具默认可用，外部扩展需先[通过能力网关发布](#通过能力网关调用)。同名实例按完整引用区分，提案冻结输入、目标指纹、触发条件及发布修订。版本变化后需重新提案。
 
-- 普通问答、配置建议、澄清与未确认提案均不创建活动任务。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
-- `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。即时任务只提交一次，重复触发只允许只读能力。支持 MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名），仅显式发布的能力按实际投递扣减额度。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
+- 普通问答、即时工具查询、助手分析、配置建议、澄清与未确认提案均不创建活动任务。需要后台执行时，通过 task_request 原生工具提交提案。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
+- `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。确认后立即启动的后台任务只提交一次，重复触发只允许只读能力。支持 AT（executeAt 指定一次性执行时间）、MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名）。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
 - 已发布团队与工作流支持单次提案，沿用各自的节点权限和审批。文本助手仍支持顺序组合，设备操作须明确目标，平台确认不能替代设备本机许可。
 - 对话可以按名称或编号查询与变更任务。
 
@@ -268,11 +268,11 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 只读内置工具支持租约过期后的接管重试。接管后旧线程不能续租或覆盖结果。已经发出的模型请求仍可能计费，租约不能保证外部调用只发生一次。工具轮次完成后，Spring AI 的恢复状态与工具调用序号一起写入 PostgreSQL。恢复会沿用已完成的轮次。模型流中途断开时，未确认文本只作进度展示，无法从某个 Token 位置续写。
 
-### 重试、取消和预算
+### 重试、取消和用量
 
-- 网络错误、超时、限流默认最多尝试 3 次（含首次）。退避上限从 1 秒开始逐次翻倍，最高 60 秒，实际等待时间在上限的 50% 到 100% 之间随机选取。重试保留原截止时间和余额。权限、配置、预算错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
+- 网络错误、超时、限流默认最多尝试 3 次（含首次）。退避上限从 1 秒开始逐次翻倍，最高 60 秒，实际等待时间在上限的 50% 到 100% 之间随机选取。重试保留原截止时间。权限、配置错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
 - 执行中取消由 Worker 定期检查并中断模型流。取消或失败后，可在步骤的 `partialText` 查看最近保存的未确认文本，最多 32000 个 Java 字符。运行的 `text` 只包含已确认结果。
-- 新建手动或定时任务时，留空「每次运行 Token 上限」或省略 `tokenBudget` 即不限额，运行详情返回 `tokenBudget: null`。需要限制时传入 1 到 131072 的整数。每轮请求以消息 UTF-8 长度、消息开销和生成上限预估用量。未指定模型输出上限时仅用 4096 估算，不向模型发送此上限。模型本身的上下文、输出限制与任务截止时间仍然生效。提供方报告的实际用量计入 `usedTokens`，没有报告的请求保留在 `reservedTokens`。这是调用前的估算，无法保证上游最终账单不超过估算。
+- 运行详情的 usedTokens 汇总模型实际返回的用量。单次输出仍由模型配置决定。
 - 仅按任务自身的 maxParallel 限制有效租约数。手动启动禁止重入，定时触发可显式允许多个运行排队。
 
 |参数|默认值|含义|
@@ -290,10 +290,10 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 3. POST `/workflows/{id}/runs` 携带 Idempotency-Key 和工作流输入，返回 202 和 runId。
 4. GET `/tasks/{taskId}/runs?limit=20&cursor=0` 分页读取当前账户的运行历史，按创建时间倒序返回。GET `/runs/{runId}/tree` 查看固定计划、各节点父节点、状态与尝试数。步骤和取消沿用任务接口。图中只重试可恢复的失败分支，禁止整图人工重试。
 
-- 工作流和团队的 `policy.tokenBudget` 指定所有分支共享的 Token 预算，省略时不限额，显式设置时范围为 1 到 131072。分支最终失败后停止派发，保留已完成的输出。
+- 分支最终失败后停止派发，保留已完成的输出。
 - `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。人工复核使用末尾的 `APPROVAL` 节点，通过 `input.draft` 引用待确认内容，并在 `policy.target` 指定审批目标。批准后交付已确认的文本。
 - `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
-- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxCalls":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的前 maxCalls 个成员，各自仅接收 text，不共享会话。只允许一层委派。
+- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的成员，各自仅接收 text，不共享会话。只允许一层委派。
 
 ### 等待、审批和定时触发
 
@@ -308,7 +308,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 1. GET `/tasks?state=ACTIVE&limit=20` 或 `/approvals?status=PENDING&limit=20`，使用响应头 X-Next-Cursor 翻页。GET `/tasks/{id}` 读取 ETag，作为 If-Match 传给 POST `/tasks/{id}/pause` 或 `/tasks/{id}/activate`。恢复时跳过暂停期间的周期。
 2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。审批原文和决定按账户留存。外部调用仍由能力网关独立校验授权。
-3. GET `/runs/{id}/events` 接收状态 SSE。终态或 25 秒后关闭，非终态重连时携带 Last-Event-ID。保留范围外返回 snapshot。POST `/runs/{id}/retry` 为无写入的失败任务创建唯一后继，按当前发布版本和新运行预算执行，保留原运行。自动重试仍沿用原预算。
+3. GET `/runs/{id}/events` 接收状态 SSE。终态或 25 秒后关闭，非终态重连时携带 Last-Event-ID。保留范围外返回 snapshot。POST `/runs/{id}/retry` 为无写入的失败任务创建唯一后继，按当前发布版本执行，保留原运行。运行详情仅统计模型上报的实际 Token 用量。
 
 ### 取消接口
 
@@ -319,13 +319,13 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 |标准 UUID|由现有 AgentRuntime 取消活跃的调试或会话运行|
 |无前导零的正 Long 十进制字符串|按账户和主键读取 task_run。排队、等待和退避中的运行直接取消，执行中标记 CANCEL_REQUESTED，重复请求保留当前状态|
 
-204 表示请求已处理，不能据此推断外部操作已撤回。初始化基线创建任务、执行记录、框架检查点和预算表。运行 `mvn verify`，集成测试会使用临时 PostgreSQL 验证空库、重复初始化、并发触发、跨实例重放、快照保护与账户隔离。
+204 表示请求已处理，不能据此推断外部操作已撤回。初始化基线创建任务、执行记录、框架检查点和模型用量表。运行 `mvn verify`，集成测试会使用临时 PostgreSQL 验证空库、重复初始化、并发触发、跨实例重放、快照保护与账户隔离。
 
 ## 设备与 Agent 工具
 
 设备配对后通过 WebSocket 上报能力。平台为当前用户的内部 Agent 装配已启用且在线的设备连接器提供的普通工具。业务步骤由 Agent 按用户指令组织。详见[设备协议和能力](docs/device/README.md)。
 
-从源码运行桌面客户端需要 Go 1.22.2 以上。Linux 使用 Secret Service 保存配对凭据。客户端无需安装 Node.js 或 Playwright 即可连接平台，即使没有可用工具也能上线。
+从源码运行桌面客户端需要 Go 1.25.0 以上。Linux 使用 Secret Service 保存配对凭据。客户端无需安装 Node.js 或 Playwright 即可连接平台，即使没有可用工具也能上线。
 
 ```bash
 cd clients/desktop-worker
@@ -348,7 +348,7 @@ go run . -server http://127.0.0.1:8080
 2. `POST /connectors/models` 提交 `{"implementation":"openai-compatible","name":"assistant","baseUrl":"https://api.openai.com/v1","apiKey":"<API Key>","modelKey":"模型名称","timeoutSeconds":30}`。可选参数包括 temperature、maxTokens 和 enabled。默认允许 OpenAI 和 DeepSeek，可用 BABATA_MODEL_BASE_URLS 配置完整地址白名单。仅回环地址允许 HTTP。
 3. `GET /connectors/models` 分页列出实例。`PUT /connectors/models/{id}` 提交完整配置，地址不变时可留空 apiKey。每次保存产生新 revisionId。后续对话自动使用新修订，已经创建的任务保留原修订。停用实例可阻止所有版本发起新调用。
 4. `POST /connectors/models/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
-5. `GET /capabilities` 返回内置工具。内部 Agent 的新旧版本都自动获得两个工具，模型需支持工具调用。历史配置中的工具引用不会授予调用权限。
+5. `GET /capabilities` 返回内置工具。普通 Agent 在 capabilityRefs 中指定允许使用的工具，模型需支持工具调用。
 6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。
 
 |工具|模型函数名|请求示例|行为|
@@ -360,13 +360,13 @@ go run . -server http://127.0.0.1:8080
 
 ## Agent 草稿、发布和调试
 
-以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型连接器。capabilityRefs 可省略，历史配置不会限制工具可用范围。
+以下请求使用同一账户，路径以 `/api/v1` 开头。需要先创建模型连接器。capabilityRefs 指定允许的完整能力引用，空列表仅允许文本对话。
 
 | 操作 | 请求 | 请求体或条件 |
 |---|---|---|
 | 创建 | POST /agents | `{"name":"查询助手","kind":"CHAT_CLIENT","description":"时间与搜索演示"}` |
 | 列表与详情 | GET /agents、GET /agents/{id} | 列表支持 cursor 和 limit，详情返回当前修订号 version、currentVersionId、hasDraft |
-| 保存草稿 | PUT /agents/{id}/draft | `{"instructions":"使用工具查询时间和公开资料，搜索时附上来源","capabilityRefs":[]}` |
+| 保存草稿 | PUT /agents/{id}/draft | `{"instructions":"使用工具查询时间和公开资料，搜索时附上来源","capabilityRefs":["current.time@1","web.search@1"]}` |
 | 查看草稿 | GET /agents/{id}/draft | 草稿不存在时返回 404 |
 | 发布 | POST /agents/{id}/publish | 无请求体。返回不可变版本，清除已发布草稿 |
 | 查看版本 | GET /agents/{id}/versions、GET /agents/{id}/versions/{versionId} | 列表按发布序号倒序，支持 cursor 和 limit |
@@ -429,10 +429,10 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 
 ### 参数与授权
 
-- 通过 `GET /api/v1/capabilities/search` 读取完整引用、Schema 和权限。除默认工具外，先发布需要的能力并配置调用额度。图的发布不代替能力发布。
+- 通过 `GET /api/v1/capabilities/search` 读取完整引用、Schema 和权限。除默认工具外，先发布需要的能力。图的发布不代替能力发布。
 - 固定图的 `CALL` 节点使用目录引用。每个输入字段可填 JSON 常量、`${input.start}`、`${steps.a.output}` 或 `${steps.a.output.next}`，直接传值，保留类型。引用必须占整个字段。图入口使用实际参数复核，前驱值在投递前复核。资产字段按媒体类型、件数和单件大小校验。
 - 查看 `GET /api/v1/runs/{runId}/steps`。图内非只读操作以 `APPROVE_调用编号` 标出。用该编号读取 `GET /api/v1/capabilities/calls/{id}`，核对引用、输入和摘要后向对应的 `/decision` 提交 `approved` 和原始 `digest`。重复确认只返回原回执。异步调用释放租约，按原键查账。
-- 操作以同次运行、版本引用和规范化实参识别。修订不重置预算。未知结果、授权变化或预算耗尽时暂停，查看步骤原因并人工核账，必要时取消该轮。只有明确的 `USER_INPUT` 订阅可通过信号确认。不要用新键重发结果未知的操作。
+- 操作以同次运行、版本引用和规范化实参识别。未知结果、授权变化时暂停，查看步骤原因并人工核账，必要时取消该轮。只有明确的 `USER_INPUT` 订阅可通过信号确认。不要用新键重发结果未知的操作。
 
 ### 动态计划和团队
 
@@ -445,7 +445,7 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
   "planner": "agent-connector:101@1",
   "evaluator": "agent-connector:102@1",
   "candidates": ["agent-connector:103@1"],
-  "policy": {"tokenBudget": 32000, "timeoutSeconds": 900, "maxSteps": 20, "maxParallel": 2}
+  "policy": {"timeoutSeconds": 900, "maxSteps": 20, "maxParallel": 2}
 }
 ```
 
@@ -458,9 +458,9 @@ Planner 仅能引用候选池中的版本。助手输入为文本，网关能力
 ]}
 ```
 
-Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多三次，每次递增运行计划版本并保留之前的步骤。USER_INPUT 等待用户在任务中心确认本轮结果，也可将运行树中的 confirmation 作为 correlation 提交给 `POST /signals`。FAIL 终止运行。总步骤限制包含规划、评估、等待和最终汇总。动态计划必须配置共享 Token 预算和总时限。
+Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多三次，每次递增运行计划版本并保留之前的步骤。USER_INPUT 等待用户在任务中心确认本轮结果，也可将运行树中的 confirmation 作为 correlation 提交给 `POST /signals`。FAIL 终止运行。总步骤限制包含规划、评估、等待和最终汇总。动态计划必须配置总时限。
 
-嵌套团队沿用 `/teams` 的草稿和发布接口。将成员 ref 设为 `team:子团队定义ID@子团队发布版本ID`，取自发布响应的 definitionId 和 id。父团队示例策略为 `{"maxDepth":2,"maxCalls":2,"maxParallel":1}`。示例允许一次子团队委派和一次叶子 Agent 调用。各层关键词都须命中，最多四层，父层深度须大于子层，父层的并发、预算和时限不能超过子层上限。每层使用各自的版本授权。
+嵌套团队沿用 `/teams` 的草稿和发布接口。将成员 ref 设为 `team:子团队定义ID@子团队发布版本ID`，取自发布响应的 definitionId 和 id。父团队示例策略为 `{"maxDepth":2,"maxParallel":1}`。示例允许一次子团队委派和一次叶子 Agent 调用。各层关键词都须命中，最多四层，父层深度须大于子层，父层的并发和时限不能超过子层上限。每层使用各自的版本授权。
 
 ### 回归验证
 

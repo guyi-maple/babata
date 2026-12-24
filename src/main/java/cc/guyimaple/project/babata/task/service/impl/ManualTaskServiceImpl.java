@@ -72,8 +72,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
 
     /** 校验目标和已发布版本后，同时创建任务与唯一的手动触发器。 */
     @Override
-    public long create(long connectorId, String objective, Long tokenBudget, TaskOptions options) {
-        if (tokenBudget != null && (tokenBudget < 1 || tokenBudget > 131072)) throw new IllegalArgumentException();
+    public long create(long connectorId, String objective, TaskOptions options) {
         if (connectorId <= 0 || objective == null || objective.isBlank() || objective.length() > 2000) {
             throw new IllegalArgumentException();
         }
@@ -82,7 +81,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var policy = new HashMap<String, Object>();
         // 创建时固定设备选项或平台修订，定时触发与重试均复用该选择。
         if (target.deviceConnectorId() != null) {
-            if (tokenBudget != null || options != null && options.modelConnectorId() != null)
+            if (options != null && options.modelConnectorId() != null)
                 throw new IllegalArgumentException();
             var choices = target.acpModels();
             String selected = options == null ? null : options.acpModelId();
@@ -97,7 +96,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
             policy.put("modelRevisionId", revision.toString());
         }
         policy.put("timeoutSeconds", 3600);
-        if (tokenBudget != null) policy.put("tokenBudget", Math.toIntExact(tokenBudget));
         policy.put("allowOverlap", false);
         policy.put("autonomy", "L1");
         var timer = configure(options, policy);
@@ -221,7 +219,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         snapshot.put("spec",spec);
         run.setVersionSnapshot(snapshot);
         run.setPlanVersion(1);
-        if (policy.get("tokenBudget") instanceof Number budget) run.setTokenBudget(budget.longValue());
         run.setDeadline(now.plusSeconds(((Number) task.getPolicySnapshot().get("timeoutSeconds")).longValue()));
         runs.save(run);
         enqueue(run, executor, text, now);
@@ -268,6 +265,11 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
             policy.put("waitType", options.waitType());
             policy.put("correlation", options.correlation());
         } else if (options.correlation() != null) throw new IllegalArgumentException();
+        if (options.executeAt() != null) {
+            if (options.cron() != null || options.timezone() != null || options.misfire() != null
+                    || options.reentry() != null) throw new IllegalArgumentException();
+            return once(options.executeAt(), policy);
+        }
         if (options.cron() == null) {
             if (options.timezone() != null || options.misfire() != null || options.reentry() != null)
                 throw new IllegalArgumentException();
@@ -292,6 +294,17 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         return timer;
     }
 
+    private TaskTriggerEntity once(Instant at, Map<String, Object> policy) {
+        if (at == null || !at.isAfter(clock.instant())) throw new IllegalArgumentException();
+        var timer = new TaskTriggerEntity();
+        timer.setType("AT");
+        timer.setEnabled(true);
+        timer.setNextFireAt(at);
+        policy.put("type", "AT");
+        policy.put("executeAt", at.toString());
+        return timer;
+    }
+
     private Instant next(TaskTriggerEntity timer, Instant now) {
         var next = CronExpression.parse(timer.getSchedule()).next(now.atZone(ZoneId.of(timer.getTimezone())));
         if (next == null) throw new IllegalArgumentException();
@@ -305,6 +318,23 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         if (timer == null) return;
         var task = tasks.findLockedByOwnerIdAndId(timer.getOwnerId(), timer.getTaskId()).orElseThrow();
         var due = timer.getNextFireAt();
+        if ("AT".equals(timer.getType())) {
+            // 单次触发与入队同事务提交。离线错过时刻后仍执行，入队失败则保留到期时间。
+            if (task.getState() != TaskState.ACTIVE) {
+                timer.setEnabled(false);
+                return;
+            }
+            try {
+                launch(task, "AT:" + due, (String) task.getPolicySnapshot().getOrDefault("input", task.getObjective()), now, false);
+                timer.setNextFireAt(null);
+            } catch (TaskConflict | java.util.NoSuchElementException blocked) {
+                // 连接器失效或已有运行时暂停，保留原时间供人工恢复，不阻塞后续定时器。
+                task.setState(TaskState.PAUSED);
+                log.record(task);
+            }
+            timer.setEnabled(false);
+            return;
+        }
         timer.setNextFireAt(next(timer, now));
         if (task.getState() != TaskState.ACTIVE || due.plusSeconds(5).isBefore(now)
                 && !"ONCE".equals(timer.getMisfire())) return;
@@ -363,7 +393,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
             result.put("policy", task.getPolicySnapshot());
             result.put("spec",TaskSpec.snapshot(task));
         }
-        triggers.findByOwnerIdAndTaskIdAndType(owner, id, "CRON").filter(TaskTriggerEntity::isEnabled).ifPresent(t -> result.put("nextFireAt", t.getNextFireAt()));
+        triggers.findByOwnerIdAndTaskIdAndType(owner, id, "AT".equals(task.getPolicySnapshot().get("type")) ? "AT" : "CRON").filter(TaskTriggerEntity::isEnabled).ifPresent(t -> result.put("nextFireAt", t.getNextFireAt()));
         return result;
     }
 
@@ -371,7 +401,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
     @Override
     public void change(long id, long version, TaskState target) {
         var owner = owners.currentId();
-        var timer = triggers.findLockedByOwnerIdAndTaskIdAndType(owner, id, "CRON");
+        var timer = triggers.findLockedByOwnerIdAndTaskIdAndNextFireAtIsNotNull(owner, id);
         var task = tasks.findLockedByOwnerIdAndId(owner, id).orElseThrow();
         if (task.getVersion() != version || task.getState() == target
                 || !Set.of(TaskState.ACTIVE, TaskState.PAUSED).contains(task.getState())) throw new TaskConflict();
@@ -385,7 +415,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         timer.ifPresent(t -> {
             t.setEnabled(target == TaskState.ACTIVE);
             // ONCE 保留已过期的到期点，由下次轮询至多补一轮。
-            if (t.isEnabled() && !"ONCE".equals(t.getMisfire())) t.setNextFireAt(next(t, clock.instant()));
+            if ("CRON".equals(t.getType()) && t.isEnabled() && !"ONCE".equals(t.getMisfire())) t.setNextFireAt(next(t, clock.instant()));
         });
     }
 
@@ -439,7 +469,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var snapshot = run.getVersionSnapshot();
         var policy = (Map<?, ?>) snapshot.getOrDefault("policy", Map.of());
         return new RunStatus(run.getId().toString(), run.getTaskId().toString(), run.getState(), text,
-                run.getTokenBudget(), run.getReservedTokens(), run.getUsedTokens(), run.getDeadline(),
+                run.getUsedTokens(), run.getDeadline(),
                 run.getPlanVersion(), (String) snapshot.getOrDefault("kind", "agent"),
                 (String) snapshot.get("agentVersionId"), policy.containsKey("target"), retryable(run, policy));
     }
@@ -457,8 +487,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         }
         policy.put("input",content.input());
         policy.put("acceptance",content.acceptance());
-        if (content.constraints().containsKey("budget"))
-            policy.put("tokenBudget", Integer.valueOf(content.constraints().get("budget")));
         if (content.constraints().containsKey("requirements"))
             policy.put("requirements", tools.jackson.databind.json.JsonMapper.builder().build()
                     .readValue(content.constraints().get("requirements"), Map.class));
@@ -472,7 +500,12 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         manual.setType(MANUAL);
         manual.setEnabled(!capability || MANUAL.equals(trigger.type()));
         triggers.save(manual);
-        if ("CRON".equals(trigger.type())) {
+        if ("AT".equals(trigger.type())) {
+            var timer = once(trigger.executeAt(), policy);
+            timer.setTaskId(id);
+            timer.setOwnerId(task.getOwnerId());
+            triggers.save(timer);
+        } else if ("CRON".equals(trigger.type())) {
             var timer = new TaskTriggerEntity();
             timer.setType("CRON");
             timer.setTaskId(id);
@@ -531,7 +564,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                 || binding.equals(policy.get("boundVersion"))) throw new TaskConflict();
         policy.put("boundVersion", binding);
         var body = (Map<?,?>) latest.get("body");
-        policy.put("tokenBudget", ((Map<?,?>) body.get("policy")).get("tokenBudget"));
         policy.remove("grantRevision");
         log.record(task);
     }

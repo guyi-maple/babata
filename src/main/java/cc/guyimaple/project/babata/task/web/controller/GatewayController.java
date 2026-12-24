@@ -17,7 +17,7 @@ public class GatewayController {
     @GetMapping("/publications")
     public List<Map<String,Object>> publications() { return gateway.publications(); }
 
-    /** 发布、更新额度或停用能力。 */
+    /** 发布、更新授权或停用能力。 */
     @PostMapping("/publications")
     public Map<String,Object> publish(@RequestBody JsonNode body) { return gateway.publish(body); }
 

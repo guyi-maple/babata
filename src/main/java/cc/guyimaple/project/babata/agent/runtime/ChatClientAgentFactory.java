@@ -20,7 +20,7 @@ import java.util.function.Function;
 public final class ChatClientAgentFactory implements AgentFactory {
     private final Supplier<CheckpointStore> checkpoints;
     private final Function<Long, ModelConnector> models;
-    private final Supplier<List<ToolCallback>> tools;
+    private final Function<ResolvedAgentDefinition, List<ToolCallback>> tools;
 
     /** 仅接受聊天客户端类型的智能体。 */
     @Override
@@ -31,7 +31,15 @@ public final class ChatClientAgentFactory implements AgentFactory {
     /** 解析模型与工具回调后构建绑定版本的聊天句柄。 */
     @Override
     public ChatAgentHandle build(ResolvedAgentDefinition definition) {
-        return build(definition, tools.get());
+        return build(definition, tools.apply(definition));
+    }
+
+    /** 主助手在当前轮次追加任务工具，普通助手无法取得任务管理入口。 */
+    public ChatAgentHandle babata(ResolvedAgentDefinition definition, ToolCallback taskTool) {
+        if (definition.version().agentId() != 0L) throw new IllegalArgumentException();
+        var callbacks = new java.util.ArrayList<>(tools.apply(definition));
+        callbacks.add(taskTool);
+        return build(definition, callbacks);
     }
 
     /** 仅启用模型文本输入输出，禁止委派流程继承设备和外部工具。 */

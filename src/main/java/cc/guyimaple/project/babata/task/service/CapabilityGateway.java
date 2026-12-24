@@ -5,7 +5,7 @@ import java.util.*;
 
 /** 账户能力发布与显式审批调用。 */
 public interface CapabilityGateway {
-    /** 查看发布版本和剩余额度。 */
+    /** 查看发布版本和启用状态。 */
     List<Map<String,Object>> publications();
     /** 带版本条件发布或撤销。 */
     Map<String,Object> publish(JsonNode request);

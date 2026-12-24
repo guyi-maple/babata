@@ -2,12 +2,12 @@ package cc.guyimaple.project.babata.task.service;
 
 import cc.guyimaple.project.babata.common.domain.StepAttempt;
 
-/** 按步骤尝试持久化执行进度和模型额度。 */
+/** 按步骤尝试持久化执行进度和模型用量。 */
 public interface ExecutionJournal {
-    /** 调用前原子预留，失租、额度不足或重复调用均不放行。 */
-    boolean reserve(StepAttempt attempt, int call, long tokens);
+    /** 登记模型轮次，拒绝失租、超时或重复调用。 */
+    boolean beginCall(StepAttempt attempt, int call);
 
-    /** 按真实用量结算一次，重复通知不再扣费。 */
+    /** 按真实用量结算一次，重复通知不重复统计。 */
     void settle(StepAttempt attempt, int call, long tokens);
 
     /** 写入仍持有执行权的尝试所产生的部分文本。 */

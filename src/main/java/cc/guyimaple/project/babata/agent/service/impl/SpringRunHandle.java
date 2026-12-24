@@ -69,6 +69,8 @@ final class SpringRunHandle implements RunHandle {
     // 超时、取消与模型事件互斥发布，保证终态唯一。
     private synchronized boolean accept(AgentEvent event) {
         if (terminal) return true;
+        // 子助手的中间文本与生命周期属于隔离会话，父调用只展示工具进度及自身答复。
+        if (!event.path().isEmpty()) return false;
         switch (event) {
             case ModelEvent.ModelFrameEvent frame when frame.frame() instanceof ChatModelFrame.TextDelta delta ->
                     emit(event("message.delta", delta.text()));

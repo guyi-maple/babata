@@ -21,9 +21,7 @@ public class CheckpointEntity extends SuperEntity {
     private String outputRef;
     private String reason;
     private long planVersion = 1;
-    // 空值表示本次运行未设置 Token 总额限制。
-    private Long tokenBudget;
-    private long reservedTokens;
+    // 仅累计模型实际报告的 Token 用量。
     private long usedTokens;
     private Long runId;
     private Long stepId;
@@ -32,7 +30,7 @@ public class CheckpointEntity extends SuperEntity {
     private String payloadRef;
     private Instant committedAt;
 
-    /** 记录图节点和单步任务共用的输入输出引用及预算位置。 */
+    /** 记录图节点和单步任务共用的输入输出引用及用量快照。 */
     public static CheckpointEntity snapshot(TaskRunEntity run, TaskStepEntity step) {
         var row = new CheckpointEntity();
         row.setOwnerId(run.getOwnerId());
@@ -47,8 +45,6 @@ public class CheckpointEntity extends SuperEntity {
         else if (step.getPartialText() != null) row.setOutputRef(ref + ":partial");
         row.setPayloadRef(row.getOutputRef() == null ? row.getInputRef() : row.getOutputRef());
         row.setReason(step.getReason());
-        row.setTokenBudget(run.getTokenBudget());
-        row.setReservedTokens(run.getReservedTokens());
         row.setUsedTokens(run.getUsedTokens());
         row.setCommittedAt(Instant.now());
         return row;

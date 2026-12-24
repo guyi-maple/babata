@@ -22,9 +22,7 @@ public class TaskRunEntity extends SuperEntity {
     @Column(insertable = false, updatable = false)
     private long eventNo;
     private Long ownerId;
-    // 空值表示本次运行未设置 Token 总额限制。
-    private Long tokenBudget;
-    private long reservedTokens;
+    // 仅累计模型实际报告的 Token 用量。
     private long usedTokens;
     private Long taskId;
     // 单步任务为空，编排任务仅在需要推进图时置真。

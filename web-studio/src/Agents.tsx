@@ -116,6 +116,12 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
   })
   const { run, busy } = useAction()
   const [tab, select] = useState('draft')
+  const [filter, setFilter] = useState('')
+  const capabilities = useQuery({
+    queryKey: ['agent-tools', filter],
+    queryFn: () => api<{ref: string; name: string; kind: string; deviceName?: string}[]>(
+      'capabilities/search?limit=50&q=' + encodeURIComponent(filter)),
+  })
   const runtime = useRuntimeModel()
   const [dirty, mark] = useState(false)
   const [form] = Form.useForm<Config>()
@@ -173,7 +179,15 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
               >
                 <Input.TextArea maxLength={32000} rows={6} placeholder="描述助手的角色、目标和工作方式…" />
               </Form.Item>
-              <p>可调用的能力取决于账户授权和设备在线状态。</p>
+              <Form.Item name="capabilityRefs" label="允许调用的能力"
+                extra="未选择时仅进行文本对话。实际调用还需通过账户授权与在线检查。">
+                <Select mode="multiple" loading={capabilities.isFetching}
+                  placeholder="搜索工具、设备操作、资源或已授权助手"
+                  showSearch={{ filterOption: false, onSearch: setFilter }}
+                  options={capabilities.data?.filter(c => ['TOOL', 'DEVICE', 'RESOURCE', 'AGENT'].includes(c.kind))
+                    .map(c => ({ value: c.ref, label: [c.deviceName, c.name, c.ref].filter(Boolean).join(' · ') }))} />
+              </Form.Item>
+              {capabilities.isError && <Fail query={capabilities} />}
               <div className="row end">
                 <Button
                   disabled={!!busy}

@@ -17,7 +17,7 @@ public interface CapabilityDispatcher {
     /** 为当前账户的已发布团队版本登记只读调用授权。 */
     long registerTeam(long definition, int revision);
 
-    /** 在启动运行的事务内扣减团队额度并记录已接受的运行。 */
+    /** 在启动运行的事务内检查团队授权并记录已接受的运行。 */
     void acceptPlans(long runId, List<PlanCall> calls);
 
     /** 校验账户和幂等键后调用内置工具。 */

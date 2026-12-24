@@ -28,7 +28,6 @@ public final class DynamicPlan {
         pool.forEach((ref,n) -> {
             if (n.containsKey("contract")) catalog.put(ref,n.get("contract"));
         });
-        int calls = limit(policy,"maxCalls",64,64);
         var usage = new HashMap<String,Map<String,String>>();
         for (int round = 1; round <= 4; round++) {
             String prefix = "v" + round + "_";
@@ -38,13 +37,13 @@ public final class DynamicPlan {
                     + "助手输入为字符串，能力输入为对象，可引用 ${input.text} 和 ${steps.ID.output.字段}。历史成功结果用完整 ID。只修补缺失部分。"
                     + "候选 " + config.get("candidates") + " 契约 " + JSON.writeValueAsString(catalog)
                     + "，剩余步骤 " + (max-plan.size()-3)
-                    + "，预算 " + policy.get("tokenBudget") + "，总时限秒 " + policy.get("timeoutSeconds")
+                    + "，总时限秒 " + policy.get("timeoutSeconds")
                     + "，目标 " + objective + "，反馈 " + feedback + outputs(completed,rows);
             plan.add(agent(pool.get(config.get("planner")), planner, previous, prompt));
             if (!done(rows.get(planner))) return plan;
             var raw = parse(rows.get(planner));
             if (raw.size()!=1 || !(raw.get("steps") instanceof List<?> steps) || steps.isEmpty()) throw new IllegalArgumentException();
-            if (plan.size()+steps.size()+2>max || plan.size()+steps.size()+1>calls)
+            if (plan.size()+steps.size()+2>max)
                 return pause(plan,planner,rows,completed);
 
             var pending = new LinkedHashMap<String,Map<String,Object>>();
@@ -91,7 +90,7 @@ public final class DynamicPlan {
                         var operation = cc.guyimaple.project.babata.capability.provider.CapabilityBinding.digest(JSON.valueToTree(mapping));
                         var keys = usage.computeIfAbsent(ref,ignored -> new HashMap<>());
                         var original = keys.putIfAbsent(operation,id);
-                        // 引用已成功的原行，不给模型改名后的同一操作创建新步骤或消耗新额度。
+                        // 引用已成功的原行，不给模型改名后的同一操作创建新步骤。
                         if (original!=null && completed.containsKey(original) && done(rows.get(original))) {
                             evidence.remove(id);
                             complete.put(entry.getKey(),original);
@@ -99,7 +98,6 @@ public final class DynamicPlan {
                             it.remove();
                             continue;
                         }
-                        if (keys.size()>(int)frozen.get("quota")) return pause(plan,planner,rows,completed);
                         var call = new HashMap<>(frozen);
                         call.remove("path");
                         call.putAll(Map.of("id",id,"parents",links,"mapping",mapping,"deliverable",deliverable));
@@ -125,7 +123,7 @@ public final class DynamicPlan {
             if ("PASS".equals(decision) && all.keySet().stream().anyMatch(k -> !done(rows.get(k))
                     || Objects.toString(rows.get(k).getOutput().get("text"),"").isBlank())) decision="REPLAN";
             // 最多三次局部重规划，剩余步数不足时也交由用户决定是否接受已有成果。
-            if ("REPLAN".equals(decision) && (round == 4 || plan.size()+4 > max || plan.size()+3>calls)) decision = "USER_INPUT";
+            if ("REPLAN".equals(decision) && (round == 4 || plan.size()+4 > max)) decision = "USER_INPUT";
             switch (decision) {
                 case "PASS" -> {
                     plan.add(Map.of("id","result","type","JOIN","parents",Map.copyOf(completed)));

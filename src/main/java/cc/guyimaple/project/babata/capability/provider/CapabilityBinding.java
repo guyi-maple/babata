@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.capability.provider;
 
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.capability.domain.dto.CapabilityPolicy;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;

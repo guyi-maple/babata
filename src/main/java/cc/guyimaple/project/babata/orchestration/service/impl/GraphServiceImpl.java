@@ -63,9 +63,9 @@ public class GraphServiceImpl implements GraphService {
             if (rows.values().stream().allMatch(this::finished)) run.setState(FAILED);
             return true;
         }
-        // 失去授权、预算耗尽或存在未决副作用时，等待持租分支收尾，禁止派发后续操作。
+        // 失去授权、或存在未决副作用时，等待持租分支收尾，禁止派发后续操作。
         if (rows.values().stream().anyMatch(s -> s.getStatus()==WAITING_EVENT && s.getReason()!=null
-                && Set.of("RECONCILE","AUTHORIZATION_CHANGED","BUDGET_EXHAUSTED").contains(s.getReason()))) {
+                && Set.of("RECONCILE","AUTHORIZATION_CHANGED").contains(s.getReason()))) {
             if (rows.values().stream().noneMatch(s -> s.getStatus()==RUNNING)) run.setState(WAITING_EVENT);
             return true;
         }

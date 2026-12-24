@@ -32,6 +32,7 @@ type frame struct {
 	Payload                             data
 }
 type worker struct {
+	reads               map[string]localRead
 	acp                 map[string]acpTool
 	acpOnly             bool
 	server, script, tag string
@@ -87,8 +88,9 @@ func main() {
 	if engineeringEnabled {
 		flag.StringVar(&reconcile, "reconcile", "", "仅核对指定工具的本地回执，不连接平台")
 	}
+	readFile := flag.String("reads", "", "本地只读 CLI、MCP 与 HTTP 配置")
 	acpFile := flag.String("acp", "", "本机允许的 ACP 工具 JSON 文件")
-	flag.BoolVar(&w.acpOnly, "acp-only", false, "仅连接本地 Agent，不启动浏览器")
+	flag.BoolVar(&w.acpOnly, "acp-only", false, "不启动浏览器，保留已配置的本地工具")
 	flag.Func("site", "强安全模式，指定站点源或 re:正则，可重复设置，禁止平台修改", w.addSite)
 	flag.StringVar(&w.server, "server", "https://localhost:8443", "服务根地址")
 	flag.StringVar(&w.script, "browser", "../../web-studio/browser-tools.mjs", "本机受信浏览器适配器路径")
@@ -98,8 +100,12 @@ func main() {
 	flag.StringVar(&w.tag, "tag", "desktop", "设备用途标签")
 	flag.Parse()
 	tools, err := loadACP(*acpFile)
-	if err != nil || w.acpOnly && len(tools) == 0 {
+	if err != nil {
 		panic("无效的本地 ACP 配置")
+	}
+	w.reads, err = loadReads(*readFile)
+	if err != nil || w.acpOnly && len(tools) == 0 && len(w.reads) == 0 {
+		panic("无效的本地只读配置或未指定可用操作")
 	}
 	if reconcile != "" {
 		report, err := tools["acp."+reconcile+"@1"].reconcile()
@@ -176,6 +182,9 @@ func main() {
 // 只有本次连接真正启动的适配器才能声明浏览器能力。空列表也要编码为 []。
 func (w *worker) capabilities(browser *adapter) []string {
 	caps := []string{}
+	for scope := range w.reads {
+		caps = append(caps, scope)
+	}
 	if browser != nil {
 		caps = append(caps, browserScopes...)
 	}
@@ -231,7 +240,7 @@ func (w *worker) connect(parent context.Context) {
 	}
 	var slot acpSlot
 	caps := w.capabilities(browser)
-	helloData := data{"acpModels": models, "access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
+	helloData := data{"readDescriptions": w.readDescriptions(), "acpModels": models, "access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
 	if browser != nil {
 		helloData["allowedSites"] = w.sites
 		helloData["sitesLocked"] = w.locked
@@ -295,7 +304,7 @@ func (w *worker) connect(parent context.Context) {
 	withdraw := func() {
 		browser.close()
 		browser = nil
-		send("CAPABILITIES_UPDATED", data{"tag": w.tag, "capabilities": w.capabilities(nil)})
+		send("CAPABILITIES_UPDATED", data{"readDescriptions": w.readDescriptions(), "tag": w.tag, "capabilities": w.capabilities(nil)})
 		fmt.Fprintln(os.Stderr, "浏览器适配器已退出，已撤下浏览器工具，其他能力保持连接")
 	}
 	seen := map[string]bool{}
@@ -339,6 +348,11 @@ func (w *worker) connect(parent context.Context) {
 			status := w.applySites(ctx, browser, f.Payload)
 			send("SITES_RESULT", data{"updateId": id, "status": status, "allowedSites": w.sites})
 		case "TOOL_CALL":
+			scope, _ := f.Payload["capability"].(string)
+			if r, ok := w.reads[scope]; ok {
+				w.invokeRead(ctx, r, f.Payload, send)
+				continue
+			}
 			if browser == nil {
 				send("TOOL_RESULT", data{"callId": f.Payload["callId"], "status": "FAILED", "output": data{"error": "BROWSER_UNAVAILABLE"}})
 				continue

@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.capability.service;
 
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import java.util.List;
 
 /** 查询当前账户用于任务规划的候选，不执行工具或写入连接器。 */

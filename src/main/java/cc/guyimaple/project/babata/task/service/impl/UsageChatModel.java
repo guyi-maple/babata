@@ -12,14 +12,13 @@ import com.openai.errors.OpenAIServiceException;
 import reactor.core.publisher.Flux;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** 对每个模型轮次独立预留和结算，包括工具返回后的后续模型调用。 */
+/** 对每个模型轮次记录真实用量，包括工具返回后的后续模型调用。 */
 @RequiredArgsConstructor
-final class BudgetedChatModel implements ModelConnector {
+final class UsageChatModel implements ModelConnector {
     private final ModelConnector delegate;
     private final TaskAuthentication identity;
     private final ExecutionJournal journal;
@@ -31,17 +30,11 @@ final class BudgetedChatModel implements ModelConnector {
         return delegate.getOptions();
     }
 
-    private int reserve(Prompt prompt) {
+    private int beginCall() {
         int call = sequence.incrementAndGet();
-        // 未配置时的 4096 仅用于预估输出成本，不作为请求参数传给模型。
-        var maxTokens = getOptions().getMaxTokens();
-        long amount = maxTokens == null ? 4096 : maxTokens;
-        for (var message : prompt.getInstructions()) {
-            amount += 16L + message.toString().getBytes(StandardCharsets.UTF_8).length;
-        }
-        if (!journal.reserve(identity.attempt(), call, amount)) {
-            identity.failed("BUDGET_EXHAUSTED");
-            throw new IllegalStateException("Budget unavailable");
+        if (!journal.beginCall(identity.attempt(), call)) {
+            identity.failed("INACTIVE_ATTEMPT");
+            throw new IllegalStateException("Inactive model call");
         }
         return call;
     }
@@ -49,7 +42,7 @@ final class BudgetedChatModel implements ModelConnector {
     /** 同步响应返回后按上游报告的用量结算。 */
     @Override
     public ChatResponse call(Prompt prompt) {
-        int call = reserve(prompt);
+        int call = beginCall();
         try {
             var response = delegate.call(prompt);
             settle(call, response);
@@ -60,11 +53,11 @@ final class BudgetedChatModel implements ModelConnector {
         }
     }
 
-    /** 实际订阅才占用预算，流式累计用量只取最后一次有效报告。 */
+    /** 实际订阅才登记调用，流式累计用量只取最后一次有效报告。 */
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
         return Flux.defer(() -> {
-            int call = reserve(prompt);
+            int call = beginCall();
             var latest = new AtomicReference<ChatResponse>();
             return Flux.defer(() -> delegate.stream(prompt)).doOnNext(response -> {
                 if (total(response) > 0) latest.set(response);
@@ -84,7 +77,7 @@ final class BudgetedChatModel implements ModelConnector {
     }
 
     private void classify(Throwable failure) {
-        // 未确认是否计费时保留预留；业务拒绝和认证错误不进入重试队列。
+        // 业务拒绝和认证错误不进入重试队列。
         for (var cause = failure; cause != null; cause = cause.getCause()) {
             int status = switch (cause) {
                 case OpenAIServiceException http -> http.statusCode();

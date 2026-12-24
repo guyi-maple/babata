@@ -1,7 +1,7 @@
 package cc.guyimaple.project.babata.orchestration.planner;
 
 import cc.guyimaple.project.babata.capability.domain.dto.AssetConstraint;
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
 import cc.guyimaple.project.babata.capability.provider.CapabilityBinding;
 import com.networknt.schema.SchemaRegistry;

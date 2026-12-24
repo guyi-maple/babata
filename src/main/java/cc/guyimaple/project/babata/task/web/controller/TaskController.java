@@ -74,18 +74,13 @@ public class TaskController {
     @PostMapping("/tasks")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, String> create(@RequestBody JsonNode body) {
-        var budget = body.path("tokenBudget");
         String target = "agentConnectorId";
-        if (body.has("tokenBudget") && (!budget.isIntegralNumber() || !budget.canConvertToLong())) {
-            throw new IllegalArgumentException();
-        }
-        if (body.size() != (body.has("tokenBudget") ? 3 : 2) + (body.has("options") ? 1 : 0)
+        if (body.size() != 2 + (body.has("options") ? 1 : 0)
                 || body.has("options") && !body.get("options").isObject()
                 || !body.path(target).isString() || !body.path("objective").isString()) {
             throw new IllegalArgumentException();
         }
         long id = service.create(id(body.get(target).asString()), body.get("objective").asString(),
-                body.has("tokenBudget") ? budget.asLong() : null,
                 body.has("options") ? json.treeToValue(body.get("options"), TaskOptions.class) : null);
         return Map.of("id", Long.toString(id));
     }

@@ -1,7 +1,7 @@
 package cc.guyimaple.project.babata.task.web.controller;
 
 import cc.guyimaple.project.babata.task.web.response.TaskProposal;
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.capability.service.CapabilitySearch;
 import cc.guyimaple.project.babata.task.service.TaskProposalService;
 import lombok.RequiredArgsConstructor;

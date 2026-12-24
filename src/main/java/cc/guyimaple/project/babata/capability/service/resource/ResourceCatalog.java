@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.capability.service.resource;
 
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import java.util.List;
 
 /** 生成供任务网关检查和发布的资源目录。 */

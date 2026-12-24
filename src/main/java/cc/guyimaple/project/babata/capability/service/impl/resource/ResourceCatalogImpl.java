@@ -1,7 +1,7 @@
 package cc.guyimaple.project.babata.capability.service.impl.resource;
 
 import cc.guyimaple.project.babata.capability.driver.resource.DriverRegistry;
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.capability.domain.dto.CapabilityPolicy;
 import cc.guyimaple.project.babata.capability.domain.dto.ResourceTarget;
 import cc.guyimaple.project.babata.capability.domain.entity.resource.CapabilityDefinitionEntity;

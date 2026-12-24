@@ -8,7 +8,7 @@ import java.util.Map;
 final class TextWorkflow {
     private TextWorkflow() {}
 
-    static Map<String,Object> build(List<String> refs, int budget) {
+    static Map<String,Object> build(List<String> refs) {
         // 只从白名单引用生成串行 DSL，路径和依赖由服务端生成。
         var nodes = new ArrayList<Map<String,Object>>();
         var edges = new ArrayList<Map<String,String>>();
@@ -19,6 +19,6 @@ final class TextWorkflow {
             if (i > 0) edges.add(Map.of("from", "s" + i, "to", "s" + (i+1)));
         }
         return Map.of("schemaVersion", 1, "entry", "s1", "nodes", nodes, "edges", edges,
-                "policy", Map.of("tokenBudget", budget));
+                "policy", Map.of());
     }
 }

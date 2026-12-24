@@ -1,9 +1,10 @@
 package cc.guyimaple.project.babata.device.service.impl;
 
 import cc.guyimaple.project.babata.agent.config.InteractiveTools;
-import cc.guyimaple.project.babata.capability.web.response.CapabilityCandidate;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.capability.domain.dto.ProviderReceipt;
 import cc.guyimaple.project.babata.device.domain.entity.DeviceEntity;
+import cc.guyimaple.project.babata.device.domain.entity.DeviceCapabilityEntity;
 import cc.guyimaple.project.babata.common.exception.TaskConflict;
 import cc.guyimaple.project.babata.capability.provider.CapabilityBinding;
 import cc.guyimaple.project.babata.device.domain.repository.DeviceCapabilityRepository;
@@ -40,6 +41,11 @@ public class DeviceTools {
     private final DeviceAccess access;
     private final Map<Long, DeviceCall> pending = new ConcurrentHashMap<>();
 
+    static DeviceOperation operation(DeviceCapabilityEntity row) {
+        return row.getReadDescription() == null ? OPERATIONS.get(row.getScope())
+                : new DeviceOperation(row.getReadDescription(), List.of());
+    }
+
     /** 批量匹配在线设备与当前声明，按设备编号拆分同名操作。 */
     @EventListener
     public void discover(InteractiveTools event) {
@@ -54,10 +60,13 @@ public class DeviceTools {
             var d = online.get(row.getDeviceId());
             var instance = instances.get(row.getDeviceId());
             if (d == null || instance == null || !instance.isEnabled()) continue;
+            // 主助手暂不直连有副作用的设备回调，避免绕开网关审批。
+            if ((event.babata() || !event.ancestors().isEmpty()) && row.getReadDescription() == null) continue;
+            if (!event.allows("device:" + d.getId() + ":" + row.getScope())) continue;
             var binding = new DeviceBinding(event.owner(), d.getId(), instance.getVersion(), d.getSessionId(), row.getScope(), row.getGeneration(), event.active());
             // 自定义能力仅上报标识，以注册记录编号避免工具名超长或归一化冲突。
-            var op = OPERATIONS.get(row.getScope());
-            var suffix = op == null ? "custom_" + row.getId() : row.getScope().replace('.', '_').replace('@', '_');
+            var op = operation(row);
+            var suffix = op == null || row.getReadDescription() != null ? "custom_" + row.getId() : row.getScope().replace('.', '_').replace('@', '_');
             var definition = ToolDefinition.builder().name("device_" + d.getId() + "_" + suffix)
                     .description("设备 " + d.getId() + " " + (op == null ? row.getScope() : op.description()))
                     .inputSchema(op == null ? "{\"type\":\"object\"}" : op.schema()).build();
@@ -84,7 +93,7 @@ public class DeviceTools {
         var actual = CapabilityBinding.digest(owner, target.ref(), target.kind(), target.inputSchema(),
                 target.outputSchema(), target.policy(), target.deviceVersion(), new Object[]{binding.session(), binding.generation()});
         if (!actual.equals(target.binding())) throw new TaskConflict();
-        var result = JSON.readTree(invoke(binding, OPERATIONS.get(scope), input.toString()));
+        var result = JSON.readTree(invoke(binding, operation(row), input.toString()));
         return new ProviderReceipt(result.path("status").asString(), null, result.get("output"));
     }
 

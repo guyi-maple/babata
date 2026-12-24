@@ -9,7 +9,6 @@ import cc.guyimaple.project.babata.agent.runtime.ChatClientAgentFactory;
 import cc.guyimaple.project.babata.agent.service.AgentExecution;
 import cc.guyimaple.project.babata.agent.service.AgentRegistry;
 import cc.guyimaple.project.babata.agent.service.RunService;
-import cc.guyimaple.project.babata.capability.service.CapabilityDispatcher;
 import cc.guyimaple.project.babata.agent.service.impl.AgentRegistryImpl;
 import cc.guyimaple.project.babata.agent.service.impl.DefaultAgentRuntime;
 import cc.guyimaple.project.babata.model.service.ModelConnectorService;
@@ -23,20 +22,22 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class AgentConfiguration {
     @Bean
-    ChatClientAgentFactory chatClientAgentFactory(CapabilityDispatcher dispatcher, AgentExecution execution,
+    ChatClientAgentFactory chatClientAgentFactory(AgentExecution execution,
                                                    OwnerContext owners, org.springframework.context.ApplicationEventPublisher events) {
-        // 执行服务按当前身份决定是否加载任务检查点和预算。
-        return new ChatClientAgentFactory(execution::checkpoint, execution::model, () -> {
+        // 执行服务按当前身份决定是否加载任务检查点和用量。
+        return new ChatClientAgentFactory(execution::checkpoint, execution::model, definition -> {
+            var refs = definition.capabilityRefs();
             var callbacks = new java.util.ArrayList<ToolCallback>();
-            dispatcher.catalog().forEach(tool -> callbacks.add(new BuiltinToolCallback(tool, dispatcher)));
             // 设备回调沿用当前用户令牌或后台任务租约的有效期。
             var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
             if (auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt
                     && jwt.isAuthenticated() && jwt.getToken().getExpiresAt() != null)
-                events.publishEvent(new InteractiveTools(owners.currentId(),
+                events.publishEvent(new InteractiveTools(owners.currentId(), definition.version().agentId(),
+                        definition.modelRevisionId(), refs,
                         () -> java.time.Instant.now().isBefore(jwt.getToken().getExpiresAt()), callbacks));
             else if (auth instanceof cc.guyimaple.project.babata.security.auth.TaskAuthentication task)
-                events.publishEvent(new InteractiveTools(owners.currentId(), task::active, callbacks));
+                events.publishEvent(new InteractiveTools(owners.currentId(), definition.version().agentId(),
+                        definition.modelRevisionId(), refs, task::active, callbacks));
             return callbacks;
         });
     }

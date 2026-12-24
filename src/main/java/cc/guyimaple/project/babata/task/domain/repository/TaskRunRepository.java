@@ -26,7 +26,7 @@ public interface TaskRunRepository extends JpaRepository<TaskRunEntity, Long> {
     /** 检查同一任务是否仍有非终态运行，默认禁止重入。 */
     Optional<TaskRunEntity> findFirstByOwnerIdAndTaskIdAndStateNotIn(Long ownerId, Long taskId, Set<ExecutionState> terminal);
 
-    /** 对同一运行的预算结算串行加锁，避免并发扣减丢失。 */
+    /** 对同一运行的用量累计串行加锁，避免并发更新丢失。 */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<TaskRunEntity> findLockedByOwnerIdAndId(Long ownerId, Long id);
 

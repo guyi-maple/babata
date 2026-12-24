@@ -9,8 +9,8 @@ import java.util.Map;
 
 /** 管理当前账户的手动任务与单步运行。 */
 public interface ManualTaskService {
-    /** 校验连接器并固定当前模型，创建任务并返回标识，未指定预算时不限额。 */
-    long create(long connectorId, String objective, Long tokenBudget, TaskOptions options);
+    /** 校验连接器并固定当前模型，创建任务并返回标识。 */
+    long create(long connectorId, String objective, TaskOptions options);
 
     /** 分页列出符合状态的任务。 */
     List<Map<String, Object>> list(TaskState state, int limit, int offset);

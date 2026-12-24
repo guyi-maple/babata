@@ -9,7 +9,7 @@ export const labels: Record<string, string> = {
   CANCEL_REQUESTED: '取消中', CANCELLED: '已取消', BLOCKED: '等待前序步骤', NOT_SELECTED: '未选分支',
   PENDING: '待审批', APPROVED: '已批准', REJECTED: '已拒绝', CONFIRMED: '已确认', DENIED: '授权失效',
   EXPIRED: '已过期', ACCEPTED: '已受理', RECONCILE: '等待对账', SUBSCRIBED: '已订阅事件',
-  BUDGET_EXHAUSTED: 'Token 预算不足', DEADLINE_EXCEEDED: '超过截止时间', PLAN_STOPPED: '计划已停止',
+  REQUEST_REJECTED: '模型拒绝请求', DEADLINE_EXCEEDED: '超过截止时间', PLAN_STOPPED: '计划已停止',
   NETWORK: '网络异常', TIMEOUT: '请求超时', THROTTLED: '请求受限',
   AGENT: 'Agent', CALL: '能力调用', APPROVAL: '审批', WAIT_EVENT: '等待事件', CONDITION: '条件',
   PARALLEL: '并行', JOIN: '汇合', AGENT_FAILED: 'Agent 执行失败', EXECUTION_FAILED: '执行失败',
