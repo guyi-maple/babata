@@ -21,6 +21,9 @@ public interface AgentConnectorService {
     /** 按实例选择适配器，固定目标并重新检查权限。 */
     AgentConnector resolve(Long id);
 
+    /** 固定内置版本，规划时使用受限指令，执行时保留发布指令，均不挂载外部工具。 */
+    AgentConnector textOnly(Long id, String planningInstructions);
+
     /** 向当前账户的设备或内置运行转发取消请求。 */
     void cancel(java.util.UUID id);
 }

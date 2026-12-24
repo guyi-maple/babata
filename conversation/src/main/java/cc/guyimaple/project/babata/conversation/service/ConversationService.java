@@ -13,6 +13,12 @@ import java.util.List;
 /** 约定账户隔离的会话维护、历史查询和消息执行操作。 */
 public interface ConversationService {
 
+    /** 返回本账户的新会话默认连接器，尚未设置时返回空映射。 */
+    java.util.Map<String, String> binding();
+
+    /** 校验已发布内置版本后保存主助手绑定，不变更历史会话。 */
+    void bind(long connectorId);
+
     /** 选择可用的发布版本并固定到新会话。 */
     Conversation create(CreateConversation input);
 

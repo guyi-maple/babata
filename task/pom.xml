@@ -13,6 +13,11 @@
     <dependencies>
         <dependency>
             <groupId>cc.guyimaple.project.babata</groupId>
+            <artifactId>task-sdk-starter</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>cc.guyimaple.project.babata</groupId>
             <artifactId>domain</artifactId>
             <version>${project.version}</version>
         </dependency>

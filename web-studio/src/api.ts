@@ -54,8 +54,8 @@ export type Tool = {
     outputSchema: unknown
   }
 }
-export type Chat = { id: string; title: string; agentConnectorId: string; agentId?: string; agentVersionId?: string; updatedAt: string }
-export type Msg = { id: string; role: 'USER' | 'ASSISTANT'; body: string; status: string; runId: string }
+export type Chat = { babata?: boolean; id: string; title: string; agentConnectorId: string; agentId?: string; agentVersionId?: string; updatedAt: string }
+export type Msg = { proposalId?: string; id: string; role: 'USER' | 'ASSISTANT'; body: string; status: string; runId: string }
 export type Totals = {
   completedTurns: number
   promptTokens: number

@@ -1,0 +1,38 @@
+package cc.guyimaple.project.babata.tasksdk.service.impl;
+
+import cc.guyimaple.project.babata.tasksdk.*;
+import cc.guyimaple.project.babata.tasksdk.service.TaskClient;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.client.RestClient;
+import java.util.List;
+
+/** 通过配置的任务服务地址转发当前用户的委派操作。 */
+@RequiredArgsConstructor
+public class RemoteTaskClient implements TaskClient {
+    private final RestClient http;
+
+    /** 拉取当前用户可见的少量候选。 */
+    public List<Choice> choices() {
+        return List.of(http.get().uri("/choices").retrieve().body(Choice[].class));
+    }
+
+    /** 将会话服务确认的来源交给任务服务。 */
+    public TaskCard preview(Delegation command) {
+        return http.post().uri("/preview").body(command).retrieve().body(TaskCard.class);
+    }
+
+    /** 使用原始修订和摘要提交用户的决定。 */
+    public TaskCard decide(long id, Decision decision) {
+        return http.post().uri("/{id}/decision", id).body(decision).retrieve().body(TaskCard.class);
+    }
+
+    /** 查询任务卡和运行号。 */
+    public TaskCard card(long id) {
+        return http.get().uri("/{id}", id).retrieve().body(TaskCard.class);
+    }
+
+    /** 获取近期任务概览。 */
+    public String recent() {
+        return http.get().uri("/recent").retrieve().body(String.class);
+    }
+}

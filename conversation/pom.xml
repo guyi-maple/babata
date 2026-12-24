@@ -12,6 +12,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>cc.guyimaple.project.babata</groupId>
+            <artifactId>task-sdk-starter</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
         </dependency>

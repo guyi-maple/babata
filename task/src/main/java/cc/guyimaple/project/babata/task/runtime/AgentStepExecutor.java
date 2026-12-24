@@ -93,7 +93,9 @@ final class AgentStepExecutor implements StepExecutor {
         }
         var model = (Map<?, ?>) snapshot.get("model");
         if (!Boolean.TRUE.equals(model.get("localAcp"))) verifyModel(a.ownerId(), model);
-        var agent = instances.resolve(connectorId);
+        // 已确认的文本委派不继承普通交互助手的设备和网络工具。
+        var restricted = snapshot.get("policy") instanceof Map<?, ?> policy && Boolean.TRUE.equals(policy.get("textOnly"));
+        var agent = restricted ? instances.textOnly(connectorId, null) : instances.resolve(connectorId);
         UUID execution = UUID.randomUUID();
         var session = "run:" + a.runId() + (run.getGraphReady() == null ? "" : ":step:" + a.stepId());
         var context = new RunContext(a.ownerId(), new UUID(0, run.getTaskId()), execution,

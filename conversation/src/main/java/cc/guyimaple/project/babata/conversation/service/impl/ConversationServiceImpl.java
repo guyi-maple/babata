@@ -34,6 +34,13 @@ import reactor.core.publisher.SignalType;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Instant;
+import java.util.Map;
+import cc.guyimaple.project.babata.tasksdk.Choice;
+import cc.guyimaple.project.babata.tasksdk.service.TaskClient;
+import cc.guyimaple.project.babata.conversation.domain.entity.AssistantBindingEntity;
+import cc.guyimaple.project.babata.conversation.domain.repository.AssistantBindingRepository;
+import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
+import org.springframework.security.core.context.SecurityContextHolder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -51,21 +58,48 @@ public class ConversationServiceImpl implements ConversationService {
     private final AgentConnectorService agents;
     private final TransactionTemplate tx;
     private final Supplier<Long> currentOwner;
+    private final AssistantBindingRepository bindings;
+    private final AccountRepository accounts;
+    private final TaskClient tasks;
+
+    /** 查询本账户显式固定的默认版本，不按列表顺序推测。 */
+    @Override
+    public Map<String, String> binding() {
+        return bindings.findByOwnerId(currentOwner.get())
+                .map(b -> Map.of("connectorId", b.getConnectorId().toString())).orElseGet(Map::of);
+    }
+
+    /** 通过账户锁串行配置，排除外部 ACP 作为主助手。 */
+    @Transactional
+    @Override
+    public void bind(long connectorId) {
+        var owner = currentOwner.get();
+        accounts.findLockedById(owner).orElseThrow();
+        if (agents.select(connectorId).agentVersionId() == null) throw new IllegalArgumentException();
+        var row = bindings.findByOwnerId(owner).orElseGet(AssistantBindingEntity::new);
+        row.setOwnerId(owner);
+        row.setConnectorId(connectorId);
+        bindings.save(row);
+    }
 
     /** 校验标题及版本归属后保存固定版本的会话。 */
     @Transactional
     @Override
     public Conversation create(CreateConversation input) {
-        if ((input.agentId() == null) == (input.agentConnectorId() == null)
-                || input.agentConnectorId() != null && input.agentVersionId() != null || (input.title() != null && (input.title().isBlank() || input.title().length() > 160))) {
+        boolean babata = input.agentId() == null && input.agentConnectorId() == null;
+        if (input.agentId() != null && input.agentConnectorId() != null
+                || input.agentId() == null && input.agentVersionId() != null
+                || input.title() != null && (input.title().isBlank() || input.title().length() > 160)) {
             throw new IllegalArgumentException("Invalid conversation");
         }
         var owner = currentOwner.get();
         // 创建时固定版本，后续激活其他版本不会改变历史会话。
-        var agent = input.agentConnectorId() == null ? agents.legacy(input.agentId(), input.agentVersionId())
+        var agent = babata ? agents.select(bindings.findByOwnerId(owner).orElseThrow(ConversationConflict::new).getConnectorId())
+                : input.agentConnectorId() == null ? agents.legacy(input.agentId(), input.agentVersionId())
                 : agents.select(input.agentConnectorId());
         var row = new ConversationEntity();
         row.setOwnerId(owner);
+        row.setBabata(babata);
         row.setAgentConnectorId(agent.id());
         row.setAgentId(agent.agentId());
         row.setAgentVersionId(agent.agentVersionId());
@@ -74,7 +108,7 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private Conversation view(ConversationEntity row) {
-        return new Conversation(row.getId(), row.getAgentConnectorId(), row.getAgentId(), row.getAgentVersionId(), row.getTitle(),
+        return new Conversation(row.getId(), row.getAgentConnectorId(), row.getAgentId(), row.getAgentVersionId(), row.getTitle(), row.isBabata(),
                 row.getCreateAt(), row.getUpdateAt());
     }
 
@@ -110,7 +144,7 @@ public class ConversationServiceImpl implements ConversationService {
         return page.stream().map(m -> {
             var turn = index.get(m.getRunId());
             return new ConversationMessage(m.getId(), m.getRunId(), m.getSequence(), m.getRole(), m.getBody(),
-                    turn.getStatus(), "ASSISTANT".equals(m.getRole()) ? tokens(turn) : null, m.getCreateAt());
+                    turn.getStatus(), java.util.Objects.toString(m.getProposalId(), null), "ASSISTANT".equals(m.getRole()) ? tokens(turn) : null, m.getCreateAt());
         }).toList();
     }
 
@@ -163,7 +197,7 @@ public class ConversationServiceImpl implements ConversationService {
             default -> throw new ConversationConflict();
         };
         String payload = "run.completed".equals(type) ? pair.get("ASSISTANT") : row.getErrorCode();
-        return new TurnReservation(row.getRunId(), row.getTurnNo(),
+        return new TurnReservation(row.getRunId(), row.getTurnNo(), null,
                 new RunEvent(row.getRunId(), row.getTerminalSequence(), type, payload, tokens(row)));
     }
 
@@ -191,12 +225,12 @@ public class ConversationServiceImpl implements ConversationService {
             turn.setIdempotencyKey(key);
             turn.setStatus("RUNNING");
             turns.saveAndFlush(turn);
-            insertMessage(owner, id, turn.getRunId(), number * 2 - 1, "USER", text);
-            return new TurnReservation(turn.getRunId(), number, null);
+            var source = insertMessage(owner, id, turn.getRunId(), number * 2 - 1, "USER", text);
+            return new TurnReservation(turn.getRunId(), number, source.getId(), null);
         });
     }
 
-    private void insertMessage(Long owner, Long id, UUID run, long sequence, String role, String body) {
+    private MessageEntity insertMessage(Long owner, Long id, UUID run, long sequence, String role, String body) {
         var message = new MessageEntity();
         message.setOwnerId(owner);
         message.setConversationId(id);
@@ -204,10 +238,14 @@ public class ConversationServiceImpl implements ConversationService {
         message.setSequence(sequence);
         message.setRole(role);
         message.setBody(body);
-        messages.save(message);
+        return messages.save(message);
     }
 
     private boolean finish(Long owner, Long id, TurnReservation turn, RunEvent event) {
+        return finish(owner, id, turn, event, null);
+    }
+
+    private boolean finish(Long owner, Long id, TurnReservation turn, RunEvent event, Long proposalId) {
         String state = switch (event.type()) {
             case "run.completed" -> "COMPLETED";
             case "run.cancelled" -> "CANCELLED";
@@ -226,7 +264,7 @@ public class ConversationServiceImpl implements ConversationService {
                 row.setTotalTokens(event.usage().totalTokens());
             }
             if ("COMPLETED".equals(state)) {
-                insertMessage(owner, id, turn.runId(), turn.number() * 2, "ASSISTANT", event.payload());
+                insertMessage(owner, id, turn.runId(), turn.number() * 2, "ASSISTANT", event.payload()).setProposalId(proposalId);
             } else {
                 row.setErrorCode(event.payload());
             }
@@ -250,11 +288,15 @@ public class ConversationServiceImpl implements ConversationService {
         AgentConnector agent;
         RunHandle run;
         try {
-            agent = agents.resolve(conversation.agentConnectorId());
+            var planner = new BabataPlanner(tasks);
+            var choices = conversation.babata() ? planner.candidates() : List.<Choice>of();
+            agent = conversation.babata() ? agents.textOnly(conversation.agentConnectorId(), planner.instructions(choices))
+                    : agents.resolve(conversation.agentConnectorId());
             var input = new AgentInput(id.toString(), text, history(owner, id));
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),
                     "conversation", UUID.randomUUID().toString(), Instant.now().plusSeconds(120), key);
             run = agent.start(input, context);
+            if (conversation.babata()) return planned(owner, id, turn, planner, choices, run);
         } catch (RuntimeException failure) {
             var failed = new RunEvent(turn.runId(), 1, "run.failed", "AGENT_UNAVAILABLE", null);
             finish(owner, id, turn, failed);
@@ -275,6 +317,39 @@ public class ConversationServiceImpl implements ConversationService {
                         boolean cancelled = signal == SignalType.CANCEL;
                         finish(owner, id, turn, new RunEvent(turn.runId(), 1,
                                 cancelled ? "run.cancelled" : "run.failed", cancelled ? "" : "STREAM_FAILED", null));
+                    }
+                });
+    }
+
+    private Flux<RunEvent> planned(Long owner, Long id, TurnReservation turn, BabataPlanner planner,
+                                   List<Choice> choices, RunHandle run) {
+        var identity = SecurityContextHolder.getContext().getAuthentication();
+        // 规划中的 JSON 不进入展示流；仅转发开始和最终结果，重新连续编号。
+        return JdkFlowAdapter.flowPublisherToFlux(run.events()).publishOn(Schedulers.boundedElastic())
+                .filter(e -> Set.of("run.started", "run.completed", "run.failed", "run.cancelled").contains(e.type()))
+                .map(e -> {
+                    if (e.type().equals("run.started")) return e;
+                    var reply = new PlannerReply(e.payload(), null);
+                    if (e.type().equals("run.completed")) {
+                        // 工作线程没有 Servlet 上下文，只在受限的解析和提案调用期间恢复身份。
+                        var previous = SecurityContextHolder.getContext();
+                        var local = SecurityContextHolder.createEmptyContext();
+                        local.setAuthentication(identity);
+                        try {
+                            SecurityContextHolder.setContext(local);
+                            reply = planner.resolve(id, turn.messageId(), e.payload(), choices);
+                        } finally {
+                            SecurityContextHolder.setContext(previous);
+                        }
+                    }
+                    var terminal = new RunEvent(turn.runId(), 2, e.type(), reply.text(), e.usage());
+                    if (!finish(owner, id, turn, terminal, reply.proposalId())) throw new ConversationConflict();
+                    return terminal;
+                }).doFinally(signal -> {
+                    if (signal == SignalType.CANCEL || signal == SignalType.ON_ERROR) {
+                        boolean cancel = signal == SignalType.CANCEL;
+                        finish(owner, id, turn, new RunEvent(turn.runId(), 2, cancel ? "run.cancelled" : "run.failed",
+                                cancel ? "" : "STREAM_FAILED", null));
                     }
                 });
     }

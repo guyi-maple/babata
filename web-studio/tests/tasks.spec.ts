@@ -266,3 +266,40 @@ test('受控重试保留历史，超时发布对账后只调用一次', async ({
   await expect(page.locator('.pageHead')).toContainText('已完成')
   expect((await api('runs/'+write.runId+'/audit')).calls).toBe(1)
 })
+
+test('Babata · 澄清、确认、刷新恢复和账户隔离', async ({ page, browser }) => {
+  const { api, ref } = await seed(page)
+  await api('conversations/babata/' + ref.split(/[:@]/)[1], {})
+  await page.reload()
+  await expect(page.getByText('直接提问，或委派一次文本任务。执行前可以核对提案。')).toBeVisible()
+  const send = async (text: string) => {
+    await page.getByLabel('消息', { exact: true }).fill(text)
+    await button(page, '发送消息').click()
+  }
+  await send('帮我整理摘要')
+  await expect(page.getByText('请提供需要整理的材料。')).toBeVisible()
+  await send('会议决定星期三完成联调')
+  const card = page.getByRole('article', { name: '任务提案' })
+  await expect(card).toContainText('会议决定星期三完成联调')
+  // 断开事件流，验证按任务历史补查后仍能获取最终成果。
+  await page.route('**/api/v1/runs/*/events', route => route.abort())
+  const recovery = page.waitForRequest(req => /api\/v1\/tasks\/\d+\/runs$/.test(req.url()))
+  await button(page, '确认执行').click()
+  await recovery
+  await page.unroute('**/api/v1/runs/*/events')
+  await expect(card).toContainText('已完成', { timeout: 25000 })
+  const task = await card.getByRole('button', { name: /^任务 / }).innerText()
+  await page.reload()
+  await expect(card).toContainText(task)
+  await expect(card.locator('.markdown')).toHaveCount(1)
+  await button(page, '查看运行与成果').click()
+  await expect(page.getByText('已完成').first()).toBeVisible()
+  const other = await browser.newPage()
+  try {
+    const visitor = await login(other, 'visitor')
+    expect(await visitor('conversations/babata')).toEqual({})
+    await expect(other.getByRole('article', { name: '任务提案' })).toHaveCount(0)
+  } finally {
+    await other.close()
+  }
+})

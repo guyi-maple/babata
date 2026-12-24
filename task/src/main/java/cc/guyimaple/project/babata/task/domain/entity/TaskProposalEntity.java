@@ -25,5 +25,7 @@ public class TaskProposalEntity extends SuperEntity {
     private Map<String, Object> content;
     private String digest;
     private Long taskId;
+    private Long runId;
+    private boolean rejected;
     private Instant submittedAt;
 }

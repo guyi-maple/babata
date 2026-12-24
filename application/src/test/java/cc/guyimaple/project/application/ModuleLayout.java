@@ -21,7 +21,7 @@ final class ModuleLayout implements SliceAssignment {
     static final Path ROOT = Files.isDirectory(Path.of("application")) ? Path.of(".") : Path.of("..");
     static final Set<String> BUSINESS = Set.of("task", "conversation");
     private static final Set<String> FEATURES = Set.of("agent", "api", "capability", "collector", "common",
-            "domain", "event", "model", "security");
+            "task-sdk-starter", "domain", "event", "model", "security");
     private final Map<String, String> owners = new HashMap<>();
 
     static List<Path> modules() throws Exception {

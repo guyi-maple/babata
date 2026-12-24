@@ -16,6 +16,7 @@ import {
   Square,
   Wrench,
 } from 'lucide-react'
+import { DelegationCard } from './DelegationCard'
 import { AgentMarkdown } from './AgentMarkdown'
 import {
   api,
@@ -73,13 +74,21 @@ export function ChatView({
   const stored = chats.data?.find((c) => c.id === conversation)
   const ready = agents.data?.filter((a) => a.available) ?? []
   const requested = initial.startsWith('new:') && !initial.startsWith('new:connector:') ? initial.slice(4) : ''
-  const connectorId = stored?.agentConnectorId || selected || (requested
+  const binding = useQuery({
+    queryKey: ['conversations/babata'],
+    queryFn: () => api<{ connectorId?: string }>('conversations/babata'),
+  })
+  const mainId = binding.data?.connectorId
+  const main = conversation ? stored?.babata : !!mainId && (!selected && !requested || selected === 'babata')
+  const connectorId = stored?.agentConnectorId || (main ? mainId : selected) || (requested
     ? ready.find(a => a.automatic && a.agentId === requested)?.id : ready[0]?.id)
   const agent = agents.data?.find((a) => a.id === connectorId)
   const unavailable = agent && !agent.enabled ? '连接器已停用'
     : agent?.toolId && !agent.available ? '设备或 ACP 工具不可用' : ''
   const versions = useList<Version>(agent?.agentId ? 'agents/' + agent.agentId + '/versions' : '')
   const version = versions.data?.find((v) => v.id === (stored?.agentVersionId || agent?.agentVersionId))
+  const modelMissing = version && !models.isPending && !models.data?.some(m =>
+    m.id === version.configuration.modelConnectorId && m.enabled)
   const path = 'conversations/' + conversation
   const messages = useList<Msg>(conversation ? path + '/messages' : '')
   const totals = useQuery({
@@ -110,7 +119,7 @@ export function ChatView({
   }
   async function send(reuse = false) {
     const body = reuse ? retry?.body : text.trim()
-    if (!body || active || !connectorId || !agent || unavailable || controller.current) return
+    if (!body || (main && modelMissing) || binding.isPending || active || !connectorId || !agent || unavailable || controller.current) return
     const key = reuse && retry ? retry.key : crypto.randomUUID()
     const abort = new AbortController()
     controller.current = abort
@@ -125,7 +134,7 @@ export function ChatView({
     try {
       if (!id) {
         const chat = await api<Chat>('conversations', {
-          body: { agentConnectorId: connectorId, title: Array.from(body).slice(0, 48).join('') },
+          body: { agentConnectorId: main ? undefined : connectorId, title: Array.from(body).slice(0, 48).join('') },
           signal: abort.signal,
         })
         id = chat.id
@@ -162,10 +171,10 @@ export function ChatView({
       setRunId('')
     }
   }
-  const failed = [agents, models, chats, ...(conversation ? [messages, totals] : [])].find((q) => q.isError)
+  const failed = [binding, agents, models, chats, ...(conversation ? [messages, totals] : [])].find((q) => q.isError)
   if (failed) return <Fail query={failed} />
   if (
-    agents.isPending ||
+    binding.isPending || agents.isPending ||
     models.isPending ||
     chats.isPending ||
     (!active && conversation && messages.isPending)
@@ -183,16 +192,24 @@ export function ChatView({
           <div className="row">
             <Bot size={19} />
             {conversation ? (
-              <strong>{agent?.name}</strong>
+              <strong>{main ? 'Babata' : agent?.name}</strong>
             ) : (
               <Select
                 aria-label="对话助手"
                 variant="borderless"
-                value={connectorId}
+                value={main ? 'babata' : connectorId}
                 onChange={select}
                 disabled={active}
-                options={ready.map((a) => ({ value: a.id, label: a.name }))}
+                options={[...(mainId ? [{ value: 'babata', label: 'Babata' }] : []),
+                  ...ready.map((a) => ({ value: a.id, label: a.name }))]}
               />
+            )}
+            {!conversation && !main && agent?.implementation === 'builtin' && (
+              <Button disabled={active || !!busy} size="small" onClick={() => run('bind', async () => {
+                await api('conversations/babata/' + connectorId, { body: {} })
+                await binding.refetch()
+                select('babata')
+              })}>设为 Babata</Button>
             )}
             {version && <span className="version">V{version.versionNo}</span>}
           </div>
@@ -256,7 +273,10 @@ export function ChatView({
               </>
             ) : (
               <>
-                <p>选择一个灵感，或直接输入你的问题。</p>
+                <p>{main ? unavailable || '直接提问，或委派一次文本任务。执行前可以核对提案。'
+                  : '选择已发布的内置助手并设为 Babata，即可通过对话委派任务。'}</p>
+                {main && modelMissing && <Button onClick={() => go('models')}>模型已停用，检查模型连接器</Button>}
+                {main && unavailable && <Button onClick={() => go('agent-connectors')}>检查连接器授权</Button>}
                 <div className="starters">
                   {starters.map(([Icon, label, example]) => (
                     <button key={label} onClick={() => setText(example)}>
@@ -273,7 +293,10 @@ export function ChatView({
           <div className="thread">
             {history.map((m, i) =>
               active && m.runId === runId ? null : m.role === 'ASSISTANT' ? (
-                <Reply key={m.id} text={m.body} />
+                <div key={m.id}>
+                  <Reply text={m.body} />
+                  {m.proposalId && <DelegationCard id={m.proposalId} go={go} />}
+                </div>
               ) : (
                 <div className="userTurn" key={m.id}>
                   <div className="bubble">{m.body}</div>
@@ -366,7 +389,7 @@ export function ChatView({
                   shape="circle"
                   aria-label="发送消息"
                   icon={<ArrowUp size={21} />}
-                  disabled={!hasAgent || !connectorId || !agent || !!unavailable || !text.trim()}
+                  disabled={!!(main && modelMissing) || !hasAgent || !connectorId || !agent || !!unavailable || !text.trim()}
                   onClick={() => send()}
                 />
               )}

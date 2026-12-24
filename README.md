@@ -14,6 +14,7 @@
 | --- | --- |
 | `task` | 任务、编排和设备执行。设备回执、图节点推进与任务检查点共用事务和锁顺序，保留各自的 Java 子包 |
 | `conversation` | 会话、轮次和消息。通过智能体注册服务校验并固定发布版本 |
+| `task-sdk-starter` | 提案、决定及任务卡契约。组合应用使用本地服务，独立会话进程使用 HTTP 客户端 |
 | `agent`、`model`、`capability`、`security` | 两个业务模块共用的智能体运行、模型、工具与鉴权能力，各自管理接口、实体和仓库 |
 | `api`、`common`、`domain` | HTTP 通用处理、持久化基础设施与迁移、共享领域类型 |
 | `application` | 组合启动，保留现有 Web 工作台和 CLI 入口 |
@@ -127,9 +128,27 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 - 会话和手动任务使用 `agentConnectorId`，工作流和团队使用 `agent-connector:401@1`。旧版 `agentId` 与 `agent:101@202` 仍可使用。旧版手动任务在每次触发时选择当前发布版本。
 - 本地 ACP 需要服务进程接入设备网关。建议使用一体化应用，独立会话服务无法直接调用其他进程中的设备连接。本地工具没有可核验的模型 Token 用量，不能配置 Token 预算。
 
-## B1 提案与能力检索
+## B1 通过 Babata 委派一次文本任务
 
-以下为任务服务及组合应用提供的已登录只读接口，路径包含 `/api/v1`。本阶段只保存提案和回执、检索候选。自然语言自动建任务及 SDK 接入见 [B1-03、B1-04](tasks.md#b1)。
+1. 在模型连接器配置可用模型，发布至少一个内置 Agent。填写能说明其用途的名称与简介，例如“会议摘要助手”。
+2. 进入新对话，选择内置版本，点击「设为 Babata」。该账户之后的新对话默认进入 Babata，仍可从下拉框显式选择其他助手。配置只影响新会话。
+3. 发送“请让摘要助手整理会议纪要”，补充原文，核对提案中的助手和完整输入。点击「确认执行」创建一个任务与首轮运行，也可以拒绝。B1 仅委派内置文本任务，规划和执行都不挂载设备、外部工具或 ACP。
+4. 在原对话查看结果，或进入「查看运行与成果」。刷新后按登录主体恢复当前会话。询问“最近委派的任务进度如何”可查询最近十个委派的首轮状态。
+
+独立部署时，给两端配置相同的 `babata.task-sdk.secret`，会话服务配置 `babata.task-sdk.url` 指向任务服务根地址，例如 `http://127.0.0.1:8081`。跨主机使用 HTTPS。SDK 转发当前用户 JWT，预检另验服务凭据，缺少服务凭据时禁用远程提案写入。网关将 `/api/v1/conversations/**` 路由给会话服务，将 `/api/v1/delegations/**`、数字运行号和任务接口路由给任务服务。组合应用无需配置服务密钥。
+
+|已登录接口|行为|
+|---|---|
+|GET /api/v1/conversations/babata|读取当前账户的默认连接器|
+|POST /api/v1/conversations/babata/{connectorId}|绑定可用内置版本|
+|POST /api/v1/conversations|省略 Agent 引用时使用 Babata，尚未配置时返回 409|
+|GET /api/v1/delegations/{id}|使用助手消息中的 proposalId 读取任务卡|
+|POST /api/v1/delegations/{id}/decision|提交卡片的 revision、digest 和布尔值 approved。相同决定重放返回原回执，冲突返回 409|
+|GET /api/v1/delegations/recent|只读查询本账户近期委派|
+
+真实模型验收使用隔离数据库和合成会议数据。设置 BABATA_MODEL_URL、BABATA_MODEL_NAME、BABATA_MODEL_KEY 环境变量，或在根目录 `.env` 中按行提供同名配置，环境变量优先。执行 `python3 scripts/verify-b1-live.py` 会向配置的模型发起真实请求，可能计费。普通构建不读取该文件。
+
+### 提案与能力检索
 
 |请求|行为|
 |---|---|
@@ -143,7 +162,7 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 运行专项回归（JDK 21 和 Docker）：
 
 ```bash
-mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
+mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ## 持久任务与运行控制

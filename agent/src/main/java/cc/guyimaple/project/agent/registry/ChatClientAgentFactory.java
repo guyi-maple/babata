@@ -36,10 +36,17 @@ public final class ChatClientAgentFactory implements AgentFactory {
     /** 解析模型与工具回调后构建绑定版本的聊天句柄。 */
     @Override
     public ChatAgentHandle build(ResolvedAgentDefinition definition) {
+        return build(definition, tools.get());
+    }
+
+    /** 仅启用模型文本输入输出，禁止委派流程继承设备和外部工具。 */
+    public ChatAgentHandle textOnly(ResolvedAgentDefinition definition) {
+        return build(definition, List.of());
+    }
+
+    private ChatAgentHandle build(ResolvedAgentDefinition definition, List<ToolCallback> callbacks) {
         if (!supports(definition.kind())) throw new IllegalArgumentException("Unsupported agent kind");
         var client = ChatClient.builder(models.apply(definition.modelRevisionId()));
-        // 所有版本从当前账户动态获取工具，不读取历史工具选择。
-        var callbacks = tools.get();
         if (!callbacks.isEmpty()) client.defaultTools(callbacks.toArray());
         var builder = ChatClientAgent.builder(client.build()).promptInput();
         var store = checkpoints.get();

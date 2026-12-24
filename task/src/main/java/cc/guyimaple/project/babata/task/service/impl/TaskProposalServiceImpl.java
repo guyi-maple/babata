@@ -57,7 +57,7 @@ public class TaskProposalServiceImpl implements TaskProposalService {
     @Override
     public TaskProposal revise(long id, long revision, ProposalContent content) {
         var row = locked(id, revision);
-        if (row.getTaskId() != null) throw new TaskConflict();
+        if (row.isRejected() || row.getTaskId() != null) throw new TaskConflict();
         replace(row, content);
         return view(row);
     }
@@ -74,7 +74,7 @@ public class TaskProposalServiceImpl implements TaskProposalService {
     @Transactional(propagation = Propagation.MANDATORY)
     public TaskProposal recordSubmission(long id, long revision, String digest, long taskId) {
         var row = locked(id, revision);
-        if (!row.getDigest().equals(digest) || !view(row).content().missing().isEmpty()) throw new TaskConflict();
+        if (row.isRejected() || !row.getDigest().equals(digest) || !view(row).content().missing().isEmpty()) throw new TaskConflict();
         if (row.getTaskId() != null) {
             if (row.getTaskId() != taskId) throw new TaskConflict();
             return view(row);

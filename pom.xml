@@ -9,6 +9,7 @@
     <packaging>pom</packaging>
     <modules>
         <module>domain</module>
+        <module>task-sdk-starter</module>
         <module>task</module>
         <module>event</module>
         <module>security</module>

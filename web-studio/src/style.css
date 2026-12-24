@@ -854,3 +854,18 @@ summary {
   margin: 12px 14px;
   font-size: 13px;
 }
+
+.delegation {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 24px 36px;
+  padding: 16px;
+  border: 1px solid #d7e3f4;
+  border-radius: 14px;
+  background: #f7faff;
+  overflow-wrap: anywhere;
+}
+.delegation small { color: #52657c; }
+.delegation summary { cursor: pointer; }
+.delegation pre { white-space: pre-wrap; max-height: 240px; overflow: auto; }
+.delegation .row { flex-wrap: wrap; }

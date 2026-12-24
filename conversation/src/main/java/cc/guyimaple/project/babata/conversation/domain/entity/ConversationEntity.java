@@ -22,6 +22,7 @@ public class ConversationEntity extends SuperEntity {
     private Long agentVersionId;
 
     private String title;
+    private boolean babata;
 
     private long version;
 }

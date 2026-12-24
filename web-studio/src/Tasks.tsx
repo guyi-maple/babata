@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, CalendarClock, ChevronRight, CircleCheck, ListChecks, Play, Plus, ShieldCheck } from 'lucide-react'
-import { api, auth, cache, refresh, request, useList, type AgentConnector } from './api'
+import { api, cache, refresh, request, useList, type AgentConnector } from './api'
 import { CopyText, Fail, Header, time, useAction } from './ui'
-import { labels, terminal, readUpdates } from './taskState'
+import { useUpdates } from './useUpdates'
+import { labels, terminal } from './taskState'
 import type { Go } from './Workspace'
 import './tasks.css'
 
@@ -173,35 +174,6 @@ function TaskView({ id, go }: { id: string; go: Go }) {
           <span>{h.usedTokens} Token</span><State value={h.state}/><ChevronRight size={16}/>
         </button>)}</div>}
   </>
-}
-
-function useUpdates(id: string, done: boolean) {
-  const [offline, setOffline] = useState(false)
-  useEffect(() => {
-    if (done) return
-    const controller = new AbortController()
-    const signal = controller.signal
-    const cursor = 'studio-event:' + auth.subject + ':' + id
-    let timer: number
-    async function connect() {
-      try {
-        const last = Number(sessionStorage.getItem(cursor) || '0')
-        const res = await request('runs/' + id + '/events', { stream: true, signal, after: String(last) })
-        if (!res.body) throw Error()
-        setOffline(false)
-        await readUpdates(res.body, last, e => {
-          sessionStorage.setItem(cursor, String(e.sequence))
-          void cache.invalidateQueries({ queryKey: ['run', id] })
-        })
-      } catch {
-        if (!signal.aborted) setOffline(true)
-      }
-      if (!signal.aborted) timer = window.setTimeout(connect, 1800)
-    }
-    void connect()
-    return () => { controller.abort(); clearTimeout(timer) }
-  }, [id, done])
-  return offline && !done
 }
 
 function RunView({ id, go }: { id: string; go: Go }) {

@@ -10,6 +10,6 @@ public record Conversation(
         @JsonFormat(shape = JsonFormat.Shape.STRING) Long agentConnectorId,
         @JsonFormat(shape = JsonFormat.Shape.STRING) Long agentId,
         @JsonFormat(shape = JsonFormat.Shape.STRING) Long agentVersionId,
-        String title,
+        String title, boolean babata,
         Instant createdAt,
         Instant updatedAt) {}

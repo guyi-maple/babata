@@ -20,6 +20,7 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
     private final AgentVersionRepository versions;
     private final AgentRegistry registry;
     private final RunService runtime;
+    private final cc.guyimaple.project.agent.registry.ChatClientAgentFactory factory;
     private final ObjectProvider<DeviceConnector> devices;
     private final OwnerContext owners;
 
@@ -123,6 +124,22 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
             return gateway.bind(row.getOwnerId(), row.getDeviceConnectorId(), row.getToolId());
         }
         var handle = runtime.resolve(new AgentVersionRef(row.getOwnerId(), row.getAgentId(), row.getAgentVersionId()));
+        return adapt(handle);
+    }
+
+    /** 只解析已启用的本账户内置连接器，禁止 ACP 及动态设备工具进入文本任务。 */
+    @Override
+    public AgentConnector textOnly(Long id, String planningInstructions) {
+        var target = select(id);
+        if (target.agentVersionId() == null) throw new NoSuchElementException();
+        var snapshot = registry.version(target.agentId(), target.agentVersionId());
+        var ref = new AgentVersionRef(owners.currentId(), target.agentId(), target.agentVersionId());
+        var instructions = planningInstructions == null ? snapshot.configuration().instructions() : planningInstructions;
+        return adapt(factory.textOnly(new ResolvedAgentDefinition(ref, snapshot.kind(),
+                snapshot.modelRevisionId(), instructions, List.of())));
+    }
+
+    private AgentConnector adapt(AgentHandle handle) {
         return new AgentConnector() {
             /** 向内置运行时提交已固定的发布版本。 */
             public RunHandle start(AgentInput input, RunContext context) {

@@ -48,11 +48,11 @@ export default function Workspace() {
   const routeKey = 'studio-route:' + auth.subject
   const [saved, target] = (sessionStorage.getItem(routeKey) || '').split('/')
   const [page, setPage] = useState<Page>(saved === 'devices' || saved === 'tasks' || saved === 'approvals' ? saved : 'chat')
-  const [id, setId] = useState(/^(task|run)-[1-9][0-9]*$/.test(target) ? target : '')
+  const [id, setId] = useState(saved === 'chat' && /^[1-9][0-9]*$/.test(target) ? target : /^(task|run)-[1-9][0-9]*$/.test(target) ? target : '')
   const [drawer, open] = useState(false)
   const [seq, setSeq] = useState(0)
   const go: Go = (next, key = '') => {
-    if (next === 'devices' || next === 'tasks' || next === 'approvals') sessionStorage.setItem(routeKey, next + '/' + key)
+    if ((next === 'chat' && /^[1-9][0-9]*$/.test(key)) || next === 'devices' || next === 'tasks' || next === 'approvals') sessionStorage.setItem(routeKey, next + '/' + key)
     else sessionStorage.removeItem(routeKey)
     setPage(next)
     setId(key)
@@ -168,7 +168,10 @@ export default function Workspace() {
           ) : me.isError ? (
             <Fail query={me} />
           ) : page === 'chat' ? (
-            <ChatView key={seq} initial={id} go={go} onCreate={setId} />
+            <ChatView key={seq} initial={id} go={go} onCreate={key => {
+              setId(key)
+              sessionStorage.setItem(routeKey, 'chat/' + key)
+            }} />
           ) : (
             <div className="scroll">
               <div className="content" key={seq}>

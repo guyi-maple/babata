@@ -13,6 +13,6 @@ public record ConversationMessage(
         long sequence,
         String role,
         String body,
-        String status,
+        String status, String proposalId,
         TokenUsage usage,
         Instant createdAt) {}

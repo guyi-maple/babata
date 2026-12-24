@@ -52,3 +52,6 @@ deploy/flowgram/node_modules/
 
 # 本地 Spring 配置含模型凭据加密主密钥
 /config/application.properties
+
+# Local model credentials
+/.env

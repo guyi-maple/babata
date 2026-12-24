@@ -27,6 +27,15 @@ import reactor.core.publisher.Flux;
 public class ConversationController {
     private final ConversationService service;
 
+    /** 查询当前账户配置的 Babata 版本。 */
+    @GetMapping("/babata")
+    public Map<String, String> binding() { return service.binding(); }
+
+    /** 指定新建主助手会话使用的内置连接器。 */
+    @PostMapping("/babata/{connectorId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void bind(@PathVariable("connectorId") long connectorId) { service.bind(connectorId); }
+
     /** 按请求绑定智能体版本并返回新会话。 */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

@@ -28,6 +28,8 @@ public class CapabilitySearchImpl implements CapabilitySearch {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final JsonNode TEXT = JSON.readTree("{\"type\":\"string\"}");
     private static final JsonNode OBJECT = JSON.readTree("{\"type\":\"object\"}");
+    @org.springframework.beans.factory.annotation.Value("${babata.models.allowed-base-urls}")
+    private Set<String> allowed;
     private final OwnerContext owners;
     private final AgentConnectorRepository agents;
     private final AgentDefinitionRepository definitions;
@@ -83,7 +85,7 @@ public class CapabilitySearchImpl implements CapabilitySearch {
         modelMap.values().forEach(m -> revisionIds.add(m.getRevisionId()));
         published.values().forEach(v -> revisionIds.add(v.getModelRevisionId()));
         var ready = revisionIds.isEmpty() ? Map.<Long, Long>of() : revisions.findAllById(revisionIds).stream()
-                .filter(r -> r.getOwnerId() == owner && r.getApiKeyCiphertext() != null)
+                .filter(r -> r.getOwnerId() == owner && r.getApiKeyCiphertext() != null && allowed.contains(r.getBaseUrl()))
                 .collect(Collectors.toMap(ModelRevisionEntity::getId, ModelRevisionEntity::getConnectorId));
         for (var m : modelMap.values()) {
             var status = modelStatus(m, ready, m.getRevisionId());

@@ -26,8 +26,11 @@ public class ConversationConfiguration {
     @Bean
     ConversationService conversations(ConversationRepository conversations, ConversationTurnRepository turns,
                                       MessageRepository messages, AgentConnectorService agents, TransactionTemplate tx,
-                                      OwnerContext owners) {
+                                      OwnerContext owners,
+                                      cc.guyimaple.project.babata.conversation.domain.repository.AssistantBindingRepository bindings,
+                                      cc.guyimaple.project.babata.security.domain.repository.AccountRepository accounts,
+                                      cc.guyimaple.project.babata.tasksdk.service.TaskClient tasks) {
         return new ConversationServiceImpl(conversations, turns, messages, agents,
-                tx, owners::currentId);
+                tx, owners::currentId, bindings, accounts, tasks);
     }
 }
