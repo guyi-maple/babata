@@ -84,4 +84,14 @@ public class ConversationController {
                                                   @RequestBody SendMessage input) {
         return RunStream.encode(service.send(id, key, input));
     }
+
+    /** 客户端只能选择同意或拒绝，目标、参数和版本从原轮次取得。 */
+    @PostMapping("/{id}/runs/{run}/decision")
+    public RunEventResponse decide(@PathVariable("id") Long id, @PathVariable("run") java.util.UUID run,
+                                   @RequestBody tools.jackson.databind.JsonNode body) {
+        if (!body.propertyNames().equals(java.util.Set.of("callId", "approved"))
+                || !body.path("callId").isString() || !body.path("approved").isBoolean())
+            throw new IllegalArgumentException();
+        return RunEventResponse.from(service.decide(id, run, body.get("callId").asString(), body.get("approved").asBoolean()));
+    }
 }

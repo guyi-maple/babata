@@ -262,7 +262,8 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             // 本地持久任务的回执与运行同事务落库。
             switch (c.kind()) {
                 case "AGENT","LOCAL_ACP","TEAM","WORKFLOW" -> {
-                    row.setRunId(startRun(row,c,input));
+                    // 这里只处理经网关确认的后台运行。即时助手由 AgentTools 在原会话内完成。
+                    row.setRunId(startBackgroundRun(row,c,input));
                     row.setStatus("ACCEPTED");
                     return null;
                 }
@@ -277,7 +278,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         return exchange(dispatch,true,false);
     }
 
-    private long startRun(GatewayCallEntity row, CapabilityCandidate c, JsonNode input) {
+    private long startBackgroundRun(GatewayCallEntity row, CapabilityCandidate c, JsonNode input) {
         var parts = c.ref().split("[:@]");
         long id = Long.parseLong(parts[1]);
         var key = operation(row).operationKey();
@@ -293,11 +294,11 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         var policy = records.findByOwnerIdAndId(row.getOwnerId(),task).orElseThrow().getPolicySnapshot();
         policy.put("gatewayCall",row.getId().toString());
         if ("AGENT".equals(c.kind())) policy.put("textOnly",true);
-        else {
+        else if ("LOCAL_ACP".equals(c.kind())) {
             policy.put("acpDevice",c.deviceId());
             policy.put("acpVersion",c.deviceVersion());
             policy.put("acpTrigger","MANUAL:"+key);
-        }
+        } else throw new TaskConflict();
         return tasks.start(task,key,input.asString());
     }
 

@@ -6,6 +6,10 @@ import cc.guyimaple.project.babata.agent.domain.enums.AgentKind;
 import cc.guyimaple.project.babata.agent.domain.ResolvedAgentDefinition;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
+import org.springframework.ai.agent.ExecutionContextPropagation;
+import org.springframework.ai.agent.graph.ModelGraphAgent;
+import org.springframework.ai.agent.graph.builtins.AgentNodes;
+import org.springframework.ai.graph.Graph;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.checkpoint.CheckpointStore;
 import java.util.function.Supplier;
@@ -48,13 +52,31 @@ public final class ChatClientAgentFactory implements AgentFactory {
     }
 
     private ChatAgentHandle build(ResolvedAgentDefinition definition, List<ToolCallback> callbacks) {
+        return build(definition, callbacks, false);
+    }
+
+    /** 已持久化的图步骤独立装配模型与工具，仅由外层图保存检查点。 */
+    public ChatAgentHandle graphStep(ResolvedAgentDefinition definition, boolean restricted) {
+        return build(definition, restricted ? List.of() : tools.apply(definition), true);
+    }
+
+    private ChatAgentHandle build(ResolvedAgentDefinition definition, List<ToolCallback> callbacks, boolean graphStep) {
         if (!supports(definition.kind())) throw new IllegalArgumentException("Unsupported agent kind");
-        var client = ChatClient.builder(models.apply(definition.modelRevisionId()));
+        var model = models.apply(definition.modelRevisionId());
+        var client = ChatClient.builder(model);
         if (!callbacks.isEmpty()) client.defaultTools(callbacks.toArray());
         var builder = ChatClientAgent.builder(client.build()).promptInput();
         var store = checkpoints.get();
+        if (graphStep) {
+            var child = AgentNodes.subAgent("assistant", builder.build(), ExecutionContextPropagation.ISOLATED);
+            var graph = ModelGraphAgent.builder(Graph.sequence(child).build(), model);
+            if (store != null) graph.enable(new CheckpointFeature(store));
+            return new ChatAgentHandle(definition.version(), definition.instructions(), graph.build(), null);
+        }
+        var interactive = store == null && callbacks.stream()
+                .anyMatch(tool -> InteractiveCheckpoint.requiresDecision(tool.getToolDefinition().name())) ? new InteractiveCheckpoint() : null;
+        if (interactive != null) builder.interceptor(interactive).enable(new CheckpointFeature(interactive));
         if (store != null) builder.enable(new CheckpointFeature(store));
-        var agent = builder.build();
-        return new ChatAgentHandle(definition.version(), definition.instructions(), agent);
+        return new ChatAgentHandle(definition.version(), definition.instructions(), builder.build(), interactive);
     }
 }

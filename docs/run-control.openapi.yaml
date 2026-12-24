@@ -7,6 +7,27 @@ servers:
 security:
   - bearer: []
 paths:
+  /conversations/{id}/runs/{run}/decision:
+    post:
+      summary: 提交当前会话原始调用的决定并读取恢复结果
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: run, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [callId, approved]
+              properties:
+                callId: {type: string, description: 当前审批卡的不可变调用编号}
+                approved: {type: boolean}
+      responses:
+        '200': {description: 返回终态或下一张 run.interrupted 审批卡}
+        '404': {description: 当前账户没有此会话或运行}
+        '409': {description: 调用不匹配或授权已变更}
   /task-proposals/{id}:
     get:
       summary: 读取当前账户的提案原文、约束、待补项和提交回执

@@ -27,7 +27,7 @@ public interface AgentConnectorService {
     AgentConnector babata(Long revision, String instructions, org.springframework.ai.tool.ToolCallback taskTool);
 
     /** 使用运行时模型执行已发布的内部助手，受限任务禁用工具。 */
-    AgentConnector internal(Long id, Long revision, boolean restricted);
+    AgentConnector internal(Long id, Long revision, boolean restricted, boolean graphStep);
 
     /** 向当前账户的设备或内置运行转发取消请求。 */
     void cancel(java.util.UUID id);

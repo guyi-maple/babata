@@ -42,8 +42,8 @@ public class DeviceTools {
     private final Map<Long, DeviceCall> pending = new ConcurrentHashMap<>();
 
     static DeviceOperation operation(DeviceCapabilityEntity row) {
-        return row.getReadDescription() == null ? OPERATIONS.get(row.getScope())
-                : new DeviceOperation(row.getReadDescription(), List.of());
+        return row.getContract() == null ? OPERATIONS.get(row.getScope())
+                : DeviceOperation.declared(row.getContract());
     }
 
     /** 批量匹配在线设备与当前声明，按设备编号拆分同名操作。 */
@@ -61,15 +61,16 @@ public class DeviceTools {
             var instance = instances.get(row.getDeviceId());
             if (d == null || instance == null || !instance.isEnabled()) continue;
             // 主助手暂不直连有副作用的设备回调，避免绕开网关审批。
-            if ((event.babata() || !event.ancestors().isEmpty()) && row.getReadDescription() == null) continue;
+            var op = operation(row);
+            if ((event.babata() || !event.ancestors().isEmpty() || row.getContract() != null)
+                    && (op == null || !op.readOnly())) continue;
             if (!event.allows("device:" + d.getId() + ":" + row.getScope())) continue;
             var binding = new DeviceBinding(event.owner(), d.getId(), instance.getVersion(), d.getSessionId(), row.getScope(), row.getGeneration(), event.active());
             // 自定义能力仅上报标识，以注册记录编号避免工具名超长或归一化冲突。
-            var op = operation(row);
-            var suffix = op == null || row.getReadDescription() != null ? "custom_" + row.getId() : row.getScope().replace('.', '_').replace('@', '_');
+            var suffix = op == null || row.getContract() != null ? "custom_" + row.getId() : row.getScope().replace('.', '_').replace('@', '_');
             var definition = ToolDefinition.builder().name("device_" + d.getId() + "_" + suffix)
                     .description("设备 " + d.getId() + " " + (op == null ? row.getScope() : op.description()))
-                    .inputSchema(op == null ? "{\"type\":\"object\"}" : op.schema()).build();
+                    .inputSchema(op == null ? "{\"type\":\"object\"}" : op.input().toString()).build();
             event.callbacks().add(new ToolCallback() {
                 /** 返回绑定到指定设备的工具定义。 */
                 public ToolDefinition getToolDefinition() { return definition; }
@@ -99,16 +100,20 @@ public class DeviceTools {
 
     private String invoke(DeviceBinding binding, DeviceOperation op, String raw) {
         var input = JSON.readTree(raw);
-        if (!input.isObject() || op != null && (input.size() != op.fields().size() || op.fields().stream().anyMatch(f ->
-                !input.path(f).isString() || input.get(f).asString().length() > 2048)))
-            throw new IllegalArgumentException();
+        if (!input.isObject()) throw new IllegalArgumentException();
+        if (op != null) op.check(input, false);
         if (!access.current(binding) || !binding.active().getAsBoolean() || Thread.currentThread().isInterrupted()) throw new TaskConflict();
         var call = new DeviceCall(binding, UUID.randomUUID().toString(), clock.instant().plusSeconds(30), input,
                 new CompletableFuture<>(), new java.util.concurrent.atomic.AtomicBoolean());
         if (pending.putIfAbsent(binding.device(), call) != null) return "{\"status\":\"BUSY\"}";
         try {
             // 等待期间不持有设备行锁，网关按当前声明投递。
-            return call.response().get(30, TimeUnit.SECONDS);
+            var response = call.response().get(30, TimeUnit.SECONDS);
+            if (op != null && binding.scope().matches("(cli|http|mcp)[.].+")) {
+                var reply = JSON.readTree(response);
+                if ("SUCCEEDED".equals(reply.path("status").asString(""))) op.check(reply.path("output"), true);
+            }
+            return response;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new TaskConflict();

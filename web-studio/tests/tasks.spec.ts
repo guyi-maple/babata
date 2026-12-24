@@ -267,7 +267,7 @@ test('Babata · 澄清、确认、刷新恢复和账户隔离', async ({ page, b
   await page.reload()
   await button(page, '任务中心').click()
   await button(page, '对话创建任务').click()
-  await expect(page.getByText('告诉我你想完成什么，我会生成任务提案，等你确认后执行。也可以按编号查询已有任务。')).toBeVisible()
+  await expect(page.getByText('可以直接查询设备、调用工具或委派助手分析。定时和后台任务会先生成提案，等你确认。')).toBeVisible()
   const send = async (text: string) => {
     await page.getByLabel('消息', { exact: true }).fill(text)
     await button(page, '发送消息').click()

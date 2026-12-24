@@ -15,4 +15,4 @@ public record ConversationMessage(
         String body,
         String status, String proposalId,
         TokenUsage usage,
-        Instant createdAt) {}
+        Instant createdAt, tools.jackson.databind.JsonNode approval) {}

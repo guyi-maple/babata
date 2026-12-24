@@ -123,7 +123,7 @@ public class ResourceInvocationsImpl implements ResourceInvocations {
             var receipt = gateway.prepare(operation, body);
             return candidate.requiresApproval() ? null : receipt;
         });
-        // 网关先提交扣额与投递状态，网络调用不持有账户锁。
+        // 网关先提交授权检查和投递状态，网络调用不持有账户锁。
         if (prepared != null) {
             var decision = JSON.createObjectNode().put("approved", true).put("digest", (String) prepared.get("digest"));
             return response(id, gateway.decide(Long.parseLong((String) prepared.get("id")), decision));

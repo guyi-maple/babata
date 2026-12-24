@@ -107,7 +107,7 @@ final class AgentStepExecutor implements StepExecutor {
                 || run.getVersionSnapshot().get("policy") instanceof Map<?, ?> policy && Boolean.TRUE.equals(policy.get("textOnly"));
         var external = Boolean.TRUE.equals(model.get("localAcp"));
         var agent = external ? instances.external(connectorId)
-                : instances.internal(connectorId, Long.valueOf((String) model.get("modelRevisionId")), restricted);
+                : instances.internal(connectorId, Long.valueOf((String) model.get("modelRevisionId")), restricted, run.getGraphReady() != null);
         // 网关绑定连接代次后再核对确认时的版本，拒绝停用后重新启用的旧委派。
         if (snapshot.get("policy") instanceof Map<?,?> policy && policy.get("acpDevice") instanceof String device) {
             devices.findByOwnerIdAndDeviceId(a.ownerId(), Long.valueOf(device))

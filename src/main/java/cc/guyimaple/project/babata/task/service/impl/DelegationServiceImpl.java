@@ -551,4 +551,17 @@ public class DelegationServiceImpl implements DelegationService {
     public tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request, java.util.function.Predicate<String> allowed) {
         return resourceInvocations.tool(request, allowed);
     }
+
+    /** 摘要由网关提供，实际投递前仍检查原始绑定和发布修订。 */
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public tools.jackson.databind.JsonNode decideResource(long callId, boolean approved) {
+        var call = gateway.inspect(callId, false);
+        var decision = JSON.createObjectNode().put("approved", approved).put("digest", (String) call.get("digest"));
+        var result = gateway.decide(callId, decision);
+        var receipt = JSON.createObjectNode().put("id", Long.toString(callId));
+        for (String key : List.of("status", "output", "errorCode"))
+            if (result.get(key) != null) receipt.set(key, JSON.valueToTree(result.get(key)));
+        return receipt;
+    }
 }

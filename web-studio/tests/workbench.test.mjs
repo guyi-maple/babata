@@ -61,7 +61,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   const calls = [],
     writes = [],
     cursors = []
-  let taskReads = 0
+  let taskReads = 0, decided = false
   const injected = '<img src=x onerror="window.pwned=true">'
   const expires = (ms) => new Date(Date.now() + ms).toISOString()
   const approval = {
@@ -98,8 +98,17 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     ])
     if (path === 'conversations')
       return json([{ id: '8', title: '管理已有任务', babata: true, agentConnectorId: null }])
+    if (path === 'conversations/8/runs/test/decision') {
+      assert.deepEqual(body, { callId: '56', approved: true })
+      decided = true
+      return json({ type: 'run.completed', payload: '操作已确认' })
+    }
     if (path === 'conversations/8/messages')
-      return json([{ id: '11', role: 'ASSISTANT', body: '请核对', proposalId: '15' }])
+      return json([{ id: '11', role: 'ASSISTANT', body: '请核对', proposalId: '15' },
+        decided ? { id:'13', role:'ASSISTANT', body:'操作已确认' }
+        : { id:'12', role:'USER', runId:'test', body:'提交订单', status:'WAITING_USER',
+          approval:{callId:'56',resourceId:'21',resourceName:'办公电脑',capability:'mcp.submit@1',
+            effect:'SIDE_EFFECT',risk:'HIGH',input:{region:'east'},publicationRevision:2} }])
     if (path === 'delegations/15')
       return json({
         state: 'PENDING',
@@ -225,6 +234,11 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   await page.locator('.ant-modal-close').click()
   await button('管理已有任务').click()
   await expect(page.getByText('原要求 A → 新要求 B')).toBeVisible()
+  const card = page.getByRole('region', {name:'待确认操作'})
+  await expect(card).toContainText('办公电脑')
+  await expect(card).toContainText('east')
+  await card.getByRole('button', {name:'确认执行'}).click()
+  await expect(page.getByText('操作已确认')).toBeVisible()
   await expect(button('确认执行')).toBeDisabled()
   await button('查看原任务 #12').click()
   await expect(page.getByText('来源运行 44 · 步骤 7')).toBeVisible()
@@ -288,6 +302,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   await expect(page.getByText('{unknown-format')).toHaveCount(0)
   assert.deepEqual(writes, [
     'conversations/model/21',
+    'conversations/8/runs/test/decision',
     'capabilities/calls',
     'capabilities/calls/1/decision',
     'capabilities/calls',

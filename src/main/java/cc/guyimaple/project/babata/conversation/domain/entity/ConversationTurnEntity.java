@@ -28,6 +28,9 @@ public class ConversationTurnEntity extends SuperEntity {
     private String status;
 
     private String errorCode;
+    private Long modelRevision;
+    private String approval;
+    private String agentSnapshot;
 
     private long terminalSequence = 1;
 

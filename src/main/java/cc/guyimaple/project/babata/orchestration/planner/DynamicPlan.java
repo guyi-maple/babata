@@ -6,7 +6,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.*;
 import static cc.guyimaple.project.babata.orchestration.planner.PlanCompiler.*;
 
-/** 只根据冻结的授权目录与已完成输出重建 DAG，模型无法指定执行器配置。 */
+/** 将评估结果编译为冻结的计划定义。此处只校验引用、复用回执，节点执行和分支选择交给框架图。 */
 public final class DynamicPlan {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private DynamicPlan() {}

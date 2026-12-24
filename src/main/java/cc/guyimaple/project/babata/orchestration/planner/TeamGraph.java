@@ -4,7 +4,7 @@ import cc.guyimaple.project.babata.orchestration.domain.entity.PlanVersionEntity
 import java.util.*;
 import static cc.guyimaple.project.babata.orchestration.planner.PlanCompiler.*;
 
-/** 将受限团队递归展开到同一运行，保留各层入口和汇合点。 */
+/** 只展开团队定义和授权边界，入口及汇合点交给统一的框架图执行。 */
 public final class TeamGraph {
     private TeamGraph() {}
 

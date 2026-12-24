@@ -150,7 +150,8 @@ Agent 每次创建运行时按账户、在线状态和当前声明装配工具�
     "description": "读取内部服务健康情况",
     "readOnly": true,
     "command": "/opt/tools/health-mcp",
-    "tool": "health"
+    "tool": "health",
+    "parameters": {"region": ["east", "west"]}
   },
   "http.state@1": {
     "description": "读取本机服务状态",
@@ -160,6 +161,6 @@ Agent 每次创建运行时按账户、在线状态和当前声明装配工具�
 }
 ```
 
-仅配置可信、无副作用且输出允许发送给模型的查询。readOnly 是本机用户对操作的声明，客户端不提供进程沙箱。程序使用绝对路径和固定参数，可配置绝对工作目录 dir。HTTP 仅执行固定 GET，要求成功的 JSON 响应，拒绝跟随重定向。MCP 每次使用官方 Go SDK 启动独立 stdio 会话，发现并核对指定的 tool，只调用显式声明 readOnlyHint 的工具。返回结构化结果或单条文本，包装为 result。三类操作都只接受空对象输入，输出上限为 8192 字节。CLI 返回 stdout 和 exitCode，HTTP 返回 result。
+仅配置可信、无副作用且输出允许发送给模型的查询。readOnly 是本机用户对操作的声明，客户端不提供进程沙箱。程序使用绝对路径和固定参数，可配置绝对工作目录 dir。HTTP 仅执行固定 GET，要求成功的 JSON 响应，拒绝跟随重定向。MCP 每次使用官方 Go SDK 启动独立 stdio 会话，发现并核对指定的 tool，只调用显式声明 readOnlyHint 的工具。返回结构化结果或单条文本，包装为 result。CLI 与 HTTP 只接受空对象输入。MCP 可用 parameters 声明必填的字符串枚举参数，例中的 region 只能是 east 或 west，未配置时接收空对象，输出上限为 8192 字节。CLI 返回 stdout 和 exitCode，HTTP 返回 result。
 
-客户端随 HELLO 和 CAPABILITIES_UPDATED 上报 capabilities 和 readDescriptions。平台校验标识和说明，生成无参数契约。本机参数、程序路径与 URL 不上报。设备启用后，Babata 可直接查询，普通助手还需选择对应引用。修改操作目标时应提升标识版本并重启客户端。
+客户端随 HELLO 和 CAPABILITIES_UPDATED 全量上报 capabilities 和 contracts。每项契约包含 description、effect、inputSchema 与 outputSchema。输入使用扁平对象及明确字段，不允许额外属性或外部引用。平台和设备分别校验参数，成功回执还需匹配输出契约。READ_ONLY 表示只读，SIDE_EFFECT 须通过网关审批。本机参数、程序路径与 URL 不上报。设备启用后，Babata 可直接查询，普通助手还需选择对应引用。修改操作目标时应提升标识版本并重启客户端。

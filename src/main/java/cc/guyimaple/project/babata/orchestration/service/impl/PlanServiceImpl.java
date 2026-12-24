@@ -1,5 +1,10 @@
 package cc.guyimaple.project.babata.orchestration.service.impl;
 
+import org.springframework.ai.agent.graph.GraphAgent;
+import org.springframework.ai.graph.Graph;
+import org.springframework.ai.graph.Node;
+import java.util.function.Predicate;
+import java.util.function.Consumer;
 import cc.guyimaple.project.babata.model.service.ModelConnectorService;
 import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
 import cc.guyimaple.project.babata.task.domain.enums.TaskState;
@@ -460,5 +465,36 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         }
         return cc.guyimaple.project.babata.capability.provider.CapabilityBinding.digest(
                 JSON.valueToTree(pins));
+    }
+
+    /** 从冻结的拓扑序编译本轮执行图。框架在当前事务线程选边，持租工作线程执行实际外部调用。 */
+    static GraphAgent<Boolean, Boolean> executionGraph(List<Map<String, Object>> plan,
+            Predicate<Map<String, Object>> ready, Predicate<Map<String, Object>> selected,
+            Predicate<Map<String, Object>> dispatch, Consumer<Map<String, Object>> skip) {
+        var graph = Graph.builder().inputType(Boolean.class).outputType(Boolean.class).build(builder -> {
+            var previous = builder.start;
+            for (var definition : plan) {
+                var name = definition.get("id").toString();
+                var step = Node.builder("step_" + name).inputType(Boolean.class).outputType(Boolean.class)
+                        .action(value -> dispatch.test(definition)).build();
+                var skipped = Node.builder("skip_" + name).inputType(Boolean.class).outputType(Boolean.class)
+                        .action(value -> {
+                            skip.accept(definition);
+                            return true;
+                        }).build();
+                var merge = Node.builder("after_" + name).inputType(Boolean.class).outputType(Boolean.class)
+                        .action(value -> value).build();
+                // 已有回执或前置仍在运行时绕行。条件未选中的分支写明跳过原因，供汇合判断。
+                builder.conditionalEdge(previous, merge, value -> !ready.test(definition));
+                builder.conditionalEdge(previous, step, value -> selected.test(definition));
+                builder.edge(previous, skipped);
+                builder.edge(skipped, merge);
+                builder.conditionalEdge(step, builder.end, value -> !value);
+                builder.edge(step, merge);
+                previous = merge;
+            }
+            builder.edge(previous, builder.end);
+        });
+        return GraphAgent.builder(graph).build();
     }
 }

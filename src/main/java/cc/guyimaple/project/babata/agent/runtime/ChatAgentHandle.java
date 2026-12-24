@@ -7,7 +7,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.RunIdentification;
-import org.springframework.ai.agent.chatclient.ChatClientAgent;
+import org.springframework.ai.agent.Agent;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -21,7 +21,15 @@ import java.util.ArrayList;
 public final class ChatAgentHandle implements AgentHandle {
     private final AgentVersionRef version;
     private final String instructions;
-    private final ChatClientAgent<Prompt, String> agent;
+    private final Agent<Prompt, String> agent;
+    private final InteractiveCheckpoint checkpoint;
+
+    /** 使用服务端恢复的工具回执继续模型推理，不再次执行原调用。 */
+    public AgentRun<String> resume(RunIdentification id, String state) {
+        if (checkpoint == null) throw new IllegalStateException("Missing interactive checkpoint");
+        checkpoint.restore(state);
+        return agent.resumeRun(id, Boolean.TRUE, true);
+    }
 
     /** 返回构建该句柄时选定的账户与版本引用。 */
     @Override

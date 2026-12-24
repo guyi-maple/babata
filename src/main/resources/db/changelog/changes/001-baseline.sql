@@ -96,7 +96,7 @@ CREATE TABLE device_capability (
     owner_id BIGINT NOT NULL,
     device_id BIGINT NOT NULL,
     declared BOOLEAN NOT NULL,
-    read_description TEXT,
+    contract TEXT,
     grant_id BIGINT,
     scope TEXT NOT NULL,
     generation BIGINT DEFAULT 0 NOT NULL,
@@ -247,7 +247,10 @@ CREATE TABLE conversation_turn (
     total_tokens INTEGER,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT conversation_turn_status_check CHECK (status IN ('RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED')),
+    model_revision BIGINT,
+    approval TEXT,
+    agent_snapshot TEXT,
+    CONSTRAINT conversation_turn_status_check CHECK (status IN ('RUNNING', 'WAITING_USER', 'COMPLETED', 'FAILED', 'CANCELLED')),
     CONSTRAINT conversation_turn_conversation_id_idempotency_key_key UNIQUE (conversation_id, idempotency_key),
     CONSTRAINT conversation_turn_conversation_id_turn_no_key UNIQUE (conversation_id, turn_no),
     CONSTRAINT conversation_turn_owner_id_conversation_id_run_id_key UNIQUE (owner_id, conversation_id, run_id),
@@ -255,7 +258,7 @@ CREATE TABLE conversation_turn (
     CONSTRAINT conversation_turn_owner_id_conversation_id_fkey FOREIGN KEY (owner_id, conversation_id) REFERENCES conversation(owner_id, id)
 );
 CREATE UNIQUE INDEX conversation_one_running ON conversation_turn (conversation_id)
-    WHERE (status = 'RUNNING');
+    WHERE (status IN ('RUNNING','WAITING_USER'));
 
 CREATE TABLE message (
     id BIGINT PRIMARY KEY,

@@ -127,8 +127,11 @@ final class ResourceServers implements AutoCloseable {
                              "capabilities":{"tools":{}}}
                             """));
                 }
-                case "tools/list" -> response.set("result", JSON.readTree("""
+                case "tools/list" -> response.set("result", JSON.readTree(
+                        "page2".equals(request.at("/params/cursor").asString("")) ? """
                         {"tools":[{"name":"list_orders","inputSchema":{"type":"object"}}]}
+                        """ : """
+                        {"tools":[],"nextCursor":"page2"}
                         """));
                 case "tools/call" -> {
                     calls.incrementAndGet();

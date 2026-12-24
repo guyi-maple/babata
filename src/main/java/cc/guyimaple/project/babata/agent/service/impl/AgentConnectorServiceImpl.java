@@ -171,7 +171,7 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
 
     /** 以指定修订装配内部助手，受限执行禁用动态工具。 */
     @Override
-    public AgentConnector internal(Long id, Long revision, boolean restricted) {
+    public AgentConnector internal(Long id, Long revision, boolean restricted, boolean graphStep) {
         var target = select(id);
         if (target.agentVersionId() == null) throw new NoSuchElementException();
         var snapshot = registry.version(target.agentId(), target.agentVersionId());
@@ -179,7 +179,7 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
         var config = snapshot.configuration();
         var definition = new ResolvedAgentDefinition(ref, snapshot.kind(), revision,
                 config.instructions(), restricted ? List.of() : config.capabilityRefs());
-        return adapt(restricted ? factory.textOnly(definition) : factory.build(definition));
+        return adapt(graphStep ? factory.graphStep(definition, restricted) : restricted ? factory.textOnly(definition) : factory.build(definition));
     }
 
     private AgentConnector adapt(AgentHandle handle) {

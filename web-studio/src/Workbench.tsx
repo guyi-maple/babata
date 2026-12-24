@@ -129,7 +129,10 @@ function Prepare({ target, go }: { target: Candidate; go: Go }) {
       })}
       <details>
         <summary>输入与输出 Schema</summary>
-        <Delivery value={[target.inputSchema, target.outputSchema]} />
+        <strong>输入参数</strong>
+        <Delivery value={target.inputSchema} />
+        <strong>返回结果</strong>
+        <Delivery value={target.outputSchema} />
       </details>
       {callable(target) ? (
         <Button type="primary" loading={!!busy} onClick={prepare}>

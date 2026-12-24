@@ -92,12 +92,21 @@ export function ChatView({
   })
   const { run, busy } = useAction()
   const history = messages.data || []
+  const awaiting = history.some(m => m.status === 'WAITING_USER')
   const active = !!pending
   const empty = !history.length && !active
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' })
   }, [partial, history.length, pending, tool])
+  function decide(id: string, callId: string, approved: boolean) {
+    run('decision', async () => {
+      const root = 'conversations/' + conversation
+      const event = await api<Run>(root + '/runs/' + id + '/decision', { body: { callId, approved } })
+      setError(event.type === 'run.failed' ? runFailureMessage(event.payload) : '')
+      await refresh(root + '/messages', root + '/usage', 'conversations')
+    })
+  }
   function update(e: Run) {
     setRunId(e.runId)
     if (e.type === 'message.delta') setPartial((p) => p + e.payload)
@@ -112,7 +121,7 @@ export function ChatView({
   }
   async function send(reuse = false) {
     const body = reuse ? retry?.body : text.trim()
-    if (!body || busy || modelMissing || binding.isPending || active || !connectorId || (!main && !agent) || unavailable || controller.current) return
+    if (!body || awaiting || busy || modelMissing || binding.isPending || active || !connectorId || (!main && !agent) || unavailable || controller.current) return
     const key = reuse && retry ? retry.key : crypto.randomUUID()
     const abort = new AbortController()
     controller.current = abort
@@ -232,7 +241,7 @@ export function ChatView({
               <img alt="" src="/mark.svg" />
             </div>
             <h1>今天想聊点什么？</h1>
-            <p>{main ? '告诉我你想完成什么，我会生成任务提案，等你确认后执行。也可以按编号查询已有任务。'
+            <p>{main ? '可以直接查询设备、调用工具或委派助手分析。定时和后台任务会先生成提案，等你确认。'
               : '发送消息，开始与所选助手对话。'}</p>
             {modelMissing && <Button onClick={() => go('models')}>请配置可用模型</Button>}
             {unavailable && <Button onClick={() => go('agent-connectors')}>检查连接器授权</Button>}
@@ -257,7 +266,18 @@ export function ChatView({
               ) : (
                 <div className="userTurn" key={m.id}>
                   <div className="bubble">{m.body}</div>
-                  {m.status !== 'COMPLETED' && (
+                  {m.approval && (
+                    <section className="panel" aria-label="待确认操作">
+                      <strong>确认调用 {m.approval.resourceName}（{m.approval.resourceId}）</strong>
+                      <p>{m.approval.capability} · {m.approval.effect} · 风险 {m.approval.risk} · 授权版本 {m.approval.publicationRevision}</p>
+                      <pre style={{whiteSpace:'pre-wrap', overflowWrap:'anywhere'}}>{JSON.stringify(m.approval.input, null, 2)}</pre>
+                      <div className="row">
+                        <Button disabled={!!busy} onClick={() => decide(m.runId, m.approval!.callId, false)}>拒绝</Button>
+                        <Button type="primary" loading={busy === 'decision'} onClick={() => decide(m.runId, m.approval!.callId, true)}>确认执行</Button>
+                      </div>
+                    </section>
+                  )}
+                  {!m.approval && m.status !== 'COMPLETED' && (
                     <small>
                       {{ FAILED: '生成失败', CANCELLED: '已停止', RUNNING: '处理中' }[m.status]}
                       {m.status !== 'RUNNING' && i === history.length - 1 && (
@@ -348,7 +368,7 @@ export function ChatView({
                 shape="circle"
                 aria-label="发送消息"
                 icon={<ArrowUp size={21} />}
-                disabled={!!busy || modelMissing || !connectorId || (!main && !agent) || !!unavailable || !text.trim()}
+                disabled={awaiting || !!busy || modelMissing || !connectorId || (!main && !agent) || !!unavailable || !text.trim()}
                 onClick={() => send()}
               />
             )}

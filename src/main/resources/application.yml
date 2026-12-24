@@ -33,3 +33,4 @@ babata:
 logging:
   level:
     org.springframework.ai.chat.model.MessageAggregator: "OFF"
+    io.modelcontextprotocol.client.LifecycleInitializer: "WARN"

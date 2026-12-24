@@ -53,6 +53,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 @Service
 @RequiredArgsConstructor
 public class ConversationServiceImpl implements ConversationService {
+    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final ConversationRepository conversations;
     private final ConversationTurnRepository turns;
     private final MessageRepository messages;
@@ -139,7 +140,8 @@ public class ConversationServiceImpl implements ConversationService {
         return page.stream().map(m -> {
             var turn = index.get(m.getRunId());
             return new ConversationMessage(m.getId(), m.getRunId(), m.getSequence(), m.getRole(), m.getBody(),
-                    turn.getStatus(), java.util.Objects.toString(m.getProposalId(), null), "ASSISTANT".equals(m.getRole()) ? tokens(turn) : null, m.getCreateAt());
+                    turn.getStatus(), java.util.Objects.toString(m.getProposalId(), null), "ASSISTANT".equals(m.getRole()) ? tokens(turn) : null, m.getCreateAt(),
+                    "WAITING_USER".equals(turn.getStatus()) ? JSON.readTree(turn.getApproval()) : null);
         }).toList();
     }
 
@@ -187,11 +189,12 @@ public class ConversationServiceImpl implements ConversationService {
         if (!text.equals(pair.get("USER"))) throw new ConversationConflict();
         String type = switch (row.getStatus()) {
             case "COMPLETED" -> "run.completed";
+            case "WAITING_USER" -> "run.interrupted";
             case "FAILED" -> "run.failed";
             case "CANCELLED" -> "run.cancelled";
             default -> throw new ConversationConflict();
         };
-        String payload = "run.completed".equals(type) ? pair.get("ASSISTANT") : row.getErrorCode();
+        String payload = "run.completed".equals(type) ? pair.get("ASSISTANT") : "run.interrupted".equals(type) ? row.getApproval() : row.getErrorCode();
         return new TurnReservation(row.getRunId(), row.getTurnNo(), null,
                 new RunEvent(row.getRunId(), row.getTerminalSequence(), type, payload, tokens(row)));
     }
@@ -202,13 +205,15 @@ public class ConversationServiceImpl implements ConversationService {
             var conversation = conversations.findLockedByOwnerIdAndId(owner, id).orElseThrow();
             var running = turns.findLockedByOwnerIdAndConversationIdAndStatus(owner, id, "RUNNING");
             // 运行上限为 120 秒，额外保留 30 秒后回收进程退出遗留的轮次。
-            if (running.isPresent() && running.get().getCreateAt().isBefore(Instant.now().minusSeconds(150))) {
+            if (running.isPresent() && running.get().getUpdateAt().isBefore(Instant.now().minusSeconds(150))) {
                 running.get().setStatus("FAILED");
                 running.get().setErrorCode("INTERRUPTED");
                 turns.flush();
             }
             var existing = turns.findByOwnerIdAndConversationIdAndIdempotencyKey(owner, id, key);
             if (existing.isPresent()) return replay(existing.get(), text);
+            if (turns.findLockedByOwnerIdAndConversationIdAndStatus(owner, id, "WAITING_USER").isPresent())
+                throw new ConversationConflict();
             if (running.isPresent() && "RUNNING".equals(running.get().getStatus())) throw new ConversationConflict();
             long number = conversation.getVersion() + 1;
             conversation.setVersion(number);
@@ -252,6 +257,7 @@ public class ConversationServiceImpl implements ConversationService {
             var row = turns.findLockedByOwnerIdAndConversationIdAndRunId(owner, id, turn.runId()).orElseThrow();
             if (!"RUNNING".equals(row.getStatus())) return false;
             row.setStatus(state);
+            row.setAgentSnapshot(null);
             row.setTerminalSequence(event.sequence());
             if (event.usage() != null) {
                 row.setPromptTokens(event.usage().promptTokens());
@@ -286,51 +292,48 @@ public class ConversationServiceImpl implements ConversationService {
             var planner = new BabataPlanner(tasks);
             var choices = conversation.babata() ? planner.candidates() : List.<Choice>of();
             boolean external = !conversation.babata() && conversation.agentVersionId() == null;
+            Long revision = external ? null : models.currentRevision(message.modelConnectorId());
             if (external) {
                 agent = agents.external(conversation.agentConnectorId());
             } else {
-                var revision = models.currentRevision(message.modelConnectorId());
                 agent = conversation.babata() ? agents.babata(revision, planner.instructions(choices, text), planner)
-                        : agents.internal(conversation.agentConnectorId(), revision, false);
+                        : agents.internal(conversation.agentConnectorId(), revision, false, false);
             }
             var input = new AgentInput(id.toString(), text, history(owner, id), external ? message.acpModelId() : null);
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),
                     "conversation", UUID.randomUUID().toString(), Instant.now().plusSeconds(120), key);
             run = agent.start(input, context);
-            if (conversation.babata()) return planned(owner, id, turn, planner, choices, run, text);
+            return planned(owner, id, turn, conversation.babata() ? planner : null, choices, run, text, revision);
         } catch (RuntimeException failure) {
             var failed = new RunEvent(turn.runId(), 1, "run.failed", "AGENT_UNAVAILABLE", null);
             finish(owner, id, turn, failed);
             return Flux.just(failed);
         }
-        return JdkFlowAdapter.flowPublisherToFlux(run.events())
-                .publishOn(Schedulers.boundedElastic())
-                .doOnNext(event -> {
-                    switch (event.type()) {
-                        case "run.completed", "run.failed", "run.cancelled" -> {
-                            if (!finish(owner, id, turn, event)) throw new ConversationConflict();
-                        }
-                        default -> { }
-                    }
-                })
-                .doFinally(signal -> {
-                    if (signal == SignalType.CANCEL || signal == SignalType.ON_ERROR) {
-                        boolean cancelled = signal == SignalType.CANCEL;
-                        finish(owner, id, turn, new RunEvent(turn.runId(), 1,
-                                cancelled ? "run.cancelled" : "run.failed", cancelled ? "" : "STREAM_FAILED", null));
-                    }
-                });
     }
 
     private Flux<RunEvent> planned(Long owner, Long id, TurnReservation turn, BabataPlanner planner,
-                                   List<Choice> choices, RunHandle run, String source) {
+                                   List<Choice> choices, RunHandle run, String source, Long revision) {
         var identity = SecurityContextHolder.getContext().getAuthentication();
         // 沿用框架事件顺序。仅最终结果需将任务工具回执转换为可展示的业务消息。
         return JdkFlowAdapter.flowPublisherToFlux(run.events()).publishOn(Schedulers.boundedElastic())
                 .map(e -> {
+                    if ("run.interrupted".equals(e.type())) {
+                        var data = JSON.readTree(e.payload());
+                        var card = data.get("receipt").toString();
+                        tx.executeWithoutResult(status -> {
+                            var row = turns.findLockedByOwnerIdAndConversationIdAndRunId(owner, id, turn.runId()).orElseThrow();
+                            if (!"RUNNING".equals(row.getStatus())) throw new ConversationConflict();
+                            row.setModelRevision(revision);
+                            row.setAgentSnapshot(data.get("snapshot").asString());
+                            row.setApproval(card);
+                            row.setTerminalSequence(e.sequence());
+                            row.setStatus("WAITING_USER");
+                        });
+                        return new RunEvent(e.runId(), e.sequence(), e.type(), card, null);
+                    }
                     if (!Set.of("run.completed", "run.failed", "run.cancelled").contains(e.type())) return e;
                     var reply = new PlannerReply(e.payload(), null);
-                    if (e.type().equals("run.completed")) {
+                    if (planner != null && e.type().equals("run.completed")) {
                         // 工作线程没有 Servlet 上下文，只在受限的解析和提案调用期间恢复身份。
                         var previous = SecurityContextHolder.getContext();
                         var local = SecurityContextHolder.createEmptyContext();
@@ -352,5 +355,52 @@ public class ConversationServiceImpl implements ConversationService {
                                 cancel ? "" : "STREAM_FAILED", null));
                     }
                 });
+    }
+
+    /** 调用编号标识本次不可变审批。并发决定由网关去重，只有首次占用轮次者恢复模型。 */
+    @Override
+    public RunEvent decide(Long id, UUID run, String call, boolean approved) {
+        var owner = owners.currentId();
+        var conversation = get(id);
+        var row = turns.findByOwnerIdAndConversationIdAndRunIdIn(owner, id, Set.of(run)).stream().findFirst().orElseThrow();
+        if (row.getApproval() == null || !call.equals(JSON.readTree(row.getApproval()).path("callId").asString()))
+            throw new ConversationConflict();
+        var original = messages.findByOwnerIdAndConversationIdAndRunIdIn(owner, id, Set.of(run)).stream()
+                .filter(m -> "USER".equals(m.getRole())).findFirst().orElseThrow();
+        if (!"WAITING_USER".equals(row.getStatus())) return replay(row, original.getBody()).replay();
+        var turn = new TurnReservation(run, row.getTurnNo(), original.getId(), null);
+        var planner = conversation.babata() ? new BabataPlanner(tasks) : null;
+        var choices = planner == null ? List.<Choice>of() : planner.candidates();
+        // 确认前先验证原会话连接器和模型，拒绝不依赖模型仍可用。
+        AgentConnector agent = !approved ? null : planner == null
+                ? agents.internal(conversation.agentConnectorId(), row.getModelRevision(), false, false)
+                : agents.babata(row.getModelRevision(), planner.instructions(choices, original.getBody()), planner);
+        var receipt = tasks.decideResource(Long.parseLong(call), approved);
+        tx.executeWithoutResult(status -> {
+            var locked = turns.findLockedByOwnerIdAndConversationIdAndRunId(owner, id, run).orElseThrow();
+            if (!"WAITING_USER".equals(locked.getStatus()) || !row.getApproval().equals(locked.getApproval()))
+                throw new ConversationConflict();
+            locked.setStatus("RUNNING");
+        });
+        String outcome = receipt.get("status").asString();
+        // 未知结果不得交给模型自主重试，拒绝和过期直接结束本轮。
+        if (agent == null || !"SUCCEEDED".equals(outcome)) {
+            String type = "REJECTED".equals(outcome) ? "run.cancelled" : "run.failed";
+            var event = new RunEvent(run, row.getTerminalSequence() + 1, type, outcome, null);
+            finish(owner, id, turn, event);
+            return event;
+        }
+        try {
+            var state = JSON.createObjectNode().put("snapshot", row.getAgentSnapshot());
+            state.set("receipt", receipt);
+            var context = new RunContext(owner, UUID.randomUUID(), run, UUID.randomUUID(), id.toString(),
+                    UUID.randomUUID().toString(), Instant.now().plusSeconds(120), row.getIdempotencyKey());
+            var handle = agent.resume(new cc.guyimaple.project.babata.common.domain.RunIdentificationRef(owner, run),
+                    new cc.guyimaple.project.babata.common.domain.ResumeInput(state.toString()), context);
+            return planned(owner, id, turn, planner, choices, handle, original.getBody(), row.getModelRevision()).blockLast();
+        } catch (RuntimeException failure) {
+            finish(owner, id, turn, new RunEvent(run, 1, "run.failed", "RESUME_FAILED", null));
+            throw failure;
+        }
     }
 }

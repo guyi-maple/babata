@@ -46,7 +46,10 @@ export type ModelConnector = {
   timeoutSeconds: number
 }
 export type Chat = { babata: boolean; id: string; title: string; agentConnectorId: string | null; agentId?: string; agentVersionId?: string; updatedAt: string }
-export type Msg = { proposalId?: string; id: string; role: 'USER' | 'ASSISTANT'; body: string; status: string; runId: string }
+export type Msg = { approval?: {
+  callId: string; resourceName: string; resourceId: string; capability: string; effect: string
+  risk: string; input: unknown; publicationRevision: number
+}; proposalId?: string; id: string; role: 'USER' | 'ASSISTANT'; body: string; status: string; runId: string }
 export type Totals = {
   completedTurns: number
   promptTokens: number

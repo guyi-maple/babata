@@ -83,11 +83,24 @@ final class SpringRunHandle implements RunHandle {
                 emit(event("usage.updated", "", tokens));
                 finish(event("run.completed", (String) completed.output(), tokens));
             }
-            case RunFailedEvent failed -> finish(event("run.failed", "EXECUTION_FAILED"));
-            case RunInterruptedEvent interrupted -> finish(event("run.failed", "RESUME_UNAVAILABLE"));
+            case RunFailedEvent failed -> finish(event("run.failed", failureCode(failed.error())));
+            case RunInterruptedEvent interrupted -> finish(event("run.interrupted", interrupted.payload().toString()));
             default -> { }
         }
         return terminal;
+    }
+
+    private String failureCode(Throwable failure) {
+        // 只识别上游明确拒绝工具的错误，不向界面透传上游正文。
+        for (var cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof com.openai.errors.OpenAIServiceException error
+                    && (error.statusCode() == 400 || error.statusCode() == 422)) {
+                var message = String.valueOf(error.getMessage()).toLowerCase(java.util.Locale.ROOT);
+                if (message.contains("tool") && (message.contains("unsupported") || message.contains("not support")))
+                    return "TOOLS_UNSUPPORTED";
+            }
+        }
+        return "EXECUTION_FAILED";
     }
 
     private synchronized void fail(String reason) {

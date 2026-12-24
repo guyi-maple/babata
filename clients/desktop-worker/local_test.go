@@ -48,7 +48,7 @@ func TestLocalRead(t *testing.T) {
 			t.Fatal("意外接受模型参数")
 		}
 	}
-	if _, err := (localRead{URL: server.URL + "/redirect"}).execute(context.Background()); err == nil {
+	if _, err := (localRead{URL: server.URL + "/redirect"}).execute(context.Background(), data{}); err == nil {
 		t.Fatal("不应跟随重定向")
 	}
 }
@@ -58,8 +58,10 @@ func TestLocalMCP(t *testing.T) {
 		server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 		for _, name := range []string{"read", "write"} {
 			mcp.AddTool(server, &mcp.Tool{Name: name, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: name == "read"}},
-				func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil, nil
+				func(_ context.Context, _ *mcp.CallToolRequest, args struct {
+					Region string `json:"region"`
+				}) (*mcp.CallToolResult, any, error) {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: args.Region}}}, nil, nil
 				})
 		}
 		if server.Run(context.Background(), &mcp.StdioTransport{}) != nil {
@@ -70,13 +72,21 @@ func TestLocalMCP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	r := localRead{Command: os.Args[0], Args: []string{"-test.run=^TestLocalMCP$", "fixture"}, Tool: "read", ReadOnly: true}
-	out, err := r.execute(ctx)
+	r.Parameters = map[string][]string{"region": {"ok", "west"}}
+	w := worker{reads: map[string]localRead{"mcp.health@1": r}}
+	if w.contracts()["mcp.health@1"].(data)["effect"] != "READ_ONLY" {
+		t.Fatal("缺少只读声明")
+	}
+	if _, err := r.execute(ctx, data{"region": "unknown"}); err == nil {
+		t.Fatal("不允许未配置的值")
+	}
+	out, err := r.execute(ctx, data{"region": "ok"})
 	if err != nil || string(out["result"].(json.RawMessage)) != "\"ok\"" {
 		t.Fatal(out, err)
 	}
 	for _, name := range []string{"write", "missing"} {
 		r.Tool = name
-		if _, err := r.execute(ctx); err == nil {
+		if _, err := r.execute(ctx, data{"region": "ok"}); err == nil {
 			t.Fatal("不应允许调用", name)
 		}
 	}

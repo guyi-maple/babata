@@ -50,10 +50,10 @@ public class DeviceCatalog {
                 if (scope.startsWith("acp.")) continue;
                 var row = entries.get(scope);
                 var op = DeviceTools.operation(row);
-                boolean read = row.getReadDescription() != null;
+                boolean read = op != null && op.readOnly();
                 var ref = "device:" + id + ":" + scope;
                 results.add(candidate(owner,ref,"DEVICE",scope,op == null ? "设备自定义操作" : op.description(),
-                        op == null ? OBJECT : JSON.readTree(op.schema()),OBJECT,state,id,device.getName(),revision,scope,
+                        op == null ? OBJECT : op.input(), op == null ? OBJECT : op.output(),state,id,device.getName(),revision,scope,
                         new CapabilityPolicy("device",ref,List.of(),read ? "READ_ONLY" : "SIDE_EFFECT",
                                 read ? "MEDIUM" : "HIGH",List.of("device.invoke",scope),
                                 "SYNC",30,false,false,false,"MANUAL"),device.getSessionId(),row.getGeneration()));

@@ -240,7 +240,7 @@ func (w *worker) connect(parent context.Context) {
 	}
 	var slot acpSlot
 	caps := w.capabilities(browser)
-	helloData := data{"readDescriptions": w.readDescriptions(), "acpModels": models, "access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
+	helloData := data{"contracts": w.contracts(), "acpModels": models, "access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
 	if browser != nil {
 		helloData["allowedSites"] = w.sites
 		helloData["sitesLocked"] = w.locked
@@ -304,7 +304,7 @@ func (w *worker) connect(parent context.Context) {
 	withdraw := func() {
 		browser.close()
 		browser = nil
-		send("CAPABILITIES_UPDATED", data{"readDescriptions": w.readDescriptions(), "tag": w.tag, "capabilities": w.capabilities(nil)})
+		send("CAPABILITIES_UPDATED", data{"contracts": w.contracts(), "tag": w.tag, "capabilities": w.capabilities(nil)})
 		fmt.Fprintln(os.Stderr, "浏览器适配器已退出，已撤下浏览器工具，其他能力保持连接")
 	}
 	seen := map[string]bool{}

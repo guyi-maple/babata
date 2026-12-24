@@ -84,27 +84,14 @@ public class GraphServiceImpl implements GraphService {
                 return true;
             }
         }
-        for (var node : plan) {
-            var id = (String) node.get("id");
-            if (rows.containsKey(id)) continue;
-            var parents = object(node.get("parents"));
-            if (!parents.keySet().stream().map(rows::get).allMatch(this::finished)) continue;
-            var selected = parents.isEmpty() || parents.entrySet().stream().anyMatch(edge -> {
-                var parent = rows.get(edge.getKey());
-                return parent.getStatus() == SUCCEEDED && ("".equals(edge.getValue())
-                        || edge.getValue().equals(parent.getOutput().get("text")));
-            });
-            if (dynamic && id.matches("v[1-4]_evaluate")) selected = true;
-            if (dynamic && id.matches("v[1-4]_work_.+"))
-                selected = parents.keySet().stream().allMatch(p -> rows.get(p).getStatus()==SUCCEEDED);
-            if (!selected) {
-                var skipped = add(run, rows, node, Map.of(), CANCELLED);
-                skipped.setReason("NOT_SELECTED");
-                checkpoint(run, skipped);
-                continue;
-            }
-            if (!execute(run, rows, node)) return true;
-        }
+        // 只在调用线程内推进事务，外部工作由已提交的任务步骤承担。
+        var graph = PlanServiceImpl.executionGraph(plan, node -> ready(rows, node),
+                node -> selected(rows, node, dynamic), node -> execute(run, rows, node), node -> {
+                    var skipped = add(run, rows, node, Map.of(), CANCELLED);
+                    skipped.setReason("NOT_SELECTED");
+                    checkpoint(run, skipped);
+                });
+        if (!graph.result(true).output()) return true;
         // 所有活跃分支均处于等待状态时才挂起运行。
         if (rows.values().stream().anyMatch(s -> s.getStatus()==WAITING_EVENT)
                 && rows.values().stream().allMatch(s -> finished(s) || s.getStatus()==WAITING_EVENT))
@@ -112,6 +99,25 @@ public class GraphServiceImpl implements GraphService {
         var exit = rows.get(plan.getLast().get("id"));
         if (exit != null && exit.getStatus() == SUCCEEDED) run.setState(SUCCEEDED);
         return true;
+    }
+
+    private boolean ready(Map<String, TaskStepEntity> rows, Map<String, Object> node) {
+        return !rows.containsKey(node.get("id"))
+                && object(node.get("parents")).keySet().stream().map(rows::get).allMatch(this::finished);
+    }
+
+    private boolean selected(Map<String, TaskStepEntity> rows, Map<String, Object> node, boolean dynamic) {
+        var id = (String) node.get("id");
+        var parents = object(node.get("parents"));
+        var selected = parents.isEmpty() || parents.entrySet().stream().anyMatch(edge -> {
+            var parent = rows.get(edge.getKey());
+            return parent.getStatus() == SUCCEEDED && ("".equals(edge.getValue())
+                    || edge.getValue().equals(parent.getOutput().get("text")));
+        });
+        if (dynamic && id.matches("v[1-4]_evaluate")) selected = true;
+        if (dynamic && id.matches("v[1-4]_work_.+"))
+            selected = parents.keySet().stream().allMatch(p -> rows.get(p).getStatus()==SUCCEEDED);
+        return selected;
     }
 
     private boolean finished(TaskStepEntity row) {

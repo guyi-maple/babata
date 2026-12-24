@@ -235,37 +235,36 @@ public class DeviceServiceImpl implements DeviceService {
         d.setSessionId(null);
     }
 
-    private void report(DeviceEntity d, Object raw, Object descriptions) {
+    private void report(DeviceEntity d, Object raw, Object declarations) {
         if (!(raw instanceof List<?> list) || list.size() > 16) throw new IllegalArgumentException();
         var added = new LinkedHashSet<String>();
         for (var entry : list) {
             if (!(entry instanceof String scope) || !scope.matches("[a-z][a-z0-9_.-]{0,63}@[1-9][0-9]{0,8}")
                     || !added.add(scope)) throw new IllegalArgumentException();
         }
-        // 只允许本地预配置的无参数查询声明只读语义，不能改写浏览器、ACP 等操作的权限。
-        var reads = new HashMap<String, String>();
-        if (descriptions != null) {
-            if (!(descriptions instanceof Map<?, ?> map)) throw new IllegalArgumentException();
+        // 设备不能通过自定义契约替换平台保留的浏览器、语音或 ACP 语义。
+        var contracts = new HashMap<String, String>();
+        if (declarations != null) {
+            if (!(declarations instanceof Map<?, ?> map)) throw new IllegalArgumentException();
             for (var item : map.entrySet()) {
                 if (!(item.getKey() instanceof String key) || !added.contains(key)
-                        || !key.matches("(cli|http|mcp)[.][a-z][a-z0-9_-]{0,47}@[1-9][0-9]{0,8}")
-                        || !(item.getValue() instanceof String text) || text.isBlank() || text.length() > 512)
+                        || !key.matches("(cli|http|mcp)[.][a-z][a-z0-9_-]{0,47}@[1-9][0-9]{0,8}"))
                     throw new IllegalArgumentException();
-                reads.put(key, text);
+                contracts.put(key, DeviceOperation.validate(item.getValue()));
             }
         }
         // 全量快照替换，撤下的能力立即停用，重新声明时复用原记录。
         var rows = capabilities.findByOwnerIdAndDeviceId(d.getOwnerId(), d.getId());
         for (var row : rows) {
             row.setDeclared(added.remove(row.getScope()));
-            row.setReadDescription(reads.get(row.getScope()));
+            row.setContract(contracts.get(row.getScope()));
         }
         for (var scope : added) {
             var row = new DeviceCapabilityEntity();
             row.setOwnerId(d.getOwnerId());
             row.setDeviceId(d.getId());
             row.setScope(scope);
-            row.setReadDescription(reads.get(scope));
+            row.setContract(contracts.get(scope));
             row.setDeclared(true);
             capabilities.save(row);
         }
@@ -299,7 +298,7 @@ public class DeviceServiceImpl implements DeviceService {
         } else check(d, session);
         d.setLastSeen(clock.instant());
         if (type.equals("HELLO") || type.equals("CAPABILITIES_UPDATED")) {
-            report(d, data.get("capabilities"), data.get("readDescriptions"));
+            report(d, data.get("capabilities"), data.get("contracts"));
             String tag = Objects.toString(data.get("tag"),d.getTag());
             if (!tag.matches("[a-zA-Z0-9_-]{1,32}")) throw new IllegalArgumentException();
             d.setTag(tag);

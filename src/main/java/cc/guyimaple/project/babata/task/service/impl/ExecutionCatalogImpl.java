@@ -58,8 +58,6 @@ public class ExecutionCatalogImpl implements ExecutionCatalog {
     private final TaskRepository tasks;
     private final GatewayPublicationRepository publications;
 
-
-
     /** 追加当前账户的执行来源，批量匹配授权并校验引用唯一性。 */
     @Override
     public List<CapabilityCandidate> complete(long owner, List<CapabilityCandidate> results) {

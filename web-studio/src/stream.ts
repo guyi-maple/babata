@@ -5,8 +5,10 @@ export type Run = { runId: string; sequence: number; type: string; payload: stri
 // 仅展示已知终态的说明，不把上游错误正文或凭据回显到界面。
 export function runFailureMessage(code: string) {
   switch (code) {
+    case 'TOOLS_UNSUPPORTED':
+      return '当前模型不支持工具调用，请切换到支持工具的模型。'
     case 'UNKNOWN_EFFECT':
-      return '设备连接中断，请先在本机核实执行结果再重试。'
+      return '执行结果未知，请先核对目标系统的操作记录，避免重复执行。'
     case 'ACP_FAILED':
       return '本地 ACP 工具执行失败，请检查本机工具配置和授权。'
     case 'AGENT_UNAVAILABLE':
@@ -33,7 +35,7 @@ export async function readRun(body: ReadableStream<Uint8Array<ArrayBuffer>>, onE
       const { value, done } = await reader.read()
       if (done) throw new Error('连接已中断，请检查历史消息后重试')
       const e: Run = JSON.parse(value.data)
-      const terminal = ['run.completed', 'run.cancelled', 'run.failed'].includes(e.type)
+      const terminal = ['run.completed', 'run.cancelled', 'run.failed', 'run.interrupted'].includes(e.type)
       if (
         !e.runId ||
         value.event !== e.type ||

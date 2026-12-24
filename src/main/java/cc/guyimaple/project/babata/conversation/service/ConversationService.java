@@ -36,4 +36,7 @@ public interface ConversationService {
 
     /** 按幂等键启动本轮对话或重放已有终态。 */
     Flux<RunEvent> send(Long id, String key, SendMessage message);
+
+    /** 核对原始轮次与调用编号，提交决定后复用原会话恢复。 */
+    RunEvent decide(Long id, java.util.UUID run, String call, boolean approved);
 }

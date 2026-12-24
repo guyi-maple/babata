@@ -53,6 +53,10 @@ public final class DefaultAgentRuntime implements RunService, AutoCloseable {
     }
 
     private SpringRunHandle launch(AgentHandle agent, AgentInput input, RunContext context, boolean streaming) {
+        return launch(agent, input, context, streaming, null);
+    }
+
+    private SpringRunHandle launch(AgentHandle agent, AgentInput input, RunContext context, boolean streaming, ResumeInput resume) {
         context.requireOwner(agent.version());
         if (!owner.get().equals(context.ownerId())) throw new SecurityException("Account mismatch");
         if (!(agent instanceof ChatAgentHandle chat)) throw new IllegalArgumentException("Unsupported handle");
@@ -63,7 +67,7 @@ public final class DefaultAgentRuntime implements RunService, AutoCloseable {
             if (previous != null) throw new AgentConflict();
             if (!context.deadline().isAfter(Instant.now())) throw new AgentTestFailure();
             var run = new SpringRunHandle(id, agent.version().versionId(),
-                    chat.start(input, identification, streaming), () -> active.remove(id));
+                    resume == null ? chat.start(input, identification, streaming) : chat.resume(identification, resume.payload()), () -> active.remove(id));
             run.started();
             return run;
         });
@@ -131,12 +135,12 @@ public final class DefaultAgentRuntime implements RunService, AutoCloseable {
         if (active.get(id) == handle) ((SpringRunHandle) handle).stop("run.cancelled");
     }
 
-    /** 验证所属账户和运行标识后拒绝无检查点的恢复请求。 */
+    /** 验证所属账户和运行标识后在原会话内继续运行。 */
     @Override
     public RunHandle resume(AgentHandle agent, RunIdentificationRef id, ResumeInput input, RunContext context) {
         context.requireOwner(agent.version());
         context.requireRun(id);
-        throw new UnsupportedOperationException("Interactive runs do not retain checkpoints");
+        return launch(agent, new AgentInput(context.policySnapshotId(), ""), context, true, input);
     }
 
     /** 取消所有剩余运行并关闭超时调度器。 */

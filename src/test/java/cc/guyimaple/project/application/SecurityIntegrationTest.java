@@ -133,6 +133,19 @@ class SecurityIntegrationTest {
                 exchange.close();
                 return;
             }
+            if (ok && payload.contains("scope-check") && (payload.contains("web_search")
+                    || payload.contains("capability_invoke") || !payload.contains("current_time"))) {
+                exchange.sendResponseHeaders(400, -1);
+                exchange.close();
+                return;
+            }
+            if (ok && payload.contains("不支持工具测试")) {
+                var body = "{\"error\":{\"message\":\"This model does not support tools\",\"type\":\"invalid_request_error\"}}";
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(400, 0);
+                try (var out = exchange.getResponseBody()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
+                return;
+            }
             if (ok && payload.contains("BABATA_CHOICES=")) {
                 // 主助手应装配默认工具和资源搜索，不能直接挂载绕过审批的设备回调。
                 var mapper = JsonMapper.builder().build();
@@ -140,6 +153,34 @@ class SecurityIntegrationTest {
                 var messages = request.get("messages");
                 var text = messages.get(messages.size() - 1).get("content").asString();
                 // 脚本模型只在收到真实设备结果后委派，收到助手结果后完成本轮。
+                if (payload.contains("会话审批测试") || payload.contains("设备审批测试")) {
+                    boolean done = text.contains("O-1");
+                    boolean found = text.contains("invocationId");
+                    Object args = Map.of("query", "confirmchat");
+                    if (found && !done) {
+                        var target = mapper.readTree(text).get(0);
+                        args = Map.of("resourceId", target.get("resourceId"), "invocationId", target.get("invocationId"),
+                                "capability", target.get("capability"), "input", Map.of("status", "pending"));
+                    }
+                    String name = found ? "capability_invoke" : "capability_search";
+                    if (payload.contains("设备审批测试")) {
+                        name = request.path("tools").values().stream().map(t -> t.at("/function/name").asString())
+                                .filter(n -> n.startsWith("approve_device_")).findFirst().orElseThrow();
+                        args = Map.of("region", "east");
+                    }
+                    var delta = done ? Map.of("role", "assistant", "content", "收到订单 O-1")
+                            : Map.of("role", "assistant", "tool_calls", List.of(Map.of("index", 0, "id", name,
+                            "type", "function", "function", Map.of("name", name, "arguments", mapper.writeValueAsString(args)))));
+                    var frame = Map.of("id", "approval", "model", "demo", "object", "chat.completion.chunk",
+                            "created", 123, "choices", List.of(Map.of("index", 0, "delta", delta,
+                            "finish_reason", done ? "stop" : "tool_calls")));
+                    exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                    exchange.sendResponseHeaders(200, 0);
+                    try (var out = exchange.getResponseBody()) {
+                        out.write(("data: " + mapper.writeValueAsString(frame) + "\n\ndata: [DONE]\n\n").getBytes(StandardCharsets.UTF_8));
+                    }
+                    return;
+                }
                 if (payload.contains("查询设备后委派分析")) {
                     boolean done = "\"hello world\"".equals(text);
                     if (!done && !text.contains("fixture-reading") && !"查询设备后委派分析".equals(text)) {
@@ -646,6 +687,8 @@ class SecurityIntegrationTest {
                 {"instructions":"%s","capabilityRefs":%s}
                 """.formatted(name.equals("b2-specialist") ? name : "test", json.writeValueAsString(refs));
         assertEquals(200, change(token, agent + "/draft", 0, draft).statusCode());
+        var stored = json.readTree(api(token, "agents/" + agent + "/draft", null, 200));
+        assertEquals(java.util.Set.copyOf(refs), java.util.Set.copyOf(json.convertValue(stored.get("capabilityRefs"), List.class)));
         assertEquals(201, change(token, agent + "/publish", 1, null).statusCode());
         return agent;
     }
@@ -1911,6 +1954,21 @@ class SecurityIntegrationTest {
     }
 
     @Test
+    void selectedToolsApplyToDebugChatAndTasks() throws Exception {
+        var owner = jwt("scoped-tools", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        var agent = publishTaskAgent(owner, "restricted", List.of("current.time@1"));
+        api(owner, "agents/" + agent + "/test-runs", "{\"text\":\"scope-check\"}", 200);
+        var chat = gatewayJson.readTree(api(owner, "conversations",
+                gatewayJson.writeValueAsString(Map.of("agentConnectorId", currentConnector(owner, agent))), 201));
+        assertEquals("hello world", turn(owner, "conversations/" + chat.get("id").asString() + "/messages",
+                "stream-case scope-check", "scope"));
+        var task = configured(owner, agent, "{}");
+        var run = gatewayJson.readTree(api(owner, task + "/runs", "{\"text\":\"stream-case scope-check\"}", 202, "scope"));
+        assertTrue(worker.poll());
+        awaitTask(owner, Long.parseLong(run.get("runId").asString()), "SUCCEEDED");
+    }
+
+    @Test
     void babataCallsClockWithoutCreatingTask() throws Exception {
         var token = jwt("instant-clock", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
         publishTaskAgent(token, "clock");
@@ -1919,6 +1977,8 @@ class SecurityIntegrationTest {
         assertEquals("已查询当前时间", turn(token, chat, "即时查询时间", "now"));
         assertEquals("[]", api(token, "tasks", null, 200));
         assertFalse(api(token, chat, null, 200).contains("提案"));
+        var failure = api(token, chat + "/stream", "{\"text\":\"不支持工具测试\"}", 200, "no-tools");
+        assertTrue(failure.contains("TOOLS_UNSUPPORTED"), failure);
     }
 
     @Test
@@ -1933,6 +1993,15 @@ class SecurityIntegrationTest {
         assertTrue(parent.child(4, List.of()).refs().isEmpty());
     }
 
+    private Map<String, Object> readContract(String description, boolean parameter) {
+        return Map.of("description", description, "effect", "READ_ONLY",
+                "inputSchema", Map.of("type", "object", "additionalProperties", false,
+                        "required", parameter ? List.of("region") : List.of(),
+                        "properties", parameter ? Map.of("region", Map.of("type", "string", "enum", List.of("east","west"))) : Map.of()),
+                "outputSchema", Map.of("type", "object", "additionalProperties", false,
+                        "required", List.of("result"), "properties", Map.of("result", Map.of())));
+    }
+
     @Test
     void agentDelegationUsesOnlyCurrentPublication() throws Exception {
         var token = jwt("instant-agent", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
@@ -1944,7 +2013,7 @@ class SecurityIntegrationTest {
         var credentials = devices.link(ticket, "analysis-station");
         long device = Long.parseLong(credentials.get("deviceId").toString());
         devices.receive("analysis", device, "HELLO", Map.of("access", credentials.get("access"),
-                "capabilities", List.of("mcp.health@1"), "readDescriptions", Map.of("mcp.health@1", "查询状态")));
+                "capabilities", List.of("mcp.health@1"), "contracts", Map.of("mcp.health@1", readContract("查询状态", false))));
         api(token, "connectors/devices/" + device, "{\"enabled\":true}", 200);
         var chat = openBabata(token);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -1988,7 +2057,9 @@ class SecurityIntegrationTest {
         var path = "tasks/" + json.readTree(api(token, "tasks", body, 201)).get("id").asString();
         assertEquals(at, Instant.parse(json.readTree(api(token, path, null, 200)).get("nextFireAt").asString()));
         assertEquals("[]", api(token, path + "/runs", null, 200));
-        timers.fire(at.plusSeconds(10));
+        try (var restarted = workerApp(false)) {
+            restarted.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class).fire(at.plusSeconds(10));
+        }
         timers.fire(at.plusSeconds(11));
         var history = json.readTree(api(token, path + "/runs", null, 200));
         assertEquals(1, history.size());
@@ -2239,13 +2310,15 @@ class SecurityIntegrationTest {
             ids.add(id);
             devices.receive(name, id, "HELLO", Map.of("access", credentials.get("access"),
                     "capabilities", List.of("browser.tree@1", "acp.codex@1", "cli.clock@1"),
-                    "readDescriptions", Map.of("cli.clock@1", "查询设备时间")));
+                    "contracts", Map.of("cli.clock@1", readContract("查询设备时间", true))));
             api(owner, "connectors/devices/" + id, json.writeValueAsString(Map.of("enabled", true)), 200);
             api(owner, "connectors/agents", json.writeValueAsString(Map.of("implementation", "local-acp",
                     "name", name, "deviceConnectorId", Long.toString(id), "toolId", "codex")), 201);
         }
         var reads = json.readTree(api(owner, path + "cli.clock", null, 200));
         assertEquals(2, reads.size());
+        assertEquals("east", reads.at("/0/inputSchema/properties/region/enum/0").asString());
+        assertEquals("READ_ONLY", reads.at("/0/policy/effect").asString());
         assertEquals("查询设备时间", reads.at("/0/description").asString());
         assertEquals("[]", api(other, path + "cli.clock", null, 200));
         publishTaskAgent(owner,"绑定核对");
@@ -2827,6 +2900,7 @@ class SecurityIntegrationTest {
                         "--spring.datasource.username=" + DB.getUsername(), "--spring.datasource.password=" + DB.getPassword(),
                         "--babata.oidc.issuer=" + ISSUER, "--babata.oidc.audience=" + AUD,
                         "--babata.oidc.jwks=http://127.0.0.1:" + keys.getAddress().getPort() + "/keys",
+                        "--babata.resources.allowed-targets=" + servers.targets(),
                         "--babata.models.encryption-key=" + encryptionKey,
                         "--babata.models.allowed-base-urls=" + baseUrl());
     }
@@ -4050,6 +4124,87 @@ class SecurityIntegrationTest {
     }
 
     /** 写操作必须确认，丢失业务回执后在第二个服务实例仍然只读对账。 */
+    @Test
+    void declaredDeviceWaitsForApproval() throws Exception {
+        var owner = jwt("confirm-device", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(owner, "chat");
+        var ticket = gatewayJson.readTree(api(owner, "devices/pair-tickets", "{}", 200)).get("ticket").asString();
+        var credentials = devices.link(ticket, "office");
+        long id = Long.parseLong(credentials.get("deviceId").toString());
+        var contract = new java.util.HashMap<>(readContract("提交区域订单", true));
+        contract.put("effect", "SIDE_EFFECT");
+        devices.receive("submit", id, "HELLO", Map.of("access", credentials.get("access"),
+                "capabilities", List.of("mcp.submit@1"), "contracts", Map.of("mcp.submit@1", contract)));
+        api(owner, "connectors/devices/" + id, "{\"enabled\":true}", 200);
+        var target = gatewayJson.readTree(api(owner, "capabilities/search?q=mcp.submit", null, 200)).get(0);
+        publishCapability(owner, target, 0, true);
+        var chat = openBabata(owner);
+        var response = gatewayJson.readTree(api(owner, chat, "{\"text\":\"设备审批测试\"}", 200, "device"));
+        assertEquals("run.interrupted", response.get("type").asString());
+        var card = gatewayJson.readTree(response.get("payload").asString());
+        assertEquals("office", card.path("resourceName").asString());
+        assertTrue(devices.poll("submit", id).isEmpty());
+        var endpoint = chat.replace("/messages", "/runs/") + response.get("runId").asString() + "/decision";
+        var body = gatewayJson.writeValueAsString(Map.of("callId", card.get("callId"), "approved", true));
+        api(owner, endpoint, body.replace("true", "true,\"input\":{}"), 400);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var reply = executor.submit(() -> api(owner, endpoint, body, 200));
+            Map<String, Object> message = Map.of();
+            for (int i = 0; i < 150 && message.isEmpty() && !reply.isDone(); i++) {
+                Thread.sleep(20);
+                message = devices.poll("submit", id);
+            }
+            assertEquals("east", gatewayJson.valueToTree(message).at("/input/region").asString());
+            devices.receive("submit", id, "TOOL_RESULT", Map.of("status", "SUCCEEDED",
+                    "callId", message.get("callId"), "output", Map.of("result", "O-1")));
+            var answer = reply.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(answer.contains("收到订单 O-1"), answer);
+            assertEquals(answer, api(owner, endpoint, body, 200));
+            assertTrue(devices.poll("submit", id).isEmpty());
+        }
+        assertEquals("[]", api(owner, "tasks", null, 200));
+    }
+
+    @Test
+    void chatApprovalRestoresOriginalTurn() throws Exception {
+        var owner = jwt("confirm-chat", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        var other = jwt("confirm-other", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(owner, "chat");
+        directResource(owner, "/mcp", "confirmchat", "list_orders",
+                "{\"rename\":{\"status\":\"state\"},\"constants\":{\"limit\":5}}", "WRITE", "HIGH");
+        var target = resourceCandidate(owner, "confirmchat");
+        publishCapability(owner, target, 0, true);
+        var before = servers.calls.get();
+        for (var mode : List.of("approve", "reject", "revoke")) {
+            String path = openBabata(owner);
+            var response = gatewayJson.readTree(api(owner, path, "{\"text\":\"会话审批测试\"}", 200, mode));
+            assertEquals("run.interrupted", response.get("type").asString(), response.toString());
+            var card = gatewayJson.readTree(api(owner, path, null, 200)).at("/0/approval");
+            assertEquals("pending", card.at("/input/status").asString());
+            assertFalse(card.has("snapshot"));
+            String endpoint = path.replace("/messages", "/runs/") + response.get("runId").asString() + "/decision";
+            var decision = gatewayJson.createObjectNode().put("callId", card.get("callId").asString())
+                    .put("approved", !mode.equals("reject"));
+            api(other, endpoint, decision.toString(), 404);
+            if (mode.equals("revoke")) {
+                publishCapability(owner, target, 1, false);
+                api(owner, endpoint, decision.toString(), 409);
+                decision.put("approved", false);
+            }
+            int original = port;
+            try (var app = conversationApp()) {
+                port = app.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+                var result = api(owner, endpoint, decision.toString(), 200);
+                assertTrue(result.contains(mode.equals("approve") ? "收到订单 O-1" : "run.cancelled"), result);
+                assertEquals(result, api(owner, endpoint, decision.toString(), 200));
+            } finally {
+                port = original;
+            }
+            assertEquals(before + 1, servers.calls.get());
+        }
+        assertEquals("[]", api(owner, "tasks", null, 200));
+    }
+
     @Test
     void m3Approval() throws Exception {
         var owner = jwt("m3-write", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);

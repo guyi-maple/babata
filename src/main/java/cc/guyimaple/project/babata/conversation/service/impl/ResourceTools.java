@@ -106,6 +106,15 @@ public class ResourceTools {
         for (String field : List.of("resourceId","capability","binding","publicationRevision"))
             request.set(field, target.get(field));
         request.set("input", body.get("input"));
-        return tasks.resourceTool(request, event::allows);
+        var receipt = tasks.resourceTool(request, event::allows);
+        if ("WAITING_USER".equals(receipt.path("status").asString(""))) {
+            var pending = JSON.createObjectNode();
+            pending.setAll((tools.jackson.databind.node.ObjectNode) receipt);
+            for (var field : List.of("capability", "resourceName", "risk", "effect", "publicationRevision"))
+                pending.set(field, target.get(field));
+            pending.set("input", body.get("input"));
+            return pending;
+        }
+        return receipt;
     }
 }
