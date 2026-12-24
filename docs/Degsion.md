@@ -1,27 +1,26 @@
-# Personal AI Assistant — 个人智能助手平台架构设计
+# Babata 个人智能助手平台架构设计
 
-- 版本：v1.1（按类别定义连接器）
-- 日期：2026-12-23
-- 状态：待实施、待技术验证
-- 目标读者：架构师、后端开发、设备端开发、前端开发及 AI 编码工具
-- 核心技术：Java / Spring Boot / Spring AI Agent / React / PostgreSQL
+- 版本：v1.2（主 Agent 自主编排与持久任务）
+- 日期：2026-12-24
+- 基线：当前工作区，含设备连接器迁移 026。实现和验收分别记录在[开发计划](../tasks.md)和[版本矩阵](version-matrix.md)。
 
-> 本文是新建平台的技术设计，而不是已有产品功能说明。代码、SQL、接口与协议示例为实现契约或伪代码，尚未编译或部署测试。Spring AI Agent 仍处于孵化阶段，具体依赖版本与 API 必须在 P0 锁定并通过集成测试。文中“必须”表示架构约束；“建议”表示可调整选型；标注“后期”的内容不纳入 MVP 验收。
+本文描述目标架构。§1.1 列出实现边界，§18 列出后续交付顺序。协议、伪代码、数据表和接口为设计契约，实际入口与运行方式见对应模块及 [README](../README.md)。
 
 ## 1. 产品定位与范围
 
 ### 1.1 目标
 
-构建一个以个人用户为中心、可自托管、可跨设备持续运行的智能助手。用户通过自然语言描述目标，助手自动发现可用能力、选择 Agent 或工作流、规划任务、操作设备及服务，并交付可追溯的工作成果。系统允许用户从网页配置和调试专业 Agent，但不要求每个用户亲手编排工作流。
+用户把工作交给一个主 Agent **Babata**。Babata 理解目标、补齐必要条件、发现账户可用能力，自动编排执行步骤并创建带触发条件的任务。用户可以离开对话，之后在其他会话中查询进度、调整要求、暂停或结束任务，核对交付物和操作记录。日常使用无需选择专业 Agent 或绘制流程图。
 
-核心能力：
+优先验证两类委派。一次工程修改交给指定电脑上的 Codex，验证设备绑定、专业委派和交付验收。定期筛选重庆后端岗位并按授权跟进 HR 回复，验证多次触发、跨轮记忆和外部沟通边界。会议与创作继续作为可组合能力。
 
-1. 连接手机、电脑、服务器等设备，获取经过授权的感知与执行能力。
-2. 调用多种模型、原生 Tool、MCP 服务、远程 Agent（A2A）。
-3. 执行一次性、定时、事件驱动、跨设备的长期任务。
-4. 通过工作流、主管委派和计划执行等方式组合专业 Agent。
-5. 管理个人知识、任务上下文、授权和交付资产。
-6. 在明确范围内自主执行，关键操作可暂停确认，所有外部影响可审计。
+|当前入口|已具备的基础|待补齐|
+|---|---|---|
+|conversation 会话与消息流|创建会话时指定 Agent 或 Agent 连接器，保存轮次和用量|默认 Babata，从对话追踪提案、任务及成果|
+|ManualTaskServiceImpl|单步 Agent 或连接器任务，手动、Cron、暂停、启用及运行快照|从提案创建任务并统一管理触发和版本|
+|PlanServiceImpl、PlanCompiler、FlowGram|创建流程时关联 Task，可发布版本、启动图、查看运行树；已有运行内动态计划|把目标编译为可重复触发的流程，复用同一个 Task|
+|设备与 Agent 连接器|设备启停、本地 ACP 工具绑定和文本交互，详见 §10.6|选择执行目标，验证工作区、写权限和修改结果|
+|场景验证|P3 合成招聘站，P4 隔离会议回归，P5 受控 Planner 与创作演示|真实招聘接入、Android 真机全程、真实规划模型与创作推理分别验收|
 
 ### 1.2 核心用例
 
@@ -33,6 +32,8 @@
 |UC-04|图片与视频创作|模型调用、异步生成、审核、FFmpeg 合成|可下载图片、视频与生成参数|
 |UC-05|通用办公|文件、外部应用、知识检索、审批|可执行、可查询、可恢复的个人任务|
 |UC-06|高级编排|动态 Agent 定义、工作流画布、调试|不用重新部署服务即可发布新 Agent/流程|
+|UC-07|工程委派|按项目定位设备与本地 ACP Agent|指定工作区内的差异、测试结果和未完成事项可核对|
+|UC-08|对话管理任务|澄清、创建、查询、修订、暂停、恢复、结束|跨会话定位原任务，可追溯历史要求|
 
 ### 1.3 范围约束
 
@@ -61,7 +62,7 @@ flowchart TB
   subgraph S[Assistant Server]
     API[REST API / SSE]
     DG[Device Gateway]
-    PA[Personal Assistant]
+    PA[Babata 主 Agent]
     TE[Task Engine]
     OR[Orchestration]
     RT[Spring AI Agent Runtime]
@@ -69,16 +70,23 @@ flowchart TB
     MEM[Memory and Artifact]
     SEC[Policy and Audit]
     API --> PA
-    API --> TE
-    PA --> TE
-    TE --> OR
-    OR --> AC[Agent 连接器]
-    PA --> AC
+    API -->|任务查询与控制| TE
+    PA -->|主 Agent 推理| RT
+    PA -->|发现候选| CAT[账户能力目录]
+    PA -->|结构化提案| VAL[任务服务校验与授权]
+    VAL -->|绑定版本与触发器| TE
+    TR[手动 / 定时 / 事件] --> TE
+    TE -->|运行快照| OR
+    OR --> CG
+    CG --> AC[Agent 连接器]
+    TE -->|状态与成果事件| PA
     AC -->|内置| RT
     AC -->|本地 ACP| DC[设备连接器]
     DC --> DG
     RT --> CG
+    TE --> MEM
     RT --> MEM
+    VAL --> SEC
     CG --> SEC
     CG --> DC
   end
@@ -97,12 +105,12 @@ flowchart TB
 |层|模块|职责|禁止依赖/行为|
 |---|---|---|---|
 |交互层|Web / App / IM Adapter|消息、任务、审批、资产、设备、编辑器|不能直接调用模型供应商密钥|
-|助手层|assistant-conversation|意图理解、澄清、创建任务、汇报|不能绕过任务授权直接执行危险操作|
-|任务层|assistant-task|调度、持久化、触发、租约、重试、取消、恢复|不保存完整文件或原始音视频|
-|编排层|assistant-orchestration|固定图、主管委派、Planner、Team|不直接访问设备通道|
-|Agent 层|assistant-agent|Agent 工厂、版本解析、运行、状态与事件适配|不暴露框架内部对象给外部 API|
-|能力层|assistant-capability|工具目录、动态发现、调用、结果归一化|所有副作用必须受策略检查|
-|设备层|assistant-device|配对、心跳、远程命令、状态回报|设备不得声明即获得权限|
+|助手层|conversation|意图理解、澄清、创建任务、汇报|不能绕过任务授权直接执行危险操作|
+|任务层|task|调度、持久化、触发、租约、重试、取消、恢复|不保存完整文件或原始音视频|
+|编排层|task 内编排包|固定图、主管委派、Planner、Team|不直接访问设备通道|
+|Agent 层|agent|Agent 工厂、版本解析、运行、状态与事件适配|不暴露框架内部对象给外部 API|
+|能力层|capability|工具目录、动态发现、调用、结果归一化|所有副作用必须受策略检查|
+|设备层|task 内设备包|配对、心跳、远程命令、状态回报|设备不得声明即获得权限|
 |数据层|memory / artifact|个人记忆、产物元数据及对象存储|不把未经验证的网页内容提升为系统指令|
 |横切层|security / event / observability|认证鉴权、审计、事件、指标、追踪|不输出明文凭据|
 
@@ -168,7 +176,7 @@ flowchart TB
 |演进|Redis（缓存/限流）、NATS JetStream（跨实例事件）、Temporal（复杂持久化流程）按需要选择|
 |部署|本地 Docker Compose 优先，Kubernetes 用于正式部署和推理服务|
 
-P0 必须创建版本矩阵，锁定 Maven BOM、依赖、Node/PNPM 和设备 SDK，并验证以下 API：ChatClientAgent、ModelGraphAgent、GraphAgent、AgentNodes.subAgent、AgentTools.asToolCallback、运行事件及 Checkpoint。不能假设这些类在任意历史 Spring AI 版本中存在。若实验 API 暂不可用，可在 adapter 层使用稳定 ChatClient 实现单 Agent，核心模型和任务契约不变。
+P0 已建立[版本矩阵](version-matrix.md)，升级时需核对 Maven BOM、依赖、Node/PNPM 和设备 SDK，并验证以下 API：ChatClientAgent、ModelGraphAgent、GraphAgent、AgentNodes.subAgent、AgentTools.asToolCallback、运行事件及 Checkpoint。不能假设这些类在任意历史 Spring AI 版本中存在。若实验 API 暂不可用，可在 adapter 层使用稳定 ChatClient 实现单 Agent，核心模型和任务契约不变。
 
 ## 4. 领域模型
 
@@ -220,34 +228,16 @@ erDiagram
 
 ## 5. Maven 模块与依赖边界
 
-```text
-personal-ai-assistant/
-  pom.xml                         # BOM & build conventions
-  assistant-domain/               # records, value objects, enums, interfaces
-  assistant-agent/                # Spring AI adapter, Agent registry/factory
-  assistant-orchestration/        # compiler + orchestration providers
-  assistant-task/                 # task/run/step lifecycle, scheduler, triggers
-  assistant-capability/           # catalog, dispatcher, tool/MCP/A2A adapter
-  assistant-device/               # pairing, gateway, command queue
-  assistant-memory/               # memory records, retrieval, isolation
-  assistant-artifact/             # object storage and artifact metadata
-  assistant-security/             # OIDC, permission enforcement, approval
-  assistant-event/                # domain events, outbox/inbox
-  assistant-observability/        # metrics, tracing, structured audit bridge
-  assistant-conversation/         # conversation and assistant intent service
-  assistant-api/                  # REST/SSE/controllers
-  assistant-bootstrap/            # application wiring, migration resources
-  plugins/                        # meeting, recruitment, image/video/3D
-  web-studio/
-  clients/desktop-worker/
-  clients/browser-extension/
-  clients/android/
-  deploy/compose/
-  deploy/k8s/
-  docs/
-```
+以根 POM 和架构测试为准。新增主助手能力沿用现有业务边界。
 
-依赖规则：domain 不依赖 Spring AI、ORM 或 Web；其他模块依赖 domain 公共契约，通过接口和领域事件协作；bootstrap 装配实现。API 依赖应用服务，不直接写表。插件只依赖公开 SPI。JPA Entity 不跨模块暴露，由 repository 映射至领域对象；禁止跨模块循环依赖。通过 ArchUnit 测试约束。
+|归属|职责|
+|---|---|
+|conversation|管理会话、澄清轮次、来源消息与任务引用，调用主 Agent，展示任务回执|
+|task|管理提案、任务修订、编排发布、触发、运行、审批、设备执行及结果。设备回执和步骤推进保留同一事务边界|
+|agent、model、capability、security|复用 Agent 运行与注册、模型适配、能力检索与分发、授权检查|
+|domain、api、common、application|共享契约、HTTP 通用处理、持久化与迁移、组合装配。Web 与各 Worker 保留现有入口|
+
+目标调用链为 conversation → task 提供的 SDK Starter → task 服务。结果通过事件回传，断线后按任务 ID 重查。新增 SDK 只暴露命令和查询契约，不传递 JPA 实体。两个业务模块保持可独立运行，禁止直接依赖对方实现或访问对方仓库。主 Agent 的工具由调用侧装配，功能模块不反向依赖业务模块。
 
 ### 5.1 连接器在现有模块中的归属
 
@@ -312,7 +302,7 @@ public interface AgentFactory {
 }
 
 public record RunContext(
-    Long ownerId, UUID taskId, UUID runId, UUID stepId,
+    Long ownerId, Long taskId, Long runId, Long stepId,
     String policySnapshotId, String traceId,
     Instant deadline, String idempotencyKey) {}
 ```
@@ -332,7 +322,24 @@ public record RunContext(
 
 子 Agent 默认只接收任务相关输入，独立的会话和工具权限；必要共享消息通过显式输入映射。对历史消息按预算压缩，保留原文引用及重要约束。LLM 不能直接获得凭据、内部连接信息或权限令牌。
 
-## 7. 多 Agent 编排
+## 7. Babata 主 Agent 与流程编排
+
+**从对话到任务的目标协议**
+
+1. **识别意图**。默认会话绑定账户配置的 Babata 发布版本。普通问答直接回复，查询走只读工具。委派工作时提取目标、交付标准、触发与停止条件。更新任务优先用会话中的任务引用，跨会话有多个候选时先澄清。
+2. **发现能力**。按 §9.1 查询可见候选，区分缺少配置、暂时离线和需要授权。只追问会改变结果或权限的缺项。无法执行时展示缺口和可行替代方案。
+3. **生成提案**。简单委派复用单步任务；重复流程编译成固定 Workflow；依赖中间结果的局部决策才使用 §7.3 的运行内 Planner。定时触发复用已发布计划，无需每次重新规划。
+4. **校验与提交**。服务端解析引用，校验输入输出、无环依赖、预算、时区、授权范围和交付条件。有明确委派且授权充分时自动提交；越出已有范围时展示目标、频率、外部影响和待授权项。模型无权自行批准。批准计划不等于批准所有外部操作。
+5. **执行与反馈**。任务引擎接管触发、等待和恢复。只有提交成功后才返回任务卡、下一次触发或首个运行号。Babata 根据持久化结果汇报完成、部分完成、失败或待处理，附证据链接。结果未知时先对账。
+
+|提案字段组（目标契约）|内容与可信来源|
+|---|---|
+|来源与修订|服务端绑定账户、会话、消息、提案 ID、修订号；修改时携带目标 Task 和预期版本|
+|用户意图|原始消息引用、目标、结构化约束、已确认偏好、验收标准、停止条件|
+|触发与执行|立即一次、手动、Cron 或事件；每个触发器映射入口和输入。单步执行器或流程节点、依赖、参数映射、交付物|
+|能力与策略|候选引用、所需权限、预算、超时、失败策略。服务端解析并冻结实际版本，授权来自有效 Grant|
+
+主 Agent 只获受限的能力查询、提案校验与提交、任务查询与变更、成果查询和请求审批工具。工具调用与工作台操作共享服务端校验。专业 Agent 只继承当前步骤所需权限，默认不继承创建任务或扩大授权的工具。
 
 ### 7.1 策略
 
@@ -422,6 +429,13 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
+**提案、任务与运行的一致性（待实现）**
+
+- 草稿提案独立保存，澄清、预览、校验失败均不注册触发器。提交按账户、提案 ID 和修订去重，同键不同内容报冲突。任务服务在同一事务内完成版本绑定、触发器、提交回执和 Outbox 写入。提交响应丢失可重取原任务。
+- 单步走已有执行器；图任务复用流程定义关联的 Task，抽取现有创建逻辑，避免同时调用创建流程和创建普通任务产生两条记录。立即执行只触发一次；定时任务默认等待首个到期点。手动、定时和外部事件均按绑定版本启动，保持旧入口兼容。
+- 任务修订保存目标、流程版本、触发策略、约束和授权引用。使用乐观锁更新，冲突时重读并展示差异。新版本只影响后续 Run，历史记录和运行中快照不改写。涉及执行目标或权限变化时重新校验，旧审批不能用于新参数。撤权立即阻止后续调用。
+- 暂停阻止新触发，恢复按漏触发策略处理；取消当前 Run 与终止整个 Task 分开。终止时关闭所有触发器并请求取消在途执行，保留已发生的外部结果。运行内重规划不得重写长期任务定义或扩大权限。
+
 ### 8.2 调度与并发
 
 - PostgreSQL 为任务状态权威。Scheduler 扫描到期触发器与 ready steps，支持多实例通过 FOR UPDATE SKIP LOCKED 领取。
@@ -483,6 +497,10 @@ Outbox 与领域状态同事务写入；消费者按 consumer_id + event_id 去�
 ## 9. Capability Gateway：工具、Skill 与插件
 
 ### 9.1 能力目录
+
+主 Agent 通过只读目录搜索能力，连接器仍按 §2.4 分类别调用。目录从模型、设备、Agent 实例及已注册工具派生描述，不复制密钥或建立另一套连接器配置。模型提供推理能力，设备声明实际工具，ACP 只代表接入协议，不能据此推断支持工程写入。
+
+每条候选包含用途、输入输出 Schema、提供者类别与实例引用、依赖设备、适用资源、风险和所需权限、在线状态、取消及恢复支持。先按账户、可见范围和任务约束过滤，再按能力匹配、指定设备和用户偏好排序。只把有限候选和必要参数交给模型。执行时重查版本、启停、授权、资源范围和在线状态。缺失或冲突的引用阻止投递。
 
 所有执行能力共享一个 Catalog，不同 Provider 负责发现和实现。类型：NATIVE_TOOL、MCP_TOOL、DEVICE_TOOL、HTTP_TOOL、A2A_AGENT、LOCAL_AGENT、TEAM、WORKFLOW。Skill 是知识及操作指南，不是天然可执行代码；Skill 中引用的工具仍受网关授权。
 
@@ -719,7 +737,15 @@ Artifact：id、owner_id、run_id、type、mime_type、filename、object_key、s
 
 ## 13. 数据库逻辑设计
 
-MVP 使用 PostgreSQL + Liquibase。以下是表级实现基线，列名与状态契约应在迁移文件中固定。所有业务表默认含 create_at, update_at；可变实体含 version（乐观锁）。大 payload 使用 artifact_ref。
+B1–B2 新增的逻辑记录由 task 管理，具体表名与迁移号在实施时确定。
+
+|记录|关键约束|
+|---|---|
+|任务提案与提交回执|账户、来源消息、提案 ID、修订、规范化内容摘要、校验状态、提交后的 Task ID。来源消息重放返回原提案，提交唯一键见 §8.1|
+|任务修订|按账户、Task、修订号只追加，保存目标与执行绑定，Run 快照引用修订。现有任务无提案也可继续运行|
+|任务进度记录|按账户、任务、业务对象键保存处理游标、结果引用和外部回执。跨轮去重依赖持久记录，不能依赖聊天摘要或模型记忆|
+
+使用 PostgreSQL + Liquibase。以下是目标表结构，列名与状态契约应在迁移文件中固定。所有业务表默认含 create_at, update_at；可变实体含 version（乐观锁）。大 payload 使用 artifact_ref。
 
 |表|核心字段|关键索引/约束|
 |---|---|---|
@@ -821,6 +847,8 @@ progress 可为 null，未知进度展示运行状态，不能捏造百分比。
 
 ### 14.2 前端信息架构
 
+默认进入 Babata 对话，日常导航优先展示任务、待确认事项、成果、记忆和连接器。任务卡显示目标、触发条件、绑定设备与 Agent、最近结果及下一次执行时间；修改前展示差异。Agent、Workflow 和 Team Studio 作为高级入口，可查看或调整生成的流程，修改也走同一版本校验。
+
 |页面|核心操作|
 |---|---|
 |助手首页|自然语言输入、附件、任务预览、对话/结果流|
@@ -885,16 +913,19 @@ sequenceDiagram
 
 ### 15.2 求职长期助手
 
+示例委派“定期扫描 BOSS 直聘重庆后端岗位，符合简历时帮我和 HR 沟通”。Babata 确认简历、频率、匹配标准、每日联系上限和自动回复边界。同一 Task 有两个入口，定时扫描按岗位去重并生成首次沟通，回复事件按会话和消息 ID 定位原岗位，直接处理新消息。每轮结束即释放执行资源，下一轮读取任务记录。若只有导入能力，明确展示缺口，经用户接受后仅启用导入与草稿流程。
+
 Task 配置：简历版本、岗位地区、技术关键词、薪资/工作方式偏好、排除条件、授权站点、每日处理量、投递与沟通策略、停止时间。
 
 ```mermaid
 flowchart TB
-  TR[Cron or new message event] --> C[Read permitted sources]
+  TR[Cron] --> C[Read permitted sources]
   C --> N[Normalize and deduplicate]
   N --> M[Match against resume and preferences]
   M --> D{Eligible and authorized?}
   D -->|No| L[Record reason and skip]
   D -->|Yes| P[Prepare application or reply]
+  MSG[New HR message] --> DEDUP[Resolve thread and deduplicate] --> P
   P --> A{Approval required?}
   A -->|Yes| H[Wait user]
   H -->|Approved| X[Send via allowed integration]
@@ -938,6 +969,12 @@ flowchart LR
 ### 15.4 图片、音频、视频
 
 创作 Agent / Planner 分解脚本、镜头表、素材、配音、字幕、合成、质量检查。每个镜头作为独立异步 Step，并发限制和失败重试。图片/视频模型 Provider 返回 job ID，后续持久化等待完成事件。FFmpeg 使用预注册命令模板，输入输出均为 artifact 引用。合成前检查素材齐全，合成后检查分辨率、时长、帧率、音轨、字幕、文件大小及可播放性。支持局部镜头重新生成与版本化资产，不重复计费已有成功镜头。
+
+### 15.5 指定工程委派给 Codex
+
+用户提出“让办公电脑上的 Codex 修改 Babata 登录逻辑并运行测试”。主 Agent 根据项目与工作区的授权映射，选择绑定该设备和工具的本地 ACP 连接器。工作区不唯一时先澄清。创建立即执行的单步任务，传递需求、允许修改的范围和验收命令，由专业 Agent 自行安排工程内步骤。提交、推送或部署需要单独授权。
+
+当前 §10.6 仅能验证文本轮次。写入前须验证适配器能限制工作区并处理权限请求，否则仅提供分析方案。验收以实际文件差异和测试回执为准，未运行测试须标明；断线后写入结果未知时先核对工作区，禁止自动重放修改或切换另一台电脑。
 
 ## 16. 可观测性、运维与部署
 
@@ -998,44 +1035,26 @@ Kubernetes：Deployment（API/Worker 初期同服务，后续分离）、Service
 |AC-20|两台电脑登记同名工具|仅所选电脑收到命令，增量、结果和取消按运行隔离|
 |AC-21|跨账户引用、循环嵌套、撤权、离线或工具撤下|拒绝非法引用或阻止投递，不切换到其他目标|
 |AC-22|同一提供商下两个模型迁移两次|恰有两个实例，旧发布版本解析一致，历史运行仍可追溯|
+|AC-23|对话提出一次委派并重放提交|只产生一个 Task 和一个首轮 Run；普通问答、缺少能力或拒绝授权时无执行|
+|AC-24|对话创建定时图，断开网页并重启服务|两次到期产生同一 Task 的两个 Run，复用绑定版本，无重复规划或重复执行|
+|AC-25|另一会话修改、暂停、恢复、终止任务|歧义先澄清，旧版本冲突可见，历史不变，停止后不再触发|
+|AC-26|模拟重庆岗位扫描与 HR 回复|重复岗位和消息不重复联系，回复不触发全量扫描，超范围操作等待审批，撤权后零发送|
+|AC-27|两台电脑登记同名 Codex|只改授权测试工作区，差异与测试报告可复查；不支持写入时明确降级，离线不换机|
 
 ## 18. 实施路线与编码任务
 
-每阶段必须有可运行的演示及自动化测试，禁止先做大量不闭环的 UI。具体期限由实现验证后估算。
+P0–P5 的交付记录及未验收项保留在 [tasks.md](../tasks.md)。新增 B1–B4 为当前优先顺序，阶段编号独立于历史 P 系列。每阶段需要可复现演示、自动回归和真实依赖验证记录，明确区分模拟与真实结果。
 
-|阶段|依赖|交付范围|完成定义|
-|---|---|---|---|
-|P0 技术验证|无|初始化仓库、版本矩阵、Spring AI Agent POC、OIDC/DB/S3 测试|ChatClientAgent、GraphAgent、subAgent/Tool、checkpoint 及事件示例可运行；记录不能用的能力|
-|P1 平台底座|P0|domain、模型连接器、内置 Agent 连接器、Agent Registry/Factory、Tool Registry、会话/SSE、安全基线|Web 可创建 Agent、测试模型与 mock Tool；版本发布、权限校验、用量可见|
-|P2 持久任务和基础编排|P1|Task/Run/Step、Outbox/Inbox、scheduler、审批、Workflow/Supervisor|重启可恢复、幂等、等待事件、取消、简单 Graph/Team；无绕过网关|
-|P3 电脑接入及求职模拟|P2|设备连接器、Device Hub、Go Worker、本地 ACP Agent 连接器、浏览器适配、Mock recruitment provider|配对、心跳、指定电脑运行 ACP 工具、命令去重、人工接管、模拟搜索与授权草稿/回复闭环|
-|P4 手机与会议|P3 Device 协议|Android Worker、音频资产、ASR、纪要 Agent、飞书 Adapter|手机实际录音及本地停止、上传恢复、合法授权后发布|
-|P5 智能编排与创作|P2/P3|动态 Planner、Team 嵌套、FlowGram Studio、ComfyUI/Blender/视频 Provider|动态计划 DAG、图发布、异步创作完成、模型 QA 资产|
-|P6 工程化|P1–P5|长期记忆、配额、审计、可观测性、备份恢复、K8s 部署|故障注入、安全回归、备份恢复演练及容量基准|
-|P7 后期扩展|实测需求|A2A 模型、NATS、独立 Worker 池、GroupChat/Blackboard、插件市场、多用户|明确可验证需求后拆分；不能提前成为 MVP 阻塞项|
+|阶段|依赖|交付与验收|
+|---|---|---|
+|B1 对话委派|会话、能力、单步任务|默认 Babata，发现候选、澄清、校验并创建一次任务，返回真实结果（AC-23）|
+|B2 持续执行|B1、现有编排和调度|生成固定流程，绑定 Cron 与事件，通过对话管理版本和状态（AC-24、25）|
+|B3 场景验收|求职依赖 B2，ACP 单步可从 B1 开始|求职长期跟进与指定工程委派分别验收（AC-26、27）|
+|B4 扩展与可靠性|B1–B3 实测|接通复杂任务动态规划，补真实模型、会议、创作验收和故障测试|
+|P6 工程化|随各阶段推进|授权、审计、配额、监控与恢复贯穿每批交付，容量和备份恢复单独演练|
+|P7 后期扩展|实测需求|按需扩展 A2A、独立 Worker 池、插件市场和多用户部署|
 
-### 18.1 第一批可直接交给 Coding Agent 的任务
-
-|任务 ID|内容|前置|验收|
-|---|---|---|---|
-|BOOT-01|Maven 多模块、BOM、CI、代码规范及 ArchUnit|无|mvn verify 成功|
-|BOOT-02|Compose PostgreSQL/S3、Liquibase、测试容器|BOOT-01|空库/升级测试通过|
-|AG-01|官方 Spring AI Agent API POC 与 adapter contract|BOOT-01|真实/Scripted 模型两类调用；记录锁定版本|
-|SEC-01|OIDC、owner context、Grant/Policy、SecretRef|BOOT-01/02|越权测试全部拒绝|
-|CAP-01|Capability catalog、Schema、mock provider、Invocation|SEC-01|工具调用校验、幂等、权限通过|
-|AG-02|AgentDefinition/Version、Factory、ToolCallback adapter|AG-01,CAP-01|发布并调试单 Agent|
-|RUN-01|Task/Run/Step、状态机、租约、预算|BOOT-02,SEC-01|并发领取、重试与恢复测试|
-|EVT-01|Outbox/Inbox、wait subscription、SSE|RUN-01|重复事件去重和断线恢复|
-|APR-01|Approval 状态与 payload hash|CAP-01,RUN-01|参数修改/过期/拒绝安全|
-|ORC-01|Workflow DSL 校验、顺序图、Supervisor|AG-02,RUN-01,APR-01|会议 mock 三节点执行|
-|WEB-01|Web 对话/任务/运行/审批/Agent 管理|SEC-01,AG-02,RUN-01|核心 E2E 通过|
-|DEV-01|协议 Schema、配对、WSS、命令持久化|EVT-01,CAP-01|模拟器断网/重连/重复命令通过|
-|DEV-02|Go Worker、受限浏览器适配、人工接管|DEV-01|本地测试页面可执行|
-|BUS-01|招聘 mock 完整场景|ORC-01,DEV-02|AC-13 通过|
-|MOB-01|Android 录音、文件上传、权限及通知|DEV-01|本地录音/取消/重试|
-|BUS-02|ASR、Meeting Agent、Feishu Adapter|MOB-01,ORC-01|AC-12 通过（需真实授权）|
-
-并行开发可按模块边界拆分任务，通过 OpenAPI/JSON Schema/Java interface 锁定契约。任务完成后必须提交实现、测试、README 及关键 ADR 变更。阶段验收前不将待完成能力标为已完成。
+第一批开发从 [B1 任务清单](../tasks.md#b1) 开始。先用已授权、无外部写入的能力验证完整对话链路，保留手动创建、流程编辑及原连接器入口。
 
 ## 19. 风险、开放问题和后期演进
 
@@ -1052,7 +1071,7 @@ Kubernetes：Deployment（API/Worker 初期同服务，后续分离）、Service
 |多实例协调复杂度|单实例起步，实测后引入路由/事件系统；数据库是状态权威|
 |上传大文件和 GPU 成本|对象存储、异步任务、分片、配额、按设备调度|
 
-产品名、目标部署环境、真实手机 Android 版本、飞书应用类型、招聘平台允许的接入方式、第三方模型预算、身份提供者和最终开源许可尚未由用户指定；不构成 P0 的阻塞项，相关真实集成上线前必须确认。
+目标部署环境、真实手机 Android 版本、飞书应用类型、招聘平台允许的接入方式、第三方模型预算、身份提供者和最终开源许可尚未由用户指定；不构成 P0 的阻塞项，相关真实集成上线前必须确认。
 
 ## 附录 A. 参考资料（实现前核对锁定版本）
 
