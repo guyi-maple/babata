@@ -27,7 +27,9 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
             ), picked AS (
                 SELECT s.id FROM task_step s
                 JOIN task_run r ON r.id = s.run_id AND r.owner_id = s.owner_id
-                WHERE (s.logical_step_id = 'main' OR r.graph_ready IS NOT NULL) AND (s.executor_ref LIKE 'agent:%' OR s.executor_ref LIKE 'agent-connector:%')
+                WHERE (s.logical_step_id = 'main' OR r.graph_ready IS NOT NULL)
+                  AND (s.executor_ref LIKE 'agent:%' OR s.executor_ref LIKE 'agent-connector:%'
+                    OR (r.version_snapshot->>'kind'='capability' AND r.version_snapshot->>'ref'=s.executor_ref))
                   AND s.due_at <= statement_timestamp()
                   AND s.status = 'QUEUED' AND ((r.graph_ready IS NULL AND r.state = 'QUEUED')
                     OR (r.graph_ready IS NOT NULL AND r.state = 'RUNNING')) AND r.deadline > statement_timestamp()
@@ -130,4 +132,8 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
     /** 按到期时间定位已批准的外部任务及待送达的取消命令，领取时再按运行加锁复核。 */
     Optional<TaskStepEntity> findFirstByExecutorRefAndReasonInAndDueAtLessThanEqualOrderByDueAtAscIdAsc(
             String executor, List<String> reasons, java.time.Instant now);
+    /** 批量锁定同一授权的运行关联记录，按主键排序。 */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    java.util.List<TaskStepEntity> findLockedByOwnerIdAndRunIdInOrderById(Long owner, java.util.List<Long> ids);
+
 }

@@ -16,5 +16,8 @@ public class DeviceCapabilityEntity extends SuperEntity {
     private Long ownerId;
     private Long deviceId;
     private String scope;
+    // 撤下再上报时使已确认的旧能力绑定失效。
+    @Version
+    private long generation;
     private boolean declared;
 }

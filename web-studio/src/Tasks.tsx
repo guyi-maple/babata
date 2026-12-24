@@ -7,12 +7,11 @@ import { CopyText, Fail, Header, time, useAction } from './ui'
 import { useUpdates } from './useUpdates'
 import { labels, terminal } from './taskState'
 import type { Go } from './Workspace'
-import { Recruitment } from './Recruitment'
 import './tasks.css'
 
 type Task = {
   id: string; objective: string; executor: string; version: number; state: string; nextFireAt?: string
-  policy: { mode?: string; mockAllowed?: boolean; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
+  policy: { publication?: string; type?: string; retired?: boolean; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
 }
 type History = { planVersion?: number; triggerVersion?: number; runId: string; createdAt: string; state: string; usedTokens: number }
 type Run = History & {
@@ -26,7 +25,7 @@ type Approval = {
   version: number; payloadHash: string; text: string; calls: number; result?: string; history: string[]
   grantId?: string; invocationId: string; risk: string
 }
-const kind = (t: Task) => t.executor === 'recruitment' ? '求职任务' : t.policy.cron ? '定时任务' : t.policy.event ? '事件任务' :
+const kind = (t: Task) => t.policy.retired ? '历史任务' : t.policy.cron ? '定时任务' : t.policy.event ? '事件任务' :
   t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' : '手动任务'
 const detail = (id: string) => 'task-' + id
 const runRoute = (id: string) => 'run-' + id
@@ -77,19 +76,17 @@ function TaskList({ go }: { go: Go }) {
   </>
 }
 
-type Draft = { tokenBudget?: number | null; agentConnectorId: string; objective: string; schedule: string; cron?: string; timezone?: string; target?: string; mode?: string }
+type Draft = { tokenBudget?: number | null; agentConnectorId: string; objective: string; schedule: string; cron?: string; timezone?: string }
 function CreateTask({ go, close }: { go: Go; close: () => void }) {
   const agents = useList<AgentConnector>('connectors/agents', 15000)
   const { run, busy } = useAction()
   const [form] = Form.useForm<Draft>()
   const timed = Form.useWatch('schedule', form) === 'cron'
-  const writing = Form.useWatch('mode', form) === 'write'
   const target = Form.useWatch('agentConnectorId', form)
   const local = agents.data?.some(a => a.id === target && a.toolId)
   const published = agents.data?.filter(a => a.available)
   const submit = (values: Draft) => run('create', async () => {
-    const options = { ...(timed ? { cron: values.cron, timezone: values.timezone } : {}),
-      ...(writing ? { target: values.target } : {}) }
+    const options = { ...(timed ? { cron: values.cron, timezone: values.timezone } : {}) }
     const { id } = await api<Task>('tasks', { body: { agentConnectorId: values.agentConnectorId, objective: values.objective, tokenBudget: local ? undefined : values.tokenBudget ?? undefined, options } })
     await refresh('tasks')
     go('tasks', detail(id))
@@ -98,7 +95,7 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
     confirmLoading={!!busy} okButtonProps={{ disabled: !published?.length }}>
     {agents.isError ? <Fail query={agents}/> : !published ? <Spin/> : !published.length ?
       <Button onClick={() => go('agent-connectors')}>前往 Agent 连接器</Button> :
-      <Form form={form} layout="vertical" onFinish={submit} initialValues={{ schedule: 'manual', mode: 'normal',
+      <Form form={form} layout="vertical" onFinish={submit} initialValues={{ schedule: 'manual',
         cron: '0 0 9 * * MON-FRI', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }}>
         <Form.Item name="objective" label="任务目标" rules={[{ required: true, whitespace: true }]}>
           <Input.TextArea rows={2} maxLength={2000} placeholder="例如，整理当天的会议要点"/>
@@ -118,12 +115,21 @@ function CreateTask({ go, close }: { go: Go; close: () => void }) {
         ]}>
           <InputNumber style={{ width: '100%' }} placeholder="不限额（可选）"/>
         </Form.Item>}
-        <Form.Item name="mode" label="执行前操作"><Select options={[
-          { value:'normal', label:'直接执行' }, { value:'write', label:'审批后模拟发布' }]}/></Form.Item>
-        {writing && <Form.Item name="target" label="发布目标" extra="每次运行均需审批。"
-          rules={[{ required: true, whitespace: true }]}><Input maxLength={256}/></Form.Item>}
       </Form>}
   </Modal>
+}
+
+function Archive({ path }: { path: string }) {
+  const [offset, setOffset] = useState(0)
+  const route = path + '/archive?limit=50&offset=' + offset
+  const rows = useQuery({queryKey:[route], queryFn:() => api<{id:string; data:unknown}[]>(route)})
+  if (rows.isError) return <Fail query={rows}/>
+  return <div className="panel"><strong>来源已下线 · 历史记录只读</strong>
+    {rows.data?.map(row => <details key={row.id}><summary>记录 {row.id}</summary>
+      <pre>{JSON.stringify(row.data, null, 2)}</pre></details>)}
+    <Button disabled={!offset} onClick={() => setOffset(offset-50)}>上一页</Button>
+    <Button disabled={rows.data?.length !== 50} onClick={() => setOffset(offset+50)}>下一页</Button>
+  </div>
 }
 
 function TaskView({ id, go }: { id: string; go: Go }) {
@@ -150,7 +156,7 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     <Back go={go}/>
     <Header title={t.objective} sub={kind(t) + ' · ' + t.executor}>
       <div className="row"><State value={t.state}/>
-        {(active || t.state === 'PAUSED') &&
+        {!t.policy.retired && (active || t.state === 'PAUSED') &&
           <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
       </div>
     </Header>
@@ -161,18 +167,18 @@ function TaskView({ id, go }: { id: string; go: Go }) {
     {t.policy.input && <div className="panel">
       {t.policy.event && <p>触发事件 {t.policy.event}</p>}
       <details><summary>已确认的流程输入</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t.policy.input}</p></details>
-      {active && <Button disabled={!!busy} onClick={launch}>立即运行</Button>}
+      {active && (!t.policy.publication || t.policy.type === "MANUAL") && <Button disabled={!!busy} onClick={launch}>立即运行</Button>}
     </div>}
     {t.state === 'PAUSED' && <p className="taskNote">已暂停后续触发，正在进行的运行不受影响。</p>}
-    {active && !t.policy.acpDevice && (t.executor.startsWith('agent:') || t.executor.startsWith('agent-connector:')) && <div className="panel taskStart">
+    {active && !t.policy.gatewayCall && !t.policy.acpDevice && (t.executor.startsWith('agent:') || t.executor.startsWith('agent-connector:')) && <div className="panel taskStart">
       <label htmlFor="run-input">本次输入</label>
-      {t.policy.target && <p>审批后模拟发布至 {t.policy.target}</p>}
+      {t.policy.target && <p>原审批目标  {t.policy.target}</p>}
       <Input.TextArea id="run-input" rows={3} value={text} maxLength={32000} placeholder={t.objective}
         onChange={e => { setText(e.target.value); key.current = crypto.randomUUID() }}/>
       <Button type="primary" disabled={!text.trim() || !!busy} loading={busy === 'start'} onClick={launch}
         icon={<Play size={15}/>}>立即运行</Button>
     </div>}
-    {t.executor === 'recruitment' && <Recruitment task={id} active={active} mock={t.policy.mode === 'MOCK'} allowed={!!t.policy.mockAllowed}/>}
+    {t.policy.retired && <Archive path={path}/>}
     <h3>运行历史</h3>
     {history.isError ? <Fail query={history}/> : !history.data ? <Spin/> : !history.data.length ?
       <div className="panel empty">还没有运行记录</div> :
@@ -194,7 +200,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
       const status = await api<Run>(path, { signal })
       const [steps, tree] = await Promise.all([
         api<Step[]>(path + '/steps', { signal }),
-        ['agent', 'device', 'recruitment'].includes(status.kind) ? undefined : api<Node[]>(path + '/tree', { signal }),
+        ['teams','workflows','flowgram'].includes(status.kind) ? api<Node[]>(path + '/tree', { signal }) : undefined,
       ])
       const audit = status.write && (!tree || tree.some(n => n.type === 'APPROVAL' && n.state !== 'BLOCKED'))
       const receipt = audit ? await api<Approval>(path + '/audit', { signal }).catch(error => {
@@ -207,7 +213,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
   const offline = useUpdates(id, terminal(q.data?.status.state))
   if (!q.data) return <><Back go={go}/>{q.isError ? <Fail query={q}/> : <Spin/>}</>
   const { status: r, steps, tree, receipt } = q.data
-  const nodes = tree ?? steps.map(s => ({ id:s.logicalStepId, state:s.state, type:r.kind === 'recruitment' ? '求职处理' : r.kind === 'device' ? 'DEVICE' : 'AGENT', parents:[], executor:r.agentVersionId }))
+  const nodes = tree ?? steps.map(s => ({ id:s.logicalStepId, state:s.state, type:r.kind === 'capability' ? '能力调用' : r.kind === 'device' ? 'DEVICE' : 'AGENT', parents:[], executor:r.agentVersionId }))
   const cancel = () => run('cancel', async () => {
     await api(path + '/cancel', { body: {}, key: crypto.randomUUID() })
     await q.refetch()

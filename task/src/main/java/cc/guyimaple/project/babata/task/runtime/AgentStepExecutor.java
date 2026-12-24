@@ -24,6 +24,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 final class AgentStepExecutor implements StepExecutor {
     private final cc.guyimaple.project.babata.device.domain.repository.DeviceConnectorRepository devices;
+    private final cc.guyimaple.project.babata.capability.service.CapabilitySearch catalog;
+    private final cc.guyimaple.project.babata.task.domain.repository.GatewayCallRepository gatewayCalls;
+    private final cc.guyimaple.project.babata.task.service.CapabilityGateway gateway;
     private final ExecutionJournal journal;
     private final StepLeaseService leases;
     private final cc.guyimaple.project.agent.registry.service.AgentConnectorService instances;
@@ -42,6 +45,9 @@ final class AgentStepExecutor implements StepExecutor {
         context.setAuthentication(identity);
         try {
             SecurityContextHolder.setContext(context);
+            // 按运行快照分流，新增提供方不需要在调度器登记名称。
+            if (!attempt.executorRef().startsWith("agent:") && !attempt.executorRef().startsWith("agent-connector:"))
+                return gateway.executeApproved(attempt);
             var prepared = Objects.requireNonNull(transactions.execute(status -> prepare(attempt)));
             if (!identity.active() || Thread.currentThread().isInterrupted()) throw new IllegalStateException();
             var handle = prepared.agent().start(prepared.input(), prepared.context());
@@ -102,6 +108,13 @@ final class AgentStepExecutor implements StepExecutor {
         if (snapshot.get("policy") instanceof Map<?,?> policy && policy.get("acpDevice") instanceof String device) {
             devices.findByOwnerIdAndDeviceId(a.ownerId(), Long.valueOf(device))
                     .filter(d -> d.isEnabled() && d.getVersion().toString().equals(policy.get("acpVersion"))).orElseThrow();
+        }
+        // 运行队列可能跨越重配、断线和重新发布，绑定实际连接后再验证一次。
+        if (snapshot.get("policy") instanceof Map<?,?> policy && policy.get("gatewayCall") instanceof String call) {
+            var row = gatewayCalls.findByOwnerIdAndId(a.ownerId(),Long.valueOf(call)).orElseThrow();
+            var current = catalog.resolve(ref);
+            if (row.getRunId()!=a.runId() || !row.getRef().equals(ref) || !row.getBinding().equals(current.binding())
+                    || !"AVAILABLE".equals(current.status())) throw new IllegalStateException();
         }
         UUID execution = UUID.randomUUID();
         var session = "run:" + a.runId() + (run.getGraphReady() == null ? "" : ":step:" + a.stepId());

@@ -69,7 +69,7 @@ pnpm dev
 ### 任务与审批工作台
 
 - 在「任务中心」选择已发布的 Agent，创建手动或定时任务。定时任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、已用与预留 Token、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
-- 需要模拟发布时，新建任务时选择「审批后模拟发布」。在手机或桌面「审批中心」核对目标、正文、有效期及摘要，二次确认批准或拒绝。模拟发布不访问外部应用。
+- 审批中心按运行展示已登记的目标、摘要和状态。原有模拟写入入口仅用于集成测试。
 - 当前标签页按登录主体记住任务或运行标识和 SSE 序号，刷新、重登或断线后从服务器恢复。会话存储不保存令牌、输入正文或审批内容。通过编排接口创建的运行也可在任务中心查看。
 
 ### 隔离浏览器验收
@@ -155,7 +155,18 @@ mvn -pl application -am test -Dtest=StudioE2eIT -Dsurefire.failIfNoSpecifiedTest
 |`GET /api/v1/capabilities/search?q=codex&limit=10`|在本人候选的名称、用途、类型、引用、设备名和工具标识中匹配关键词，忽略大小写。q 可省略，最多 128 字符；limit 默认 10，允许 1–50。优先返回可用项，再按名称精确匹配与稳定引用排序|
 |`GET /api/v1/task-proposals/{id}`|查询本人的当前提案修订、来源、正文、摘要与可选回执。无权访问或不存在返回 404|
 
-目录返回内置只读工具、模型、已发布 Agent、设备工具和已绑定的本地 ACP。自动创建的 Agent 连接器仅展示当前发布版本，手动绑定可保留指定历史版本。设备工具通过 deviceId 区分同名操作，ACP 仅声明文本输入输出。候选的 requiredPermissions 是调用要求，实际执行仍需服务端复核。AVAILABLE 表示配置及本地状态允许尝试，不探测上游服务；DISABLED、OFFLINE、TOOL_MISSING、MISSING_CREDENTIAL 分别表示停用、离线、绑定工具已撤下或缺少模型凭据。
+目录按认证账户汇总内置工具、扩展 Provider、模型依赖、已发布 Agent、设备工具、本地 ACP、团队和工作流。自动 Agent 连接器只展示当前发布版本，手动绑定可保留指定历史版本。Babata 通过任务 SDK 调用 `POST /api/v1/delegations/discover`，以 `{"goal":"本轮目标"}` 获取最多 20 个候选。返回的说明与模式仅供规划，不能用于确认调用。
+
+#### 通过能力网关调用
+
+以下请求均需登录，路径前缀为 `/api/v1/capabilities`。可从搜索结果选取 `current.time@1` 验证。接口定义见 [OpenAPI](docs/run-control.openapi.yaml)。
+
+1. 从 `GET /search` 原样复制 `ref` 和 `binding`。前者标识来源实例与接口版本，后者固定账户、实际目标、模式、策略及连接代次。来源状态 `AVAILABLE` 仅表示本地检查通过。`OFFLINE`、`DISABLED`、`MISSING_PERMISSION`、`MISSING_CREDENTIAL`、`TOOL_MISSING` 分别表示离线、停用、缺权限、缺凭据、绑定工具已撤下。撤下的独立实例不再返回。模型只作依赖，原生画布 v2 在此标为 `UNSUPPORTED_SCHEMA`，继续使用原执行器。
+2. `GET /publications` 查看本人发布记录。首次 `POST /publications` 提交 `{"ref":"current.time@1","binding":"<指纹>","revision":0,"enabled":true,"quota":3}`。此后修改须使用最新 revision，停用传 enabled=false。每次变更废止旧审批并请求取消旧版本的本地运行。quota 为本次发布允许的调用次数，范围 1–10000，覆盖原额度。来源另行授权，原分类接口保留各自的权限规则。
+3. `POST /calls` 带 `Idempotency-Key` 和 `{"ref":"current.time@1","binding":"<指纹>","input":{"timezone":"UTC"}}`。用户核对输入、目标与风险后，在十分钟内向 `POST /calls/{id}/decision` 发送 `{"approved":true,"digest":"<原摘要>"}`。拒绝传 false。审批通过预留一次额度，含结果不明的尝试。同键同参重放已有记录，改参、额度耗尽或授权失效返回 409。参数不符返回 400，无本人记录返回 404。
+4. `GET /calls/{id}` 查询结果。异步受理返回 externalId 或 runId。支持取消时用 `POST /calls/{id}/cancel`，以实际回执为准。投递中断进入 `UNKNOWN_EFFECT`，只按原操作键或外部号对账。来源不支持查询或授权已失效时人工核对，不能直接换键重试。未报告费用标为 UNKNOWN。
+
+扩展在任务进程注册可信 `CapabilityProvider` Bean，声明唯一的提供方、资源标识、代码与版本。visibleTo 和 authorized 默认拒绝。资源标识、说明及 Schema 只能包含可公开的元数据，凭据在适配器内部解析。资产字段按方向声明引用数组，每项提供 ref、mediaType、bytes，网关检查声明，提供方还须校验账户归属与实际文件。异步来源实现 start 和 query，支持取消时实现 cancel。来源必须遵守调用 deadline，复用 operationKey，并在实际操作前检查资源许可。变更契约或替换实例须更新版本或资源标识。
 
 任务内部使用 `TaskProposalService`。draft 接收可信来源和 ProposalContent，修订从 1 开始，revise 指定预期修订。待澄清字段填入 missing。完整草稿须有验收标准、执行引用和触发方式（IMMEDIATE、MANUAL、CRON 或 EVENT）。保存提案不会注册触发器。recordSubmission 须在任务创建事务中调用，成功后提案冻结。没有面向客户端的来源或回执写接口。
 
@@ -186,24 +197,18 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*+babata*,T
 mvn -pl application -am test '-Dtest=SecurityIntegrationTest#b2*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-## B3 指定电脑与持续求职
+## 指定电脑
 
 **工程委派**　先按[设备接入指南](docs/device/README.md#codex-单文件工程委派)配置工具和本地许可，再让 Babata 将指定文件的修改和验收交给指定电脑。提案显示设备名、编号、工具和连接器。确认后仅投递一次，Codex 提供候选文件，本机验收通过后才替换。通用 ACP 不能由能力名推断写权限。无本地许可时 Codex 只分析，断线使用原设备的 `-reconcile` 核对。
 
-**合成求职**　向 Babata 说明“使用合成站演示，按 Java-v1 简历每天上海时间九点筛选重庆后端，最低 15K，排除外包，每天最多首次沟通一个岗位”。核对提案后进入任务中心，可查看匹配证据、模拟回执、注入合成 HR 消息、核对草稿或撤销模拟发送权限。只自动回答限定的开发方向问题，同一会话有待审内容时须先处理，再投递下一条。结束求职时按任务编号发起终止并确认。
+## 从对话创建能力任务
 
-**人工导入**　向 Babata 指定“人工导入重庆后端岗位，按 Go-v1 简历匹配，最低 20K”。在任务详情导入有权使用的脱敏材料。简历版本只代表本人确认的开发方向，支持 Java-v1 和 Go-v1。岗位需提供稳定编号、会话编号和包含地区、方向、技能、K 月薪的描述。本人接管后可导入该会话的 HR 消息。工作台仅生成草稿，不登录招聘平台，不代发或投递。
+Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建议只说明缺口，不授予权限。工具和扩展需先[通过能力网关发布](#通过能力网关调用)。同名实例按完整引用区分，提案冻结输入、目标指纹、触发条件及发布修订。版本变化后需重新提案。
 
-|接口（均位于 /api/v1）|用途|
-|---|---|
-|POST /delegations/recruit|由可信会话 SDK 提交 mode、resume、salaryK、exclude 和来源。MOCK 另传六字段 cron 和 dailyLimit，IMPORT 无定时器。两种模式都需确认提案|
-|GET /tasks/{id}/recruitment|查看岗位、消息、状态、草稿和合成回执|
-|POST /tasks/{id}/recruitment/import|仅 IMPORT，提交最多 50 条 `[{"id":"j1","thread":"hr1","body":"重庆 Go 后端 25-35K"}]`|
-|POST /tasks/{id}/recruitment/messages|提交 `{"job":"j1","thread":"hr1","id":"m1","body":"请介绍开发方向"}`，同一消息保持原编号|
-|POST /tasks/{id}/recruitment/{item}/decision|If-Match 指定记录版本，action 可选 APPROVE、REJECT、HANDOFF。仅合成站允许 APPROVE|
-|POST /tasks/{id}/recruitment/revoke|撤销该任务的模拟发送权限，恢复调度也不会重新授权|
-
-详细证据、测试命令、真实平台接入限制见 [B3 验收记录](docs/b3-acceptance.md)。
+- 普通问答、配置建议、澄清与未确认提案均不创建活动任务。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
+- `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。即时任务只提交一次，重复触发只允许只读能力。支持 MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名），每次实际投递使用一次额度。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
+- 已发布团队与工作流支持单次提案，沿用各自的节点权限和审批。文本助手仍支持顺序组合，设备操作须明确目标，平台确认不能替代设备本机许可。
+- 对话可以按名称或编号查询与变更任务。分离部署沿用任务 SDK、用户身份及服务凭据。旧来源的历史记录通过 `GET /api/v1/tasks/{id}/archive` 只读查询。见[切换、验收与回退](docs/g2-cutover.md)。
 
 ## 持久任务与运行控制
 
@@ -244,6 +249,8 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#b2*+babata*,TaskMig
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
 
 ### 里程碑三　Workflow 与 Supervisor
+
+下方模拟转写与写入示例仅适用于集成测试，生产不加载测试处理器。
 
 使用 `/api/v1` 下的 [编排接口](docs/run-control.openapi.yaml)。下例中 `101` 为 Agent ID，`202` 为发布响应的 id（版本主键），请换成当前账户实际值。示例 Agent 使用默认工具。
 
@@ -286,7 +293,6 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#b2*+babata*,TaskMig
 |定时| `{"cron":"0 0 9 * * MON-FRI","timezone":"Asia/Shanghai","misfire":"ONCE"}` |Spring 六字段 Cron，定时输入使用 objective。超过 5 秒视为漏触发，默认 SKIP，ONCE 只补一次。reentry 默认 SKIP，ALLOW 允许重叠排队，执行仍受任务并发限制。|
 |等待用户| `{"waitType":"USER_INPUT","correlation":"request-1"}` |POST `/signals`，正文 `{"correlation":"request-1"}`。每条信号只消费一次，允许提前提交。|
 |等待成功| `{"waitType":"TASK_COMPLETED","correlation":"301"}` |同账户运行 301 成功后恢复。|
-|模拟写入| `{"target":"demo-box","mode":"TIMEOUT"}` |可选 SYNC（默认）、ASYNC、TIMEOUT、CANCEL。审批通过前调用次数为零。|
 
 1. GET `/tasks?state=ACTIVE&limit=20` 或 `/approvals?status=PENDING&limit=20`，使用响应头 X-Next-Cursor 翻页。GET `/tasks/{id}` 读取 ETag，作为 If-Match 传给 POST `/tasks/{id}/pause` 或 `/tasks/{id}/activate`。恢复时跳过暂停期间的周期。
 2. 运行进入 WAITING_USER 后，GET `/runs/{id}/audit` 核对原文、目标和摘要。POST `/approvals/{id}/decision`，If-Match 传审批 version，正文为 `{"approved":true,"payloadHash":"原摘要"}`。过期、重放、摘要或版本冲突返回 409。批准后后台复核目标、正文摘要和有效期。TIMEOUT 先进入 WAITING_EVENT，再按调用号查询本地回执。审计中的 calls 记录实际模拟调用次数。
@@ -482,9 +488,9 @@ mvn -pl application -am test '-Dtest=DynamicPlanTest,SecurityIntegrationTest#dyn
 
 ## B4 从对话运行已发布的工作流
 
-先在当前账户发布一个动态计划或创作工作流。绑定 Babata 后，在新消息中输入 `运行工作流 #123 提取负责人和日期，原文：小林负责在 2027-01-06 发布。`，将 123 换成流程定义 ID。检查提案中的版本、执行器、策略与输入后确认。提案之后如果又发布了新版本，需要重新发起。同一张卡重复确认只返回原回执。当前入口要求明确的编号，不能通过模糊名称选取目标。
+先在账户中发布工作流，在对话中说明目标和输入。Babata 可从目录选择适用版本，无需固定命令或工作流编号。核对提案中的版本与输入后确认。若定义重新发布，旧提案不可执行。重复确认已提交的卡片只返回原回执。
 
-动态计划的 `policy.allow` 需留空。模型只使用已经授权的文本助手和计划指定的渲染模板。每次运行每种渲染模板只允许提交一次。三次重规划之后仍需修订或下一轮放不下时，前往任务中心查看各轮成果，选择确认或取消。模拟会议的输入格式为 `运行工作流 #123 stream-case meeting-ready`，两个参数分别为模拟音频标识和等待信号。模拟审批不会写入飞书。
+动态计划的 `policy.allow` 需留空。模型只使用已经授权的文本助手和计划指定的渲染模板。每次运行每种渲染模板只允许提交一次。三次重规划之后仍需修订或下一轮放不下时，前往任务中心查看各轮成果，选择确认或取消。
 
 两个新增模板都以当前账户的图片步骤为唯一直接前驱。
 

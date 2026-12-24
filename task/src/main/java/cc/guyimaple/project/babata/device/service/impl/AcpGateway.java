@@ -68,7 +68,7 @@ public class AcpGateway {
             valid = () -> jwt.getToken().getExpiresAt() != null && clock.instant().isBefore(jwt.getToken().getExpiresAt());
         else throw new NoSuchElementException();
         var instance = access.enabled(owner, deviceId).orElseThrow();
-        var binding = new DeviceBinding(owner, deviceId, instance.getVersion(), device.getSessionId(), "acp." + toolId + "@1", valid);
+        var binding = new DeviceBinding(owner, deviceId, instance.getVersion(), device.getSessionId(), "acp." + toolId + "@1", null, valid);
         if (!supports(binding.scope()) || !allowed(binding)) throw new NoSuchElementException();
         return new AgentConnector() {
             /** 每台设备串行执行本地 Agent，超时后不自动重发。 */

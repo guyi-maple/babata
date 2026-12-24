@@ -32,4 +32,8 @@ public interface TaskRunRepository extends JpaRepository<TaskRunEntity, Long> {
 
     /** 仅返回归属当前账户的指定记录。 */
     Optional<TaskRunEntity> findByOwnerIdAndId(Long ownerId, Long id);
+    /** 批量锁定同一授权的运行关联记录，按主键排序。 */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    java.util.List<TaskRunEntity> findLockedByOwnerIdAndIdInOrderById(Long owner, java.util.List<Long> ids);
+
 }

@@ -92,3 +92,9 @@ databaseChangeLog:
   - include:
       file: changes/031-workflow-receipts.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/032-gateway.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/033-retired-sources.sql
+      relativeToChangelogFile: true

@@ -5,6 +5,8 @@ import cc.guyimaple.project.babata.device.domain.entity.DeviceEntity;
 import cc.guyimaple.project.babata.device.domain.repository.DeviceCapabilityRepository;
 import cc.guyimaple.project.babata.device.domain.repository.DeviceRepository;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
+import cc.guyimaple.project.babata.capability.*;
+import tools.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -50,7 +52,7 @@ public class DeviceTools {
             var d = online.get(row.getDeviceId());
             var instance = instances.get(row.getDeviceId());
             if (d == null || instance == null || !instance.isEnabled()) continue;
-            var binding = new DeviceBinding(event.owner(), d.getId(), instance.getVersion(), d.getSessionId(), row.getScope(), event.active());
+            var binding = new DeviceBinding(event.owner(), d.getId(), instance.getVersion(), d.getSessionId(), row.getScope(), row.getGeneration(), event.active());
             // 自定义能力仅上报标识，以注册记录编号避免工具名超长或归一化冲突。
             var op = OPERATIONS.get(row.getScope());
             var suffix = op == null ? "custom_" + row.getId() : row.getScope().replace('.', '_').replace('@', '_');
@@ -65,6 +67,23 @@ public class DeviceTools {
                 public String call(String input) { return invoke(binding, op, input); }
             });
         }
+    }
+
+    /** 固定真实连接与声明代次，出队前再次检查发布授权。 */
+    public ProviderReceipt invokeBound(long owner, CapabilityCandidate target, JsonNode input,
+                                       java.util.function.BooleanSupplier active) {
+        var id = Long.valueOf(target.deviceId());
+        var device = devices.findByOwnerIdAndId(owner, id).orElseThrow(TaskConflict::new);
+        var scope = target.toolId();
+        var row = capabilities.findByOwnerIdAndDeviceIdAndScope(owner, id, scope)
+                .filter(c -> c.isDeclared()).orElseThrow(TaskConflict::new);
+        var binding = new DeviceBinding(owner, id, Long.parseLong(target.deviceVersion()), device.getSessionId(),
+                scope, row.getGeneration(), active);
+        var actual = CapabilityBinding.digest(owner, target.ref(), target.kind(), target.inputSchema(),
+                target.outputSchema(), target.policy(), target.deviceVersion(), new Object[]{binding.session(), binding.generation()});
+        if (!actual.equals(target.binding())) throw new TaskConflict();
+        var result = JSON.readTree(invoke(binding, OPERATIONS.get(scope), input.toString()));
+        return new ProviderReceipt(result.path("status").asString(), null, result.get("output"));
     }
 
     private String invoke(DeviceBinding binding, DeviceOperation op, String raw) {
@@ -111,7 +130,7 @@ public class DeviceTools {
             throw new TaskConflict();
         // 上层已锁定设备，投递和回包时均检查最新全量声明。
         capabilities.findByOwnerIdAndDeviceIdAndScope(b.owner(), b.device(), b.scope())
-                .filter(c -> c.isDeclared()).orElseThrow(TaskConflict::new);
+                .filter(c -> c.isDeclared() && Objects.equals(c.getGeneration(), b.generation())).orElseThrow(TaskConflict::new);
     }
 
     Map<String,Object> result(DeviceEntity d, Map<String,Object> data) {

@@ -7,4 +7,11 @@ import tools.jackson.databind.JsonNode;
 public record CapabilityCandidate(String ref, String kind, String name, String description,
                                   JsonNode inputSchema, JsonNode outputSchema, String status,
                                   List<String> requiredPermissions, String deviceId, String deviceName,
-                                  String deviceVersion, String toolId) {}
+                                  String deviceVersion, String toolId,
+                                  CapabilityPolicy policy, String binding, String publication) {
+    /** 返回应用当前账户发布状态的副本。 */
+    public CapabilityCandidate published(String value) {
+        return new CapabilityCandidate(ref, kind, name, description, inputSchema, outputSchema, status,
+                requiredPermissions, deviceId, deviceName, deviceVersion, toolId, policy, binding, value);
+    }
+}

@@ -58,8 +58,19 @@ class TaskMigrationTest {
                         new JdbcConnection(postgres.createConnection("")))) {
                     models.update(contexts, labels);
                 }
+                // 在升级前的最后一个版本写入带计时器和未决回执的副本。
+                var before = db.listUnrunChangeSets(contexts,labels);
+                int index = 0;
+                while (!before.get(index).getId().equals("033-retired-sources")) index++;
+                db.update(index,contexts,labels);
+                try (var fixture = new Liquibase("db/retired.sql", resources,new JdbcConnection(postgres.createConnection("")))) {
+                    fixture.update(contexts, labels);
+                }
                 db.update(contexts, labels);
                 db.update(contexts, labels);
+                try (var verify = new Liquibase("db/archive-check.sql", resources,new JdbcConnection(postgres.createConnection("")))) {
+                    verify.update(contexts,labels);
+                }
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }
             try (var factory = new PersistenceConfiguration("legacy-task")

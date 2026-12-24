@@ -33,7 +33,8 @@ public class TaskProgressImpl implements TaskProgress {
     private final RevisionLog log;
 
     private TaskEntity locked(long id) {
-        return tasks.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
+        return tasks.findLockedByOwnerIdAndId(owners.currentId(), id)
+                .filter(t -> !Boolean.TRUE.equals(t.getPolicySnapshot().get("retired"))).orElseThrow(TaskConflict::new);
     }
 
     private TaskProgressEntity entry(TaskEntity task, String key) {

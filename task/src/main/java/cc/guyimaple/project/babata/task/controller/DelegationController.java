@@ -52,12 +52,10 @@ public class DelegationController {
     /** 只读查询最近的本人任务。 */
     @GetMapping("/recent")
     public String recent() { return tasks.recent(); }
-    /** 仅允许已核验会话登记求职意图，用户确认后才创建任务。 */
-    @PostMapping("/recruit")
-    public TaskCard recruit(@RequestHeader(value = "X-Babata-Service", defaultValue = "") String key,
-                            @RequestBody JobSearch request) {
-        verify(key);
-        return tasks.recruit(request);
+    /** 返回当前用户目标相关的只读能力摘要。 */
+    @PostMapping("/discover")
+    public tools.jackson.databind.JsonNode discover(@RequestBody DiscoveryRequest request) {
+        return tasks.discover(request);
     }
 
 }

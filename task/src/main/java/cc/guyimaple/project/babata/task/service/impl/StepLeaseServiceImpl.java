@@ -34,6 +34,7 @@ import static cc.guyimaple.project.babata.domain.task.ExecutionState.*;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public class StepLeaseServiceImpl implements StepLeaseService {
+    private final List<cc.guyimaple.project.babata.task.service.LocalApproval> approvals;
     private final SchedulerLimits limits;
     private final SchedulerGateRepository gate;
     private final EntityManager entities;
@@ -105,13 +106,16 @@ public class StepLeaseServiceImpl implements StepLeaseService {
         entities.clear();
     }
 
-    private static boolean safe(TaskRunEntity run, TaskStepEntity step) {
+    private boolean safe(TaskRunEntity run, TaskStepEntity step) {
         // 本地工具可能已经产生外部效果。即便团队未声明其他能力，也不能自动重放。
         var snapshot = run.getGraphReady() == null ? run.getVersionSnapshot() : step.getInput();
+        // 网关使用步骤级持久操作键，失租后可安全查找原调用。
+        if ("capability".equals(snapshot.get("kind"))) return true;
         if (snapshot.get("model") instanceof Map<?, ?> model && Boolean.TRUE.equals(model.get("localAcp")))
             return false;
         return run.getVersionSnapshot().get("capabilityRefs") instanceof List<?> refs
-                && refs.stream().allMatch(ref -> BuiltinTools.implicit(ref) || "mock.write@1".equals(ref));
+                && refs.stream().allMatch(ref -> BuiltinTools.implicit(ref)
+                        || approvals.stream().anyMatch(a -> a.ref().equals(ref) && a.replaySafe()));
     }
 
     private static void move(TaskRunEntity run, TaskStepEntity step, ExecutionState target, String reason) {
@@ -167,7 +171,11 @@ public class StepLeaseServiceImpl implements StepLeaseService {
             row.setError("DEADLINE_EXCEEDED");
         } else if (state == FAILED) {
             row.setError(outcome.reason());
-            if ("UNKNOWN_EFFECT".equals(outcome.reason())) state = WAITING_EVENT;
+            // 已接收的异步操作释放线程，下一次领取只能读原回执。
+            if ("RECEIPT_PENDING".equals(outcome.reason()) && "capability".equals(run.getVersionSnapshot().get("kind"))) {
+                step.setDueAt(now.plusSeconds(2));
+                state = RETRY_WAIT;
+            } else if ("UNKNOWN_EFFECT".equals(outcome.reason())) state = WAITING_EVENT;
             else if (retry(run, step, outcome.reason(), now)) state = RETRY_WAIT;
         } else {
             step.setOutput(output(outcome));

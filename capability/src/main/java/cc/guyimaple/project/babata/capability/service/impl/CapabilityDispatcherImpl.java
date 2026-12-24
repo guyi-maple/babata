@@ -32,6 +32,7 @@ import java.util.Map;
 public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final List<String> CODES = List.copyOf(BuiltinTool.catalog().keySet());
+    private final List<cc.guyimaple.project.babata.capability.service.PlanTransform> transforms;
     private final TransactionTemplate transactions;
     private final AccountRepository accounts;
     private final CapabilityRepository capabilities;
@@ -71,6 +72,8 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
     @Transactional
     public long registerPlan(long definition, int revision, String scope) {
         var owner = owners.currentId();
+        if ("asr.transcribe".equals(scope) && transforms.stream().noneMatch(t -> t.ref().equals(scope+"@1")))
+            throw new AccessDeniedException("Provider unavailable");
         if (!List.of("team.invoke","creative.render","asr.transcribe").contains(scope)) throw new IllegalArgumentException();
         var capability = new CapabilityEntity();
         capability.setOwnerId(owner);
@@ -134,7 +137,7 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
         };
     }
 
-    /** 在同一推进事务内复用授权行锁，每次模拟调用前单独校验余额与有效期。 */
+    /** 在同一推进事务内复用授权行锁，每次调用前单独校验余额与有效期。 */
     @Override
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public java.util.function.BiFunction<String, String, java.util.Map<String, Object>> transcriber(
@@ -150,8 +153,8 @@ public class CapabilityDispatcherImpl implements CapabilityDispatcher {
                 throw new AccessDeniedException("Transcription unavailable");
             grant.setUsedCalls(grant.getUsedCalls() + 1);
             grant.setVersion(grant.getVersion() + 1);
-            var output = java.util.Map.<String, Object>of("artifactId", "mock-transcript:" + audioId,
-                    "text", "模拟转写 " + audioId);
+            var output = transforms.stream().filter(t -> t.ref().equals("asr.transcribe@1"))
+                    .findFirst().orElseThrow(() -> new AccessDeniedException("Provider unavailable")).apply(owner,audioId);
             // 逻辑节点和运行号构成稳定的调用键，图锁与唯一键共同防止重复记账。
             recordPlan(owner, grantId, capability.getId(), "asr:" + runId + ":" + node,
                     java.util.Map.of("audioId", audioId), output);

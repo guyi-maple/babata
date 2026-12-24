@@ -43,4 +43,8 @@ public interface TaskWaitRepository extends JpaRepository<TaskWaitEntity, Long> 
             ORDER BY w.expires_at,w.id LIMIT 1 FOR UPDATE OF w SKIP LOCKED
             """, nativeQuery = true)
     Optional<TaskWaitEntity> ready(@org.springframework.data.repository.query.Param("now") Instant now);
+    /** 批量锁定同一授权的运行关联记录，按主键排序。 */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    java.util.List<TaskWaitEntity> findLockedByOwnerIdAndRunIdInAndPhaseInOrderById(Long owner, java.util.List<Long> ids, java.util.List<String> phases);
+
 }

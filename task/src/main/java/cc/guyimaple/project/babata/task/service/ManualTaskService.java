@@ -47,4 +47,7 @@ public interface ManualTaskService {
     /** 确认采用新版本，仅影响后续启动。 */
     void rebind(long id, long version, String binding);
 
+    /** 分页读取已下线来源的历史记录。 */
+    List<Map<String,Object>> archive(long id, int limit, int offset);
+
 }

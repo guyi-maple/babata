@@ -68,7 +68,7 @@ export function DelegationCard({ id, go }: { id: string; go: Go }) {
   return <article className="delegation" aria-label="任务提案">
     <strong>{card.objective}</strong>
     <small title={card.executorRef}>{card.scope === 'CONTROL' ? '变更任务' :
-      <>{card.executorName} · {card.schedule || '一次执行'}{card.scope !== 'PUBLISHED' && card.scope !== 'RECRUIT' && card.scope !== 'ACP' && ' · 仅文本，不调用设备或外部工具'}</>}</small>
+      <>{card.executorName} · {card.schedule || '一次执行'}{(card.scope === 'TEXT_ONLY' || card.scope === 'WORKFLOW') && ' · 仅文本，不调用设备或外部工具'}</>}</small>
     <details open={card.state === 'PENDING'}><summary>查看委派输入</summary><pre>{card.input}</pre></details>
     {card.state === 'PENDING' && <>
       <div className="row">

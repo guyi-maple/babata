@@ -38,7 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance {
     private final cc.guyimaple.project.babata.task.service.PlanService plans;
-    private final cc.guyimaple.project.babata.task.service.RecruitmentService recruitment;
+    private final List<cc.guyimaple.project.babata.task.service.LocalApproval> localApprovals;
     private final RevisionLog log;
     private final java.time.Clock clock;
     private final WaitService waits;
@@ -50,6 +50,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
     private static final String AGENT = "agent:";
 
     private final OwnerContext owners;
+    private final cc.guyimaple.project.babata.task.domain.repository.ArchiveEntryRepository archive;
     private final TaskRepository tasks;
     private final TaskTriggerRepository triggers;
     private final TaskRunRepository runs;
@@ -116,6 +117,8 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var owner = task.getOwnerId();
         var taskId = task.getId();
         // 已确认的设备委派只启动一次，禁止以手动参数绕过原提案。
+        if (task.getPolicySnapshot().get("gatewayCall") instanceof String call
+                && !triggerKey.equals("MANUAL:gateway-"+call)) throw new TaskConflict();
         if (task.getPolicySnapshot().containsKey("acpDevice") && !triggerKey.equals(task.getPolicySnapshot().get("acpTrigger")))
             throw new TaskConflict();
         if (task.getPolicySnapshot().containsKey("boundVersion")) {
@@ -129,6 +132,28 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
             var previous = existing.get();
             if (!hash.equals(previous.getRequestHash())) throw new TaskConflict();
             return previous.getId();
+        }
+        // 通用任务只接受确认过的输入和入口，重复触发已在上方返回首个回执。
+        if (task.getPolicySnapshot().containsKey("publication")) {
+            var policy = task.getPolicySnapshot();
+            var type = policy.get("type");
+            if (task.getState()!=TaskState.ACTIVE || !text.equals(policy.get("input"))
+                    || triggerKey.startsWith("MANUAL:") && !"MANUAL".equals(type)
+                    || !overlap && runs.findFirstByOwnerIdAndTaskIdAndStateNotIn(owner,taskId,TERMINAL).isPresent())
+                throw new TaskConflict();
+            var run = new TaskRunEntity();
+            run.setOwnerId(owner);
+            run.setTaskId(taskId);
+            run.setTriggerKey(triggerKey);
+            run.setRequestHash(hash);
+            run.setState(ExecutionState.QUEUED);
+            run.setVersionSnapshot(Map.of("kind","capability","ref",task.getExecutorRef(),
+                    "policy",new HashMap<>(policy),"triggerVersion",task.getTriggerVersion()));
+            run.setPlanVersion(1);
+            run.setDeadline(now.plusSeconds(((Number) policy.get("timeoutSeconds")).longValue()));
+            runs.save(run);
+            enqueue(run,task.getExecutorRef(),text,now);
+            return run.getId();
         }
         if (task.getState() != TaskState.ACTIVE || !(task.getExecutorRef().startsWith(AGENT) || task.getExecutorRef().startsWith(CONNECTOR))
                 || triggers.findByOwnerIdAndTaskIdAndType(owner, taskId, MANUAL)
@@ -216,8 +241,10 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         if (options == null) return null;
         if (options.target() != null) {
             if (options.target().isBlank() || options.target().length() > 256 || options.waitType() != null) throw new IllegalArgumentException();
-            var mode = options.mode() == null ? "SYNC" : options.mode();
-            if (!Set.of("SYNC", "ASYNC", "TIMEOUT", "CANCEL").contains(mode)) throw new IllegalArgumentException();
+            if (localApprovals.size()!=1) throw new TaskConflict();
+            var handler = localApprovals.getFirst();
+            var mode = handler.mode(options.mode());
+            policy.put("approvalRef",handler.ref());
             policy.put("target", options.target());
             policy.put("mode", mode);
         } else if (options.mode() != null) throw new IllegalArgumentException();
@@ -268,10 +295,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         timer.setNextFireAt(next(timer, now));
         if (task.getState() != TaskState.ACTIVE || due.plusSeconds(5).isBefore(now)
                 && !"ONCE".equals(timer.getMisfire())) return;
-        if ("recruitment".equals(task.getExecutorRef())) {
-            recruitment.scan(task, due, now);
-            return;
-        }
         try {
             launch(task, "CRON:" + due, (String) task.getPolicySnapshot().getOrDefault("input", task.getObjective()), now, "ALLOW".equals(timer.getReentry()));
         } catch (TaskConflict | java.util.NoSuchElementException blocked) {
@@ -285,7 +308,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var owner = owners.currentId();
         var old = runs.findByOwnerIdAndId(owner, runId).orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, old.getTaskId()).orElseThrow();
-        if ("flowgram".equals(old.getVersionSnapshot().get("kind")) || task.getPolicySnapshot().containsKey("acpDevice") || old.getGraphReady() != null || old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
+        if (task.getPolicySnapshot().containsKey("gatewayCall") || task.getPolicySnapshot().containsKey("publication") || "flowgram".equals(old.getVersionSnapshot().get("kind")) || task.getPolicySnapshot().containsKey("acpDevice") || old.getGraphReady() != null || old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
             throw new TaskConflict();
         var original = steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(
                 owner, runId, old.getPlanVersion(), "main").orElseThrow();
@@ -327,10 +350,10 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var owner = owners.currentId();
         var timer = triggers.findLockedByOwnerIdAndTaskIdAndType(owner, id, "CRON");
         var task = tasks.findLockedByOwnerIdAndId(owner, id).orElseThrow();
-        if (task.getVersion() != version || task.getState() == target
+        if (Boolean.TRUE.equals(task.getPolicySnapshot().get("retired")) || task.getVersion() != version || task.getState() == target
                 || !Set.of(TaskState.ACTIVE, TaskState.PAUSED).contains(task.getState())) throw new TaskConflict();
         task.setState(target);
-        if (task.getPolicySnapshot().containsKey("boundVersion") || "recruitment".equals(task.getExecutorRef())) log.record(task);
+        if (task.getPolicySnapshot().containsKey("boundVersion") || task.getPolicySnapshot().containsKey("publication")) log.record(task);
         timer.ifPresent(t -> {
             t.setEnabled(target == TaskState.ACTIVE);
             if (t.isEnabled()) t.setNextFireAt(next(t, clock.instant()));
@@ -390,17 +413,21 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                 run.getTokenBudget(), run.getReservedTokens(), run.getUsedTokens(), run.getDeadline(),
                 run.getPlanVersion(), (String) snapshot.getOrDefault("kind", "agent"),
                 (String) snapshot.get("agentVersionId"), write,
-                run.getState() == ExecutionState.FAILED && !write && !((Map<?,?>) snapshot.getOrDefault("policy", Map.of())).containsKey("acpDevice") && !"device".equals(snapshot.get("kind")) && run.getGraphReady() == null);
+                run.getState() == ExecutionState.FAILED && !write
+                        && !"capability".equals(snapshot.get("kind")) && !((Map<?,?>) snapshot.getOrDefault("policy", Map.of())).containsKey("gatewayCall") && !((Map<?,?>) snapshot.getOrDefault("policy", Map.of())).containsKey("acpDevice") && !"device".equals(snapshot.get("kind")) && run.getGraphReady() == null);
     }
     /** 在创建图的事务内固定版本、输入与重入策略，定时和事件入口不提前运行。 */
     public Long bind(long id, String version, cc.guyimaple.project.babata.domain.task.ProposalContent content) {
         var task = tasks.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
-        if (!"workflows".equals(task.getExecutorRef()) || task.getTriggerVersion() != 0) throw new TaskConflict();
+        boolean capability = task.getPolicySnapshot().containsKey("publication");
+        if (task.getTriggerVersion()!=0 || !capability && !"workflows".equals(task.getExecutorRef())) throw new TaskConflict();
         task.setObjective(content.objective());
         var policy = new HashMap<>(task.getPolicySnapshot());
-        policy.put("boundVersion", version);
-        policy.put("input", content.input());
-        policy.put("textOnly", true);
+        if (!capability) {
+            policy.put("boundVersion", version);
+            policy.put("textOnly", true);
+        }
+        policy.put("input",content.input());
         var trigger = content.trigger();
         policy.put("type", trigger.type());
         if (trigger.event() != null) policy.put("event", trigger.event());
@@ -409,7 +436,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         manual.setTaskId(id);
         manual.setOwnerId(task.getOwnerId());
         manual.setType(MANUAL);
-        manual.setEnabled(true);
+        manual.setEnabled(!capability || MANUAL.equals(trigger.type()));
         triggers.save(manual);
         if ("CRON".equals(trigger.type())) {
             var timer = new TaskTriggerEntity();
@@ -425,7 +452,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         }
         task.setPolicySnapshot(policy);
         log.record(task);
-        return "IMMEDIATE".equals(trigger.type()) ? plans.launchBound(task, "INITIAL", clock.instant(), false) : null;
+        return "IMMEDIATE".equals(trigger.type()) ? launch(task,"INITIAL",content.input(),clock.instant(),false) : null;
     }
 
     private void schedule(TaskTriggerEntity timer, Map<String,Object> policy, String cron, String zone) {
@@ -443,7 +470,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var owner = owners.currentId();
         var timer = triggers.findLockedByOwnerIdAndTaskIdAndType(owner, id, "CRON").orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, id).orElseThrow();
-        if (task.getVersion() != version || !Set.of(TaskState.ACTIVE, TaskState.PAUSED).contains(task.getState()))
+        if (Boolean.TRUE.equals(task.getPolicySnapshot().get("retired")) || task.getVersion() != version || !Set.of(TaskState.ACTIVE, TaskState.PAUSED).contains(task.getState()))
             throw new TaskConflict();
         schedule(timer, task.getPolicySnapshot(), cron, timezone);
         log.record(task);
@@ -456,7 +483,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var task = tasks.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
         var policy = task.getPolicySnapshot();
         if (!event.equals(policy.get("event"))) throw new TaskConflict();
-        return plans.launchBound(task, "EVENT:" + message, clock.instant(), Boolean.TRUE.equals(policy.get("allowOverlap")));
+        return launch(task,"EVENT:"+message,(String) policy.get("input"),clock.instant(),Boolean.TRUE.equals(policy.get("allowOverlap")));
     }
 
     /** 先锁定定义再锁任务，与手动调用顺序一致，换版时清除外部授权引用。 */
@@ -464,12 +491,22 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var latest = plans.latest(id);
         var task = tasks.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
         var policy = task.getPolicySnapshot();
-        if (task.getVersion() != version || !Set.of(TaskState.ACTIVE, TaskState.PAUSED).contains(task.getState())
+        if (Boolean.TRUE.equals(task.getPolicySnapshot().get("retired")) || task.getVersion() != version || !Set.of(TaskState.ACTIVE, TaskState.PAUSED).contains(task.getState())
                 || !policy.containsKey("boundVersion") || !binding.equals(latest.get("id"))
                 || binding.equals(policy.get("boundVersion"))) throw new TaskConflict();
         policy.put("boundVersion", binding);
         policy.remove("grantRevision");
         log.record(task);
+    }
+
+    /** 核对所属账户后只返回存档字段，禁止据此重建执行请求。 */
+    @Transactional(readOnly = true)
+    public List<Map<String,Object>> archive(long id, int limit, int offset) {
+        var owner = owners.currentId();
+        tasks.findByOwnerIdAndId(owner,id).orElseThrow();
+        if (limit<1 || limit>100 || offset<0) throw new IllegalArgumentException();
+        return archive.findByOwnerIdAndTaskIdOrderById(owner,id,new OffsetPage(limit,offset)).stream()
+                .map(row -> Map.<String,Object>of("id",row.getId().toString(),"data",row.getData())).toList();
     }
 
 }

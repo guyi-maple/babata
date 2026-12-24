@@ -24,7 +24,7 @@ public interface CapabilityDispatcher {
     java.util.function.BiPredicate<String,String> renderer(long owner, long grantId, long definition,
                                                           int revision, long runId);
 
-    /** 在推进事务中一次锁定模拟转写授权，返回按逻辑节点记账的执行函数。 */
+    /** 在推进事务中一次锁定转写授权，返回按逻辑节点记账的执行函数。 */
     BiFunction<String, String, Map<String, Object>> transcriber(
             long owner, long grantId, long definition, int revision, long runId);
 

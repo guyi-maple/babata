@@ -21,18 +21,36 @@ public class TaskRunServiceImpl implements TaskRunService {
     @Override
     @Transactional
     public void cancel(long ownerId, long runId) {
-        // 与领取和结果提交保持相同的加锁顺序，读取最新运行状态后再决定取消方式。
-        var wait = waits.findLockedByOwnerIdAndRunIdAndPhaseIn(ownerId, runId,
-                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE", "FLOWGRAM"));
-        // 图推进可能插入新节点，锁定运行后再枚举所有分支。
-        var run = runs.findLockedByOwnerIdAndId(ownerId, runId).orElseThrow();
-        var locked = steps.findLockedByOwnerIdAndRunIdOrderById(ownerId, runId);
+        cancelAll(ownerId,java.util.List.of(runId));
+    }
+
+    /** 按等待、运行、步骤顺序分批加锁，避免逐个运行加载关联。 */
+    @Override
+    @Transactional
+    public void cancelAll(long owner, java.util.List<Long> ids) {
+        if (ids.isEmpty()) return;
+        var waiting = waits.findLockedByOwnerIdAndRunIdInAndPhaseInOrderById(owner,ids,
+                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE", "FLOWGRAM"))
+                .stream().collect(java.util.stream.Collectors.groupingBy(w -> w.getRunId()));
+        var targets = runs.findLockedByOwnerIdAndIdInOrderById(owner,ids);
+        if (targets.size()!=ids.size()) throw new java.util.NoSuchElementException();
+        var children = steps.findLockedByOwnerIdAndRunIdInOrderById(owner,ids).stream()
+                .collect(java.util.stream.Collectors.groupingBy(s -> s.getRunId()));
+        for (var run : targets) {
+            cancelLocked(run,waiting.getOrDefault(run.getId(),java.util.List.of()),
+                    children.getOrDefault(run.getId(),java.util.List.of()));
+        }
+    }
+
+    private void cancelLocked(cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity run,
+                              java.util.List<cc.guyimaple.project.babata.task.domain.entity.TaskWaitEntity> waiting,
+                              java.util.List<cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity> locked) {
         // 重复取消或已结束时不产生新的状态变更。
         var next = run.getState().requestCancellation();
         if (next == run.getState()) return;
         if (run.getState() == cc.guyimaple.project.babata.domain.task.ExecutionState.WAITING_USER
                 || run.getState() == cc.guyimaple.project.babata.domain.task.ExecutionState.WAITING_EVENT) {
-            wait.ifPresent(w -> {
+            waiting.forEach(w -> {
                 w.setPhase("CANCELLED");
                 if (w.getInvocationId() != null && w.getConsumedAt() == null) {
                     channels.stream().filter(a -> a.supports(w.getKind())).forEach(a -> a.release(w));

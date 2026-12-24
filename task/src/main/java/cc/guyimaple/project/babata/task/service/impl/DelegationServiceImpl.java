@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** 按提案范围分发文本流程、指定设备与求职委派，提交共享同一事务和来源锁。 */
+/** 按提案范围绑定版本化能力和触发策略，提交共享同一事务和来源锁。 */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -28,7 +28,8 @@ public class DelegationServiceImpl implements TaskClient {
     private final cc.guyimaple.project.babata.task.service.PlanService plans;
     private final cc.guyimaple.project.babata.task.service.TaskRunService cancellations;
     private final cc.guyimaple.project.babata.task.domain.repository.TaskRevisionRepository revisions;
-    private final cc.guyimaple.project.babata.task.service.RecruitmentService recruitment;
+    private final cc.guyimaple.project.babata.task.service.CapabilityGateway gateway;
+    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final OwnerContext owners;
     private final TaskProposalRepository rows;
     private final TaskProposalService proposals;
@@ -58,11 +59,11 @@ public class DelegationServiceImpl implements TaskClient {
     public TaskCard preview(Delegation command) {
         if (command.input() == null || command.input().isBlank() || command.input().length() > 32000)
             throw new IllegalArgumentException();
+        if (command.executorRef() == null) throw new IllegalArgumentException();
+        if (!command.executorRef().startsWith("agent-connector:")) return capability(command);
         if (command.steps() != null || command.trigger() != null || command.tokenBudget() != null
                 || command.misfire() != null || command.reentry() != null)
             return workflow(command);
-        if (command.executorRef() != null && command.executorRef().matches("workflow:[1-9][0-9]{0,17}"))
-            return published(command);
         var choice = requireChoice(command.executorRef());
         if (choice.deviceId() != null) {
             // 设备声明只证明能通信，写入与测试必须另有设备本地的一次性许可。
@@ -115,30 +116,26 @@ public class DelegationServiceImpl implements TaskClient {
                 "policy", Map.of("tokenBudget", Integer.parseInt(content.constraints().get("budget"))));
     }
 
-    private TaskCard published(Delegation command) {
-        long id = Long.parseLong(command.executorRef().substring("workflow:".length()));
-        var definition = plans.get("workflows", id, null);
-        int revision = (int) definition.get("published");
-        if (revision < 1) throw new TaskConflict();
-        var version = plans.get("workflows", id, revision);
-        var body = cc.guyimaple.project.babata.orchestration.PlanCompiler.object(version.get("body"));
-        var nodes = cc.guyimaple.project.babata.orchestration.PlanCompiler.compile(body, false, null);
-        var refs = nodes.stream().map(n -> (String) n.get("ref")).filter(Objects::nonNull).distinct().toList();
-        // 仅支持已校验的会议模板、纯渲染图与受限动态计划。
-        boolean meeting = refs.contains("asr.transcribe@1") && refs.contains("mock.write@1");
-        if (!meeting && !body.containsKey("planner") && !refs.stream().allMatch(
-                cc.guyimaple.project.babata.orchestration.PlanCompiler.FILES::containsKey)) throw new TaskConflict();
-        if (meeting && (nodes.size() != 5 || !nodes.stream().map(n -> n.get("type")).toList()
-                .equals(List.of("WAIT_EVENT","TOOL","AGENT","APPROVAL","TOOL"))
-                || !nodes.get(2).get("ref").toString().startsWith("agent:"))) throw new TaskConflict();
-        if (meeting && command.input().strip().split("\\s+").length != 2) throw new IllegalArgumentException();
-        var label = (meeting ? "模拟转写与发布 · " : "") + definition.get("name") + " v" + revision + " · " + String.join(", ", refs)
-                + " · " + body.get("policy");
-        var constraints = Map.of("scope", "PUBLISHED", "executorName", label, "definition", Long.toString(id),
-                "revision", Integer.toString(revision), "format", meeting ? "meeting" : "text");
-        return draft(command.conversationId(), command.messageId(), new ProposalContent(command.objective(),
-                List.of("按指定版本运行一次"), constraints, new ProposalTrigger("IMMEDIATE", null, null, null),
-                command.executorRef(), command.input(), List.of()));
+    private TaskCard capability(Delegation command) {
+        if (command.steps()!=null || command.tokenBudget()!=null) throw new IllegalArgumentException();
+        var ref = command.executorRef();
+        var target = search.resolve(ref);
+        boolean plan = Set.of("WORKFLOW","TEAM").contains(target.kind());
+        var timing = command.trigger();
+        var trigger = timing == null ? new ProposalTrigger("IMMEDIATE",null,null,null)
+                : new ProposalTrigger(timing.type(),timing.cron(),timing.timezone(),timing.event());
+        var misfire = Objects.requireNonNullElse(command.misfire(),"SKIP");
+        var reentry = Objects.requireNonNullElse(command.reentry(),"SKIP");
+        if (!Set.of("SKIP","ONCE").contains(misfire) || !Set.of("SKIP","ALLOW").contains(reentry)
+                || !"IMMEDIATE".equals(trigger.type()) && (plan || !"READ_ONLY".equals(target.policy().effect())))
+            throw new IllegalArgumentException();
+        // 来源预检只读，不创建任务、不扣费、不触发调用。
+        long revision = gateway.preflight(ref,target.binding(),JSON.readTree(command.input()));
+        var label = target.name()+" · "+ref+" · "+target.policy().resource()+" · "+target.policy().risk();
+        var constraints = Map.of("scope",plan ? "PUBLISHED" : "CAPABILITY","executorName",label,
+                "binding",target.binding(),"publication",Long.toString(revision),"misfire",misfire,"reentry",reentry);
+        return draft(command.conversationId(),command.messageId(),new ProposalContent(command.objective(),
+                List.of("按已确认的版本和输入交付结果"),constraints,trigger,ref,command.input(),List.of()));
     }
 
     private TaskCard draft(long conversation, long message, ProposalContent content) {
@@ -164,19 +161,45 @@ public class DelegationServiceImpl implements TaskClient {
             return view(row);
         }
         var content = proposals.get(id).content();
-        if ("PUBLISHED".equals(content.constraints().get("scope"))) {
-            // 持有定义锁直至提交，确认旧卡不能触发新版本。
-            var data = content.constraints();
-            long definition = Long.parseLong(data.get("definition"));
-            var current = plans.get("workflows", definition, null);
-            if (!current.get("published").toString().equals(data.get("revision"))) throw new TaskConflict();
-            Map<String,Object> input = Map.of("text", content.input());
-            if ("meeting".equals(data.get("format"))) {
-                var parts = content.input().strip().split("\\s+");
-                input = Map.of("audioId", parts[0], "key", parts[1]);
+        var scope = content.constraints().get("scope");
+        if ("PUBLISHED".equals(scope) || "CAPABILITY".equals(scope)) {
+            var ref = content.executorRef();
+            var binding = content.constraints().get("binding");
+            // 下线前的提案没有冻结指纹，仅保留历史查看和已提交回执。
+            if (binding==null || !content.constraints().containsKey("publication")) throw new TaskConflict();
+            var input = JSON.readTree(content.input());
+            long revision;
+            try {
+                revision = gateway.preflight(ref,binding,input);
+            } catch (NoSuchElementException withdrawn) {
+                // 用户已持有原提案，已撤下版本属于修订冲突。
+                throw new TaskConflict();
             }
-            row.setRunId(plans.invoke("workflows", definition, "proposal-" + id, input));
-            proposals.recordSubmission(id, decision.revision(), decision.digest(), Long.parseLong((String) current.get("taskId")));
+            if (!Long.toString(revision).equals(content.constraints().get("publication"))) throw new TaskConflict();
+            long task;
+            if ("PUBLISHED".equals(scope)) {
+                var target = search.resolve(ref);
+                var kind = "TEAM".equals(target.kind()) ? "teams" : "workflows";
+                var parts = ref.split("[:@]");
+                long definition = Long.parseLong(parts[1]);
+                var current = plans.get(kind,definition,null);
+                int published = (int) current.get("published");
+                if (!parts[2].equals(plans.get(kind,definition,published).get("id"))) throw new TaskConflict();
+                task = Long.parseLong((String) current.get("taskId"));
+                row.setRunId(plans.invoke(kind,definition,"proposal-"+id,JSON.convertValue(input,Map.class)));
+                if (tasks.status(row.getRunId()).planVersion()!=published) throw new TaskConflict();
+            } else {
+                var created = new cc.guyimaple.project.babata.task.domain.entity.TaskEntity();
+                created.setOwnerId(owner);
+                created.setObjective(content.objective());
+                created.setExecutorRef(ref);
+                created.setState(TaskState.ACTIVE);
+                created.setPolicySnapshot(Map.of("binding",binding,"publication",Long.toString(revision),
+                        "timeoutSeconds",search.resolve(ref).policy().timeoutSeconds(),"proposal",Long.toString(id)));
+                task = records.save(created).getId();
+                row.setRunId(tasks.bind(task,null,content));
+            }
+            proposals.recordSubmission(id,decision.revision(),decision.digest(),task);
             return view(row);
         }
         if ("CONTROL".equals(content.constraints().get("scope"))) {
@@ -197,11 +220,6 @@ public class DelegationServiceImpl implements TaskClient {
             var version = plans.publish("workflows", Long.parseLong((String) def.get("id")), (long) def.get("version"));
             long task = Long.parseLong((String) def.get("taskId"));
             row.setRunId(tasks.bind(task, (String) version.get("id"), content));
-            proposals.recordSubmission(id, decision.revision(), decision.digest(), task);
-            return view(row);
-        }
-        if ("RECRUIT".equals(content.constraints().get("scope"))) {
-            long task = recruitment.create(content);
             proposals.recordSubmission(id, decision.revision(), decision.digest(), task);
             return view(row);
         }
@@ -263,10 +281,10 @@ public class DelegationServiceImpl implements TaskClient {
 
     private String schedule(ProposalContent content) {
         if ("PUBLISHED".equals(content.constraints().get("scope"))) return "单次运行 · 使用已发布版本";
-        if ("RECRUIT".equals(content.constraints().get("scope"))) return "求职任务";
         if ("ACP".equals(content.constraints().get("scope"))) return "指定设备 ACP · 使用本机权限，工程写入需本机许可";
         if ("CONTROL".equals(content.constraints().get("scope"))) return "变更任务";
-        if (!"WORKFLOW".equals(content.constraints().get("scope"))) return null;
+        boolean capability = "CAPABILITY".equals(content.constraints().get("scope"));
+        if (!capability && !"WORKFLOW".equals(content.constraints().get("scope"))) return null;
         var t = content.trigger();
         var label = switch (t.type()) {
             case "CRON" -> t.cron() + " " + t.timezone()
@@ -275,6 +293,7 @@ public class DelegationServiceImpl implements TaskClient {
             case "MANUAL" -> "手动启动";
             default -> "立即启动";
         };
+        if (capability) return label + " · 每次消耗 1 次发布额度 · 重入 " + content.constraints().get("reentry");
         return label + " · 重入 " + content.constraints().get("reentry") + " · 每轮 "
                 + content.constraints().get("budget") + " Token";
     }
@@ -304,6 +323,8 @@ public class DelegationServiceImpl implements TaskClient {
             return new ManagementReply(summary + " · 下次执行 " + current.getOrDefault("nextFireAt","无")
                     + "\n" + changes + "\n" + history, null);
         }
+        if (Boolean.TRUE.equals(task.getPolicySnapshot().get("retired")))
+            return new ManagementReply("该来源已下线，只能查看历史记录。",null);
         var binding = "";
         if ("REBIND".equals(command.operation())) {
             var published = plans.latest(id);
@@ -382,24 +403,21 @@ public class DelegationServiceImpl implements TaskClient {
         return recent.stream().map(row -> "任务 " + row.getTaskId() + " · " + row.getContent().get("objective")
                 + " · " + (row.getRunId() == null ? "已提交" : states.getOrDefault(row.getRunId(), "未知"))).collect(Collectors.joining("\n\n"));
     }
-    /** 将岗位偏好与模拟权限完全展开，真实来源只能由用户主动导入。 */
-    @Transactional
-    public TaskCard recruit(JobSearch r) {
-        boolean mock = "MOCK".equals(r.mode());
-        if (!mock && !"IMPORT".equals(r.mode()) || !Set.of("Java-v1","Go-v1").contains(r.resume())
-                || r.salaryK() < 0 || r.salaryK() > 999 || r.exclude() == null || r.exclude().length() > 80
-                || mock && (r.dailyLimit() < 1 || r.dailyLimit() > 100 || r.cron() == null
-                || r.cron().strip().split("\\s+").length != 6)) throw new IllegalArgumentException();
-        var label = mock ? "P3 合成站 / demo" : "仅人工导入，不自动扫描或发送";
-        var trigger = mock ? new ProposalTrigger("CRON", r.cron(), "Asia/Shanghai", null)
-                : new ProposalTrigger("MANUAL", null, null, null);
-        var policy = Map.of("scope","RECRUIT", "mode",r.mode(), "executorName",label, "resume",r.resume(),
-                "salaryK",Integer.toString(r.salaryK()), "exclude",r.exclude(), "limit",mock ? Integer.toString(r.dailyLimit()) : "0");
-        var summary = label + " · " + r.resume() + " · 重庆后端 · 最低月薪 " + r.salaryK() + "K · 排除 " + r.exclude()
-                + (mock ? " · " + r.cron() + " Asia/Shanghai · 每日首次模拟沟通上限 " + r.dailyLimit()
-                + " · 自动回复仅限开发方向，其他问题需审批" : " · 只生成草稿，用户自行处理");
-        return draft(r.conversationId(), r.messageId(), new ProposalContent("重庆后端求职", List.of("匹配证据与沟通记录"),
-                policy,trigger,"recruitment",summary,List.of()));
+    /** 提供有限的只读候选，模型看不到连接会话、审批摘要及凭据。 */
+    public tools.jackson.databind.JsonNode discover(DiscoveryRequest request) {
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        var list = mapper.createArrayNode();
+        for (var candidate : search.discover(request.goal())) {
+            var item = list.addObject();
+            item.put("ref",candidate.ref()).put("kind",candidate.kind()).put("name",candidate.name())
+                    .put("description",candidate.description()).put("status",candidate.status())
+                    .put("publication",candidate.publication());
+            item.set("inputSchema",candidate.inputSchema());
+            item.set("outputSchema",candidate.outputSchema());
+            item.set("policy",mapper.valueToTree(candidate.policy()));
+            if (candidate.deviceName() != null) item.put("device",candidate.deviceName());
+        }
+        return list;
     }
 
 }

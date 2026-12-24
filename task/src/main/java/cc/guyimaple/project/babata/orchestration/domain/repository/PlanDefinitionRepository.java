@@ -19,4 +19,7 @@ public interface PlanDefinitionRepository extends JpaRepository<PlanDefinitionEn
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<PlanDefinitionEntity> findLockedByOwnerIdAndKindAndTaskId(Long owner, String kind, Long task);
 
+    /** 批量读取当前账户已发布的团队和工作流。 */
+    List<PlanDefinitionEntity> findByOwnerIdAndPublishedGreaterThan(Long owner, int revision);
+
 }

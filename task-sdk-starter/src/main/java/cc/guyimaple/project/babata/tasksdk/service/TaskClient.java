@@ -22,7 +22,7 @@ public interface TaskClient {
     /** 按名称或编号查询历史，或准备基于当前版本的控制提案。 */
     ManagementReply manage(Management command);
 
-    /** 生成重庆后端求职提案，实际平台只接受人工导入。 */
-    TaskCard recruit(JobSearch request);
+    /** 在当前账户检索目标相关的能力描述与可用状态，不授予执行权。 */
+    tools.jackson.databind.JsonNode discover(DiscoveryRequest request);
 
 }

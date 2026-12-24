@@ -1,12 +1,181 @@
 openapi: 3.0.3
 info:
   title: Babata 运行控制
-  version: 1.7.0
+  version: 1.9.0
 servers:
   - url: /api/v1
 security:
   - bearer: []
 paths:
+  /tasks/{id}/archive:
+    get:
+      summary: 按原始记录编号读取本人历史证据
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: 只读记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: {$ref: '#/components/schemas/Id'}
+                    data: {type: object}
+        '404': {description: 未找到本人任务}
+  /delegations/preview:
+    post:
+      summary: 受信会话服务按本轮来源和版本化能力引用生成待确认提案
+      parameters:
+        - {name: X-Babata-Service, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId, messageId, executorRef, objective, input]
+              properties:
+                conversationId: {type: integer, format: int64}
+                messageId: {type: integer, format: int64}
+                executorRef: {type: string}
+                objective: {type: string}
+                input: {type: string, description: 结构化参数使用 JSON 序列化，文本助手保留原文}
+                steps: {type: array, items: {type: string}}
+                tokenBudget: {type: integer}
+                misfire: {type: string, enum: [SKIP, ONCE]}
+                reentry: {type: string, enum: [SKIP, ALLOW]}
+                trigger:
+                  type: object
+                  required: [type]
+                  properties:
+                    type: {type: string, enum: [IMMEDIATE, MANUAL, CRON, EVENT]}
+                    cron: {type: string}
+                    timezone: {type: string}
+                    event: {type: string}
+      responses:
+        '200': {description: 当前提案与确认摘要}
+        '400': {description: 参数或触发条件无效}
+        '404': {description: 来源不可访问}
+        '409': {description: 目标、授权或幂等冲突}
+  /delegations/{id}/decision:
+    post:
+      summary: 确认或拒绝本账户的提案，重放同一决定返回原回执
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, digest, approved]
+              properties:
+                revision: {type: integer, format: int64}
+                digest: {type: string}
+                approved: {type: boolean}
+      responses:
+        '200': {description: 决定、任务编号与可选运行编号}
+        '409': {description: 提案、授权或实际版本变化}
+  /capabilities/search:
+    get:
+      summary: 检索账户可见的能力与绑定指纹
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 128}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 10}}
+      responses:
+        '200':
+          description: 候选与来源状态
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Candidate'}}
+  /delegations/discover:
+    post:
+      summary: 按目标提供只读候选，排除模型依赖与绑定指纹
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [goal], properties: {goal: {type: string, minLength: 1}}}
+      responses:
+        '200':
+          description: 最多二十个候选
+          content:
+            application/json:
+              schema: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/Candidate'}}
+  /capabilities/publications:
+    get:
+      summary: 查看本人的发布与剩余额度
+      responses:
+        '200':
+          description: 当前发布列表
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Publication'}}
+    post:
+      summary: 按修订发布、重置额度或停用
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Publication'}
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Publication'}
+        '409': {description: 修订冲突或目标不可用}
+  /capabilities/calls:
+    post:
+      summary: 申请调用或读取同一操作的回执
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ref, binding, input]
+              properties:
+                ref: {type: string}
+                binding: {type: string}
+                input: {}
+      responses:
+        '200': {$ref: '#/components/responses/GatewayReceipt'}
+        '400': {description: 输入不符合声明}
+        '409': {description: 目标、授权、额度或幂等冲突}
+  /capabilities/calls/{id}/decision:
+    post:
+      summary: 确认或拒绝固定参数的调用
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [digest, approved], properties: {digest: {type: string}, approved: {type: boolean}}}
+      responses:
+        '200': {$ref: '#/components/responses/GatewayReceipt'}
+        '404': {description: 调用或来源不存在}
+        '409': {description: 摘要、额度或授权失效}
+  /capabilities/calls/{id}:
+    get:
+      summary: 查询原调用并按原键对账
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {$ref: '#/components/responses/GatewayReceipt'}
+        '404': {description: 未找到本人调用}
+  /capabilities/calls/{id}/cancel:
+    post:
+      summary: 请求取消并读取实际状态
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {$ref: '#/components/responses/GatewayReceipt'}
+        '409': {description: 来源不支持取消}
   /connectors/agents:
     get:
       summary: 分页列出当前账户的 Agent 连接器
@@ -298,8 +467,6 @@ paths:
                     reentry: {type: string, enum: [SKIP, ALLOW], default: SKIP}
                     waitType: {type: string, enum: [USER_INPUT, TASK_COMPLETED]}
                     correlation: {type: string, maxLength: 128}
-                    target: {type: string, maxLength: 256}
-                    mode: {type: string, enum: [SYNC, ASYNC, TIMEOUT, CANCEL], default: SYNC}
                 tokenBudget:
                   type: integer
                   minimum: 1
@@ -575,7 +742,66 @@ paths:
         '204': {description: 决策已记录}
         '409': {description: 已决定、过期、版本或摘要不匹配}
 components:
+  responses:
+    GatewayReceipt:
+      description: 当前调用及其回执
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              id: {$ref: '#/components/schemas/Id'}
+              ref: {type: string}
+              binding: {type: string}
+              revision: {type: integer, format: int64}
+              digest: {type: string}
+              input: {}
+              output: {}
+              deadline: {type: string, format: date-time}
+              status: {type: string, enum: [WAITING_USER, REJECTED, EXPIRED, DISPATCHING, ACCEPTED, SUCCEEDED, FAILED, CANCELLED, UNKNOWN_EFFECT]}
+              externalId: {type: string, nullable: true}
+              runId: {type: string, nullable: true}
+              reason: {type: string, nullable: true}
+              retryable: {type: boolean}
+              usage: {type: object}
   schemas:
+    Publication:
+      type: object
+      required: [ref, binding, revision, enabled]
+      properties:
+        ref: {type: string}
+        binding: {type: string}
+        revision: {type: integer, format: int64, minimum: 0}
+        enabled: {type: boolean}
+        quota: {type: integer, minimum: 1, maximum: 10000, writeOnly: true, description: 启用时必填}
+        remaining: {type: integer, readOnly: true}
+    Candidate:
+      type: object
+      properties:
+        ref: {type: string}
+        binding: {type: string}
+        name: {type: string}
+        description: {type: string}
+        kind: {type: string, enum: [TOOL, PROVIDER, AGENT, MODEL, DEVICE, LOCAL_ACP, TEAM, WORKFLOW]}
+        inputSchema: {type: object}
+        outputSchema: {type: object}
+        status: {type: string}
+        publication: {type: string, enum: [UNPUBLISHED, PUBLISHED, DISABLED, STALE, EXHAUSTED]}
+        policy:
+          type: object
+          properties:
+            provider: {type: string}
+            resource: {type: string}
+            assets: {type: array, items: {type: object}}
+            effect: {type: string}
+            risk: {type: string}
+            permissions: {type: array, items: {type: string}}
+            mode: {type: string, enum: [SYNC, ASYNC]}
+            timeoutSeconds: {type: integer}
+            idempotent: {type: boolean}
+            queryable: {type: boolean}
+            cancellable: {type: boolean}
+            recovery: {type: string}
     AgentConnector:
       type: object
       required: [id, name, implementation, automatic, enabled, available]

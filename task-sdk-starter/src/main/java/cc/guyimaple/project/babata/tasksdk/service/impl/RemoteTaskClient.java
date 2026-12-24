@@ -40,9 +40,9 @@ public class RemoteTaskClient implements TaskClient {
         return http.post().uri("/manage").body(command).retrieve().body(ManagementReply.class);
     }
 
-    /** 转发求职条件，不传递任何招聘站点凭据。 */
-    public TaskCard recruit(JobSearch request) {
-        return http.post().uri("/recruit").body(request).retrieve().body(TaskCard.class);
+    /** 通过受信任务服务以请求正文检索，避免把用户目标嵌入 URL。 */
+    public tools.jackson.databind.JsonNode discover(DiscoveryRequest request) {
+        return http.post().uri("/discover").body(request).retrieve().body(tools.jackson.databind.JsonNode.class);
     }
 
 }

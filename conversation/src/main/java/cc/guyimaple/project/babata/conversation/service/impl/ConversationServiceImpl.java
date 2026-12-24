@@ -290,7 +290,7 @@ public class ConversationServiceImpl implements ConversationService {
         try {
             var planner = new BabataPlanner(tasks);
             var choices = conversation.babata() ? planner.candidates() : List.<Choice>of();
-            agent = conversation.babata() ? agents.textOnly(conversation.agentConnectorId(), planner.instructions(choices))
+            agent = conversation.babata() ? agents.textOnly(conversation.agentConnectorId(), planner.instructions(choices, text))
                     : agents.resolve(conversation.agentConnectorId());
             var input = new AgentInput(id.toString(), text, history(owner, id));
             var context = new RunContext(owner, UUID.randomUUID(), turn.runId(), UUID.randomUUID(),

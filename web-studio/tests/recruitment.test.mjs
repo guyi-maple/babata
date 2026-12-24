@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { chromium } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
-// 恢复 P3 的隔离路由，页面与服务端使用同一组合成数据。
+// 隔离路由与数据只存在于浏览器测试目录。
 test('合成站跨页重复、消息重放与模拟发送目标均留在本机', async () => {
-  const pages = JSON.parse(await readFile(new URL('../../task/src/main/resources/recruitment-demo.json', import.meta.url)))
+  const pages = JSON.parse(await readFile(new URL('./recruitment-demo.json', import.meta.url)))
   const origin = 'https://recruitment.invalid'
   const browser = await chromium.launch({ executablePath: process.env.STUDIO_CHROMIUM || undefined })
   try {

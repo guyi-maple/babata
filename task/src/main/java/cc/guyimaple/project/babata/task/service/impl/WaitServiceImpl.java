@@ -22,11 +22,12 @@ import java.util.function.LongFunction;
 
 import static cc.guyimaple.project.babata.domain.task.ExecutionState.*;
 
-/** 协调单步任务和工作流的持久等待、审批及模拟提供方对账。 */
+/** 协调单步任务和工作流的持久等待、审批及提供方对账。 */
 @RequiredArgsConstructor
 @Transactional
 public class WaitServiceImpl implements WaitService, RunControl {
     private final Clock clock;
+    private final List<cc.guyimaple.project.babata.task.service.LocalApproval> local;
     private final List<ExternalApproval> external;
 
     private Optional<ExternalApproval> channel(TaskWaitEntity wait) {
@@ -55,7 +56,10 @@ public class WaitServiceImpl implements WaitService, RunControl {
         if (run.getState() == WAITING_USER) {
             // 计划按运行号预留唯一发布调用，重试模型不产生新调用。
             wait.setInvocationId(run.getId());
-            wait.setKind((String) run.getVersionSnapshot().getOrDefault("approvalKind", "mock.write@1"));
+            var kind = run.getVersionSnapshot().getOrDefault("approvalKind",policy.get("approvalRef"));
+            if (kind==null && run.getGraphReady()!=null) kind = publication(run).getExecutorRef();
+            if (!(kind instanceof String ref)) throw new TaskConflict();
+            wait.setKind(ref);
             wait.setCorrelation((String) policy.get("target"));
             wait.setPhase("PENDING");
             wait.setRisk("EXTERNAL_WRITE");
@@ -81,7 +85,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
             return wait.getInvocationId().equals(run.getId()) && wait.getCorrelation().equals(policy.get("target"))
                     && wait.getGrantId().toString().equals(policy.get("grantId")) && adapter.get().permitted(wait);
         }
-        return "mock.write@1".equals(wait.getKind()) && wait.getInvocationId().equals(run.getId())
+        return local.stream().anyMatch(a -> a.ref().equals(wait.getKind())) && wait.getInvocationId().equals(run.getId())
                 && wait.getCorrelation().equals(policy.get("target"));
     }
 
@@ -203,7 +207,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
             move(wait, run, step, FAILED, "DENIED");
             return;
         }
-        // 只有外部发布适配器绑定独立凭据，模拟发布由本次审批直接确认。
+        // 外部适配器须锁定独立凭据，本地处理器必须明确注册。
         var grant = channel(wait).isEmpty() ? null : grants.findLockedByOwnerIdAndId(run.getOwnerId(), wait.getGrantId()).orElseThrow();
         var policy = (Map<?, ?>) run.getVersionSnapshot().get("policy");
         if (run.getState() != WAITING_USER || wait.getConsumedAt() != null || !authorized(run, wait)
@@ -217,27 +221,22 @@ public class WaitServiceImpl implements WaitService, RunControl {
             move(wait, run, step, FAILED, "EXPIRED");
             return;
         }
-        // 模拟端与平台共用本地事务，唯一业务键记录实际发生的调用。
+        // 只有通过全部检查后才能消费本次审批。
         if (grant != null) grant.setUsedCalls(grant.getUsedCalls() + 1);
         wait.setConsumedAt(now);
         var adapter = channel(wait);
         if (adapter.isPresent()) {
-            // 设备写入异步返回，不能用模拟回执代替执行结果。
+            // 外部写入先入队，等待原始回执。
             adapter.get().enqueue(wait);
             move(wait, run, step, WAITING_EVENT, adapter.get().pendingPhase());
             return;
         }
-        var mode = (String) policy.get("mode");
-        var receipt = new MockReceiptEntity();
-        receipt.setInvocationId(wait.getInvocationId());
-        receipt.setBusinessKey("mock.write:" + run.getId());
-        receipt.setResult("CANCEL".equals(mode) ? "CANCELLED" : "OK");
-        receipts.save(receipt);
-        switch (mode) {
-            case "SYNC" -> move(wait, run, step, QUEUED, "CONFIRMED");
-            case "CANCEL" -> move(wait, run, step, CANCELLED, "CANCELLED");
-            case "ASYNC" -> move(wait, run, step, WAITING_EVENT, "ACCEPTED");
-            case "TIMEOUT" -> move(wait, run, step, WAITING_EVENT, "RECONCILE");
+        var handler = local.stream().filter(a -> a.ref().equals(wait.getKind())).findFirst().orElseThrow();
+        var phase = handler.submit(wait, handler.mode((String)policy.get("mode")));
+        switch (phase) {
+            case "CONFIRMED" -> move(wait,run,step,QUEUED,phase);
+            case "CANCELLED" -> move(wait,run,step,CANCELLED,phase);
+            case "ACCEPTED","RECONCILE" -> move(wait,run,step,WAITING_EVENT,phase);
             default -> throw new IllegalStateException();
         }
     }
@@ -245,7 +244,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
     private TaskStepEntity publication(TaskRunEntity run) {
         return steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(run.getOwnerId(), run.getId(),
                 run.getPlanVersion(), (String) run.getVersionSnapshot().get("exit"))
-                .filter(s -> s.getExecutorRef().equals("mock.write@1") && s.getStatus() == QUEUED).orElseThrow();
+                .filter(s -> s.getStatus() == QUEUED && "APPROVAL_REQUIRED".equals(s.getReason())).orElseThrow();
     }
 
     private void move(TaskWaitEntity wait, TaskRunEntity run, TaskStepEntity step, ExecutionState state, String phase) {
@@ -309,7 +308,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
         return result;
     }
 
-    /** 汇总审批、授权、模拟调用次数和结果，正文只向所属账户展示。 */
+    /** 汇总审批、授权、本地调用次数和结果，正文只向所属账户展示。 */
     @Override
     @Transactional(readOnly = true)
     public Map<String, Object> audit(long run) {

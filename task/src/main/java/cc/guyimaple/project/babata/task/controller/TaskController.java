@@ -206,4 +206,12 @@ public class TaskController {
         if (value == null || !value.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException();
         return Long.parseLong(value);
     }
+    /** 查看原任务的只读历史证据。 */
+    @GetMapping("/tasks/{id}/archive")
+    public List<Map<String,Object>> archive(@PathVariable("id") long id,
+            @RequestParam(name="limit",defaultValue="50") int limit,
+            @RequestParam(name="offset",defaultValue="0") int offset) {
+        return service.archive(id,limit,offset);
+    }
+
 }

@@ -7,4 +7,10 @@ import java.util.List;
 public interface CapabilitySearch {
     /** 按用途、名称和绑定检索，优先返回可用候选。 */
     List<CapabilityCandidate> search(String query, int limit);
+    /** 按当前目标为对话选择候选，不把目录诊断当作调用授权。 */
+    List<CapabilityCandidate> discover(String goal);
+
+    /** 按完整引用核对所属账户及当前版本，不依赖搜索的分页与排序。 */
+    CapabilityCandidate resolve(String ref);
+
 }
