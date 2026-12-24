@@ -29,8 +29,21 @@ public class DeviceController {
     }
 
     /** 查询当前账户设备及其声明的能力。 */
-    @GetMapping("/devices")
+    @GetMapping({"/devices", "/connectors/devices"})
     public List<Map<String, Object>> list() { return devices.list(); }
+
+    /** 仅接受布尔启停参数，设备绑定不可编辑。 */
+    @PutMapping("/connectors/devices/{id}")
+    public void enable(@PathVariable("id") long id, @RequestBody Map<String, Object> input) {
+        if (input.size() != 1 || !(input.get("enabled") instanceof Boolean enabled)) throw new IllegalArgumentException();
+        devices.enable(id, enabled);
+    }
+
+    /** 仅列出当前账户可用的目标设备工具。 */
+    @GetMapping("/connectors/devices/{id}/acp-tools")
+    public List<String> tools(@PathVariable("id") long id) {
+        return devices.acpTools(id);
+    }
 
     /** 提交完整网站列表，设备确认后才更新生效状态。 */
     @PostMapping("/devices/{id}/sites")

@@ -6,6 +6,8 @@ import cc.guyimaple.project.babata.device.domain.entity.DeviceEntity;
 import cc.guyimaple.project.babata.device.domain.repository.DeviceCapabilityRepository;
 import cc.guyimaple.project.babata.device.domain.repository.DeviceRepository;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
+import cc.guyimaple.project.babata.device.domain.entity.DeviceConnectorEntity;
+import cc.guyimaple.project.babata.device.domain.repository.DeviceConnectorRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.time.*;
@@ -16,11 +18,24 @@ import static org.mockito.Mockito.*;
 
 /** 验证交互工具的发现、连接绑定、单次投递和结果归属。 */
 class DeviceToolsTest {
+    private final DeviceConnectorRepository connectors = mock(DeviceConnectorRepository.class);
+    private final DeviceAccess access = new DeviceAccess(connectors, Clock.systemUTC());
+    private final DeviceConnectorEntity instance = new DeviceConnectorEntity();
+
+    @org.junit.jupiter.api.BeforeEach
+    void authorize() {
+        instance.setDeviceId(2L);
+        instance.setEnabled(true);
+        instance.setVersion(0L);
+        when(connectors.findByOwnerId(1L)).thenReturn(List.of(instance));
+        when(connectors.findByOwnerIdAndDeviceId(1L, 2L)).thenReturn(Optional.of(instance));
+    }
+
     @Test
     void replaceSnapshot() {
         var devices = mock(DeviceRepository.class);
         var caps = mock(DeviceCapabilityRepository.class);
-        var service = new DeviceServiceImpl(null, devices, null, caps, null, null, Clock.systemUTC());
+        var service = new DeviceServiceImpl(null, devices, null, caps, null, null, connectors, access, Clock.systemUTC());
         var d = new DeviceEntity();
         d.setOwnerId(1L);
         d.setId(2L);
@@ -43,7 +58,7 @@ class DeviceToolsTest {
         when(caps.findByOwnerId(1L)).thenReturn(rows);
         when(devices.findByOwnerIdOrderById(1L)).thenReturn(List.of(d));
         var event = new InteractiveTools(1, () -> true, new ArrayList<>());
-        new DeviceTools(devices, caps, Clock.systemUTC()).discover(event);
+        new DeviceTools(devices, caps, Clock.systemUTC(), access).discover(event);
         assertEquals(3, event.callbacks().size());
         assertEquals("device_2_custom_7", event.callbacks().getLast().getToolDefinition().name());
         service.receive("current", 2, "CAPABILITIES_UPDATED", snapshot);
@@ -58,7 +73,7 @@ class DeviceToolsTest {
     void roundTrip() throws Exception {
         var devices = mock(DeviceRepository.class);
         var caps = mock(DeviceCapabilityRepository.class);
-        var tools = new DeviceTools(devices, caps, Clock.systemUTC());
+        var tools = new DeviceTools(devices, caps, Clock.systemUTC(), access);
         var scope = "browser.tree@1";
         var d = new DeviceEntity();
         d.setOwnerId(1L);
@@ -111,6 +126,14 @@ class DeviceToolsTest {
                 Thread.sleep(10);
             }
             assertTrue(withdrawn.get(1, TimeUnit.SECONDS).contains("UNAVAILABLE"));
+            cap.setDeclared(true);
+            instance.setEnabled(false);
+            var disabled = new InteractiveTools(1, () -> true, new ArrayList<>());
+            tools.discover(disabled);
+            assertTrue(disabled.callbacks().isEmpty());
+            instance.setEnabled(true);
+            instance.setVersion(2L);
+            assertThrows(TaskConflict.class, () -> callback.call("{}"));
         }
     }
 

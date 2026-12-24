@@ -37,17 +37,4 @@ public class AgentConnectorController {
         if (input.size() != 1 || !(input.get("enabled") instanceof Boolean enabled)) throw new IllegalArgumentException();
         return service.enable(id, enabled);
     }
-
-    /** 列出当前账户提供本地工具的在线设备。 */
-    @GetMapping("/devices")
-    public List<Map<String,String>> devices() {
-        return service.tools().stream().map(t -> Map.of("id", Long.toString(t.deviceId()), "name", t.deviceName()))
-                .distinct().toList();
-    }
-
-    /** 将设备声明转换为可供本地连接器选择的工具标识。 */
-    @GetMapping("/devices/{id}/acp-tools")
-    public List<String> tools(@PathVariable("id") long id) {
-        return service.tools().stream().filter(t -> t.deviceId() == id).map(t -> t.toolId()).sorted().toList();
-    }
 }

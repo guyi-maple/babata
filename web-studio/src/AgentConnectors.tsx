@@ -3,6 +3,7 @@ import { Alert, Button, Form, Input, Modal, Select, Spin, Tag } from 'antd'
 import { Bot, Laptop, Plus } from 'lucide-react'
 import { api, refresh, useList, type Agent, type AgentConnector, type Version } from './api'
 import { Fail, Header, useAction } from './ui'
+import type { Device } from './Devices'
 import type { Go } from './Workspace'
 
 const path = 'connectors/agents'
@@ -46,7 +47,7 @@ function Create({ close }: { close: () => void }) {
   const device = Form.useWatch('deviceConnectorId', form)
   const agents = useList<Agent>(local ? '' : 'agents')
   const versions = useList<Version>(!local && agent ? 'agents/' + agent + '/versions' : '')
-  const devices = useList<{ id: string; name: string }>(local ? 'connectors/devices' : '', 10000)
+  const devices = useList<Device>(local ? 'connectors/devices' : '', 10000)
   const tools = useList<string>(local && device ? 'connectors/devices/' + device + '/acp-tools' : '', 10000)
   const { run, busy } = useAction()
   const required = [{ required: true }]
@@ -66,7 +67,7 @@ function Create({ close }: { close: () => void }) {
       {failed && <Fail query={failed}/>}
       {local ? <>
         <Form.Item name="deviceConnectorId" label="目标电脑" rules={required}>
-          <Select onChange={() => form.resetFields(['toolId'])} options={devices.data?.map(d => ({value:d.id, label:d.name + ' · ' + d.id}))}/>
+          <Select onChange={() => form.resetFields(['toolId'])} options={devices.data?.filter(d => d.acpAvailable).map(d => ({value:d.id, label:d.name + ' · ' + d.id}))}/>
         </Form.Item>
         <Form.Item name="toolId" label="ACP 工具" rules={required}>
           <Select disabled={!device} options={tools.data?.map(t => ({label:t,value:t}))}/>

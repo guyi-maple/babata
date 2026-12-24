@@ -3,6 +3,7 @@ package cc.guyimaple.project.babata.device.service.impl;
 import cc.guyimaple.project.babata.device.domain.entity.*;
 import cc.guyimaple.project.babata.device.domain.repository.*;
 import cc.guyimaple.project.babata.device.service.DeviceService;
+import cc.guyimaple.project.babata.domain.*;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,8 @@ public class DeviceServiceImpl implements DeviceService {
     private final DeviceCapabilityRepository capabilities;
     private final DeviceTools tools;
     private final AcpGateway acp;
+    private final DeviceConnectorRepository connectors;
+    private final DeviceAccess access;
     private final Clock clock;
     @Value("${babata.devices.heartbeat:15}") private int heartbeat;
     @Value("${babata.devices.offline:45}") private int offline = 45;
@@ -66,7 +69,14 @@ public class DeviceServiceImpl implements DeviceService {
         var device = new DeviceEntity();
         device.setOwnerId(row.getOwnerId());
         device.setName(name.strip());
-        return rotate(device);
+        var credentials = rotate(device);
+        // 共用配对主键，身份与实例在同一事务创建，待账户明确启用。
+        var connector = new DeviceConnectorEntity();
+        connector.setOwnerId(device.getOwnerId());
+        connector.setDeviceId(device.getId());
+        connector.setId(device.getId());
+        connectors.save(connector);
+        return credentials;
     }
 
     /** 轮换会使旧会话立刻失效。 */
@@ -86,24 +96,59 @@ public class DeviceServiceImpl implements DeviceService {
                 "expiresAt", d.getExpiresAt());
     }
 
-    private boolean online(DeviceEntity d) {
-        return d.getSessionId() != null && d.getLastSeen().plusSeconds(offline).isAfter(clock.instant())
-                && d.getExpiresAt().isAfter(clock.instant()) && !d.isRevoked();
+    /** 在投递使用的设备锁内切换授权，撤销后只能重新配对。 */
+    public void enable(long id, boolean enabled) {
+        var owner = owners.currentId();
+        var device = devices.findLockedByOwnerIdAndId(owner, id).orElseThrow();
+        if (device.isRevoked()) throw new TaskConflict();
+        connectors.findByOwnerIdAndDeviceId(owner, id).orElseThrow().setEnabled(enabled);
+    }
+
+    /** 在账户范围内筛选指定设备的本地工具。 */
+    public List<String> acpTools(long id) {
+        return tools(owners.currentId()).stream().filter(t -> t.deviceId() == id)
+                .map(AcpTool::toolId).sorted().toList();
+    }
+
+    /** 交由设备网关批量解析可用工具。 */
+    public List<AcpTool> tools(long owner) {
+        return acp.tools(owner);
+    }
+
+    /** 绑定启用的实例版本、工具和连接代次。 */
+    public AgentConnector bind(long owner, long deviceId, String toolId) {
+        return acp.bind(owner, deviceId, toolId);
+    }
+
+    /** 将取消请求路由至原账户的运行。 */
+    public boolean cancel(RunIdentificationRef run) {
+        return acp.cancel(run);
     }
 
     /** 批量加载设备能力，避免按设备逐条查询。 */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list() {
         var owner = owners.currentId();
+        var instances = access.instances(owner);
         var caps = capabilities.findByOwnerId(owner).stream().filter(c -> c.isDeclared())
                 .sorted(Comparator.comparing(DeviceCapabilityEntity::getScope))
                 .collect(java.util.stream.Collectors.groupingBy(DeviceCapabilityEntity::getDeviceId));
         return devices.findByOwnerIdOrderById(owner).stream().map(d -> {
-            var entries = caps.getOrDefault(d.getId(), List.of()).stream()
+            var declared = caps.getOrDefault(d.getId(), List.of());
+            boolean online = access.online(d);
+            var entries = declared.stream()
                     .map(c -> Map.of("scope", c.getScope())).toList();
             Map<String, Object> view = new HashMap<>(Map.<String, Object>of("id", d.getId().toString(), "name", d.getName(),
-                    "state", d.isRevoked() ? "REVOKED" : online(d) ? "ONLINE" : "OFFLINE",
+                    "state", d.isRevoked() ? "REVOKED" : online ? "ONLINE" : "OFFLINE",
                     "tag", d.getTag(), "lastSeen", Objects.toString(d.getLastSeen(), ""), "capabilities", entries));
+            var instance = instances.get(d.getId());
+            boolean enabled = instance != null && instance.isEnabled() && !d.isRevoked();
+            view.put("implementation", "device-hub");
+            view.put("enabled", enabled);
+            view.put("available", enabled && online);
+            view.put("acpAvailable", enabled && online && declared.stream().anyMatch(c -> AcpGateway.supports(c.getScope())));
+            view.put("version", instance == null ? null : instance.getVersion());
+            view.put("deviceId", d.getId().toString());
             if (d.getAllowedSites() != null) {
                 view.put("allowedSites", d.getAllowedSites());
                 view.put("sitesLocked", d.isSitesLocked());
@@ -118,7 +163,8 @@ public class DeviceServiceImpl implements DeviceService {
     @Override
     public void updateSites(long id, List<String> sites) {
         var d = devices.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
-        if (d.isRevoked() || d.isSitesLocked() || d.getAllowedSites() == null) throw new TaskConflict();
+        if (d.isRevoked() || d.isSitesLocked() || d.getAllowedSites() == null
+                || access.enabled(d.getOwnerId(), id).isEmpty()) throw new TaskConflict();
         d.setPendingSites(siteList(sites));
         d.setSiteUpdateId(UUID.randomUUID().toString());
         d.setSiteSentAt(null);
@@ -175,6 +221,7 @@ public class DeviceServiceImpl implements DeviceService {
         var owner = owners.currentId();
         var d = devices.findLockedByOwnerIdAndId(owner, id).orElseThrow();
         if (d.isRevoked()) return;
+        connectors.findByOwnerIdAndDeviceId(owner, id).ifPresent(c -> c.setEnabled(false));
         d.setRevoked(true);
         d.setRefreshHash(null);
         d.setAccessHash(null);
@@ -204,7 +251,7 @@ public class DeviceServiceImpl implements DeviceService {
     }
 
     private void check(DeviceEntity d, String session) {
-        if (!online(d) || !session.equals(d.getSessionId())) throw new TaskConflict();
+        if (!access.online(d) || !session.equals(d.getSessionId())) throw new TaskConflict();
     }
 
     /** 首帧校验独立访问凭据，之后的每一帧校验设备与连接代次。 */
@@ -255,7 +302,8 @@ public class DeviceServiceImpl implements DeviceService {
         var d = devices.findLockedById(id).orElseThrow();
         check(d, session);
         // 先同步规则再放行新工具调用，未确认的配置在重连或超时后重投。
-        if (d.getAllowedSites() != null && !d.isSitesLocked() && d.getPendingSites() != null) {
+        if (d.getAllowedSites() != null && !d.isSitesLocked() && d.getPendingSites() != null
+                && access.enabled(d.getOwnerId(), id).isPresent()) {
             if (d.getSiteSentAt() != null && d.getSiteSentAt().plusSeconds(15).isAfter(clock.instant()))
                 return Map.of();
             d.setSiteSentAt(clock.instant());

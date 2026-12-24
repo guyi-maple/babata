@@ -6,7 +6,12 @@ import { CopyText, Fail, Header, time, useAction } from './ui'
 import { labels } from './taskState'
 import './devices.css'
 
-type Device = {
+const path = 'connectors/devices'
+
+export type Device = {
+  enabled: boolean
+  available: boolean
+  acpAvailable: boolean
   capabilities: { scope: string }[]
   tag: string
   id: string
@@ -59,7 +64,7 @@ function SiteRules({ device }: { device: Device }) {
   const save = () => run('sites', async () => {
     await request('devices/' + device.id + '/sites', { body: { allowedSites: rules } })
     edit(undefined)
-    await refresh('devices')
+    await refresh(path)
   }, '已提交，等待设备确认')
   return (
     <section className="siteRules">
@@ -89,19 +94,24 @@ function SiteRules({ device }: { device: Device }) {
 }
 
 export function Devices() {
-  const devices = useList<Device>('devices', 2500)
+  const devices = useList<Device>(path, 2500)
   const [ticket, setTicket] = useState<Ticket>()
   const { busy, run } = useAction()
   const pair = () =>
     run('pair', async () => setTicket(await api<Ticket>('devices/pair-tickets', { body: {} })))
+  const toggle = (device: Device) =>
+    run(device.id, async () => {
+      await request(path + '/' + device.id, { method: 'PUT', body: { enabled: !device.enabled } })
+      await refresh(path, 'connectors/agents', path + '/' + device.id + '/acp-tools')
+    })
   const revoke = (id: string) =>
     run(id, async () => {
       await request('devices/' + id + '/revoke', { body: {} })
-      await refresh('devices')
+      await refresh(path, 'connectors/agents', path + '/' + id + '/acp-tools')
     })
   return (
     <>
-      <Header title="设备中心" sub="配对手机或电脑后，所有 Agent 均可调用在线设备上报的全部能力，结果会返回给模型。">
+      <Header title="设备连接器" sub="配对后请核对设备和能力再启用。启用后，内置 Agent 可调用该设备声明的普通工具，本地 ACP 工具可供绑定。">
         <Button type="primary" icon={<Plus size={16} />} loading={busy === 'pair'} onClick={pair}>
           配对设备
         </Button>
@@ -123,21 +133,25 @@ export function Devices() {
               <div className="row">
                 <Monitor size={20} />
                 <strong className="grow">{d.name}</strong>
+                {!d.enabled && d.state !== 'REVOKED' && <Tag>已停用</Tag>}
                 {status(d.state)}
               </div>
               <p>
-                {d.tag} · 最近连接 · {d.lastSeen ? time(d.lastSeen) : '等待客户端连接'}
+                {d.tag} · ID {d.id} · 最近连接 · {d.lastSeen ? time(d.lastSeen) : '等待客户端连接'}
               </p>
               {!d.capabilities.length && <p>等待客户端上报能力</p>}
               {d.state !== 'REVOKED' && d.capabilities.map(({ scope }) => (
                 <div className="row" key={scope}>
                   <span className="grow">{scope}</span>
-                  {d.state === 'ONLINE' && <Tag color="green">可用</Tag>}
+                  {d.available && <Tag color="green">可用</Tag>}
                 </div>
               ))}
-              <SiteRules device={d} />
+              {d.enabled && <SiteRules device={d} />}
               {d.state !== 'REVOKED' && (
                 <div className="row">
+                  <Button disabled={!!busy} onClick={() => toggle(d)}>
+                    {d.enabled ? '停用' : '启用'}
+                  </Button>
                   <Popconfirm
                     title="撤销后需要重新配对"
                     okText="确认撤销"

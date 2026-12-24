@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.device;
 
-import cc.guyimaple.project.babata.device.service.DeviceService;
+import cc.guyimaple.project.babata.domain.DeviceConnector;
 import jakarta.websocket.DeploymentException;
 import jakarta.websocket.server.ServerContainer;
 import jakarta.websocket.server.ServerEndpointConfig;
@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 @RequiredArgsConstructor
 public class DeviceSocket {
-    private final DeviceService devices;
+    private final DeviceConnector devices;
     private final com.networknt.schema.Schema protocol = schema();
 
     private static com.networknt.schema.Schema schema() {

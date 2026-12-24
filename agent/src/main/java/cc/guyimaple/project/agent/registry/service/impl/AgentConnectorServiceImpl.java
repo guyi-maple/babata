@@ -20,7 +20,7 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
     private final AgentVersionRepository versions;
     private final AgentRegistry registry;
     private final RunService runtime;
-    private final ObjectProvider<AcpDeviceConnector> devices;
+    private final ObjectProvider<DeviceConnector> devices;
     private final OwnerContext owners;
 
     /** 批量匹配当前发布指针，历史自动实例仅作回显，显式创建的实例可固定旧版本。 */

@@ -7,7 +7,6 @@ import cc.guyimaple.project.babata.domain.*;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
 import cc.guyimaple.project.babata.security.TaskAuthentication;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
@@ -22,16 +21,15 @@ import java.util.stream.Collectors;
 /** 将本地 Agent 运行绑定到已认证设备会话，断线后不重投可能产生副作用的请求。 */
 @Component
 @RequiredArgsConstructor
-public class AcpGateway implements AcpDeviceConnector {
+public class AcpGateway {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final DeviceRepository devices;
     private final DeviceCapabilityRepository capabilities;
     private final Clock clock;
     private final Map<Long, AcpPending> active = new ConcurrentHashMap<>();
-    @Value("${babata.devices.offline:45}") private int offline = 45;
+    private final DeviceAccess access;
 
     /** 只允许发起账户取消自己的运行。 */
-    @Override
     public boolean cancel(RunIdentificationRef run) {
         for (var call : active.values()) {
             if (call.identification().equals(run)) {
@@ -42,40 +40,40 @@ public class AcpGateway implements AcpDeviceConnector {
         return false;
     }
 
-    private boolean online(DeviceEntity d) {
-        return d.getSessionId() != null && !d.isRevoked() && d.getExpiresAt().isAfter(clock.instant())
-                && d.getLastSeen().plusSeconds(offline).isAfter(clock.instant());
+    static boolean supports(String scope) {
+        return scope.matches("acp[.][a-z][a-z0-9_-]{0,47}@1");
     }
 
     /** 批量匹配在线设备，仅接收保留命名空间下的第一版工具。 */
-    @Override
     public List<AcpTool> tools(long owner) {
-        var online = devices.findByOwnerIdOrderById(owner).stream().filter(this::online)
+        var instances = access.instances(owner);
+        var online = devices.findByOwnerIdOrderById(owner).stream().filter(access::online)
+                .filter(d -> instances.containsKey(d.getId()) && instances.get(d.getId()).isEnabled())
                 .collect(Collectors.toMap(DeviceEntity::getId, DeviceEntity::getName));
         if (online.isEmpty()) return List.of();
         return capabilities.findByOwnerId(owner).stream()
                 .filter(c -> c.isDeclared() && online.containsKey(c.getDeviceId())
-                        && c.getScope().matches("acp[.][a-z][a-z0-9_-]{0,47}@1"))
+                        && supports(c.getScope()))
                 .map(c -> new AcpTool(c.getDeviceId(), online.get(c.getDeviceId()),
                         c.getScope().substring(4, c.getScope().length() - 2))).toList();
     }
 
     /** 固定账户、连接代次与调用方授权期限，禁止跨设备切换。 */
-    @Override
     public AgentConnector bind(long owner, long deviceId, String toolId) {
-        var device = devices.findByOwnerIdAndId(owner, deviceId).filter(this::online).orElseThrow();
+        var device = devices.findByOwnerIdAndId(owner, deviceId).filter(access::online).orElseThrow();
         var auth = SecurityContextHolder.getContext().getAuthentication();
         BooleanSupplier valid;
         if (auth instanceof TaskAuthentication task) valid = task::active;
         else if (auth instanceof JwtAuthenticationToken jwt && jwt.isAuthenticated())
             valid = () -> jwt.getToken().getExpiresAt() != null && clock.instant().isBefore(jwt.getToken().getExpiresAt());
         else throw new NoSuchElementException();
-        var binding = new DeviceBinding(owner, deviceId, device.getSessionId(), "acp." + toolId + "@1", valid);
-        if (!allowed(binding)) throw new NoSuchElementException();
+        var instance = access.enabled(owner, deviceId).orElseThrow();
+        var binding = new DeviceBinding(owner, deviceId, instance.getVersion(), device.getSessionId(), "acp." + toolId + "@1", valid);
+        if (!supports(binding.scope()) || !allowed(binding)) throw new NoSuchElementException();
         return new AgentConnector() {
             /** 每台设备串行执行本地 Agent，超时后不自动重发。 */
             public RunHandle start(AgentInput input, RunContext context) {
-                if (context.ownerId() != owner || !valid.getAsBoolean()) throw new TaskConflict();
+                if (context.ownerId() != owner || !valid.getAsBoolean() || !allowed(binding)) throw new TaskConflict();
                 var call = new AcpPending(active, binding, context, input);
                 long millis = Duration.between(clock.instant(), context.deadline()).toMillis();
                 if (millis <= 0 || JSON.writeValueAsBytes(input).length > 60000) throw new TaskConflict();
@@ -96,7 +94,7 @@ public class AcpGateway implements AcpDeviceConnector {
     }
 
     private boolean allowed(DeviceBinding b) {
-        return capabilities.findByOwnerIdAndDeviceIdAndScope(b.owner(), b.device(), b.scope())
+        return access.current(b) && capabilities.findByOwnerIdAndDeviceIdAndScope(b.owner(), b.device(), b.scope())
                 .filter(c -> c.isDeclared()).isPresent();
     }
 

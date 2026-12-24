@@ -34,7 +34,7 @@ const nav = [
   ['tasks', '任务中心', ListChecks],
   ['workflow', '工作流工作室', Boxes],
   ['approvals', '审批中心', ShieldCheck],
-  ['devices', '设备中心', Monitor],
+  ['devices', '设备连接器', Monitor],
   ['agents', 'Agent 工作室', Bot],
   ['agent-connectors', 'Agent 连接器', Bot],
   ['models', '模型连接器', Boxes],

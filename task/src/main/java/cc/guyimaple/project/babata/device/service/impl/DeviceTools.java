@@ -8,7 +8,6 @@ import cc.guyimaple.project.babata.domain.task.TaskConflict;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -34,7 +33,7 @@ public class DeviceTools {
     private final DeviceRepository devices;
     private final DeviceCapabilityRepository capabilities;
     private final Clock clock;
-    @Value("${babata.devices.offline:45}") private int offline = 45;
+    private final DeviceAccess access;
     private final Map<Long, DeviceCall> pending = new ConcurrentHashMap<>();
 
     /** 批量匹配在线设备与当前声明，按设备编号拆分同名操作。 */
@@ -43,14 +42,15 @@ public class DeviceTools {
         var rows = capabilities.findByOwnerId(event.owner()).stream()
                 .filter(c -> c.isDeclared() && !c.getScope().startsWith("acp.")).toList();
         if (rows.isEmpty()) return;
+        var instances = access.instances(event.owner());
         var online = devices.findByOwnerIdOrderById(event.owner()).stream()
-                .filter(d -> !d.isRevoked() && d.getSessionId() != null && d.getExpiresAt().isAfter(clock.instant())
-                        && d.getLastSeen().plusSeconds(offline).isAfter(clock.instant()))
+                .filter(access::online)
                 .collect(Collectors.toMap(DeviceEntity::getId, d -> d));
         for (var row : rows) {
             var d = online.get(row.getDeviceId());
-            if (d == null) continue;
-            var binding = new DeviceBinding(event.owner(), d.getId(), d.getSessionId(), row.getScope(), event.active());
+            var instance = instances.get(row.getDeviceId());
+            if (d == null || instance == null || !instance.isEnabled()) continue;
+            var binding = new DeviceBinding(event.owner(), d.getId(), instance.getVersion(), d.getSessionId(), row.getScope(), event.active());
             // 自定义能力仅上报标识，以注册记录编号避免工具名超长或归一化冲突。
             var op = OPERATIONS.get(row.getScope());
             var suffix = op == null ? "custom_" + row.getId() : row.getScope().replace('.', '_').replace('@', '_');
@@ -72,7 +72,7 @@ public class DeviceTools {
         if (!input.isObject() || op != null && (input.size() != op.fields().size() || op.fields().stream().anyMatch(f ->
                 !input.path(f).isString() || input.get(f).asString().length() > 2048)))
             throw new IllegalArgumentException();
-        if (!binding.active().getAsBoolean() || Thread.currentThread().isInterrupted()) throw new TaskConflict();
+        if (!access.current(binding) || !binding.active().getAsBoolean() || Thread.currentThread().isInterrupted()) throw new TaskConflict();
         var call = new DeviceCall(binding, UUID.randomUUID().toString(), clock.instant().plusSeconds(30), input,
                 new CompletableFuture<>(), new java.util.concurrent.atomic.AtomicBoolean());
         if (pending.putIfAbsent(binding.device(), call) != null) return "{\"status\":\"BUSY\"}";
@@ -106,7 +106,7 @@ public class DeviceTools {
 
     private void check(DeviceEntity d, DeviceCall call) {
         var b = call.binding();
-        if (b.owner() != d.getOwnerId() || !b.session().equals(d.getSessionId())
+        if (!access.current(b) || b.owner() != d.getOwnerId() || !b.session().equals(d.getSessionId())
                 || !b.active().getAsBoolean() || !clock.instant().isBefore(call.deadline()))
             throw new TaskConflict();
         // 上层已锁定设备，投递和回包时均检查最新全量声明。

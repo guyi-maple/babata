@@ -1,6 +1,6 @@
 package cc.guyimaple.project.babata.device;
 
-import cc.guyimaple.project.babata.device.service.DeviceService;
+import cc.guyimaple.project.babata.domain.DeviceConnector;
 import jakarta.websocket.*;
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.ObjectMapper;
@@ -10,7 +10,7 @@ import java.util.*;
 /** 仅允许首帧 HELLO 认证，并校验后续消息的会话归属。 */
 @RequiredArgsConstructor
 public final class DeviceLink extends Endpoint {
-    private final DeviceService devices;
+    private final DeviceConnector devices;
     private final ObjectMapper json;
     private final com.networknt.schema.Schema protocol;
     private final Map<String, DeviceLink> links;

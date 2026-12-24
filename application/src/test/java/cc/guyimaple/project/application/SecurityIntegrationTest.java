@@ -1433,6 +1433,17 @@ class SecurityIntegrationTest {
                 assertEquals("WELCOME", welcome.get("type").asString());
                 var first = welcome.get("connectionId").asString();
                 assertEquals("[]", api(other, "devices", null, 200));
+                var devicePath = "connectors/devices/" + id;
+                var enable = "{\"enabled\":true}";
+                var initial = json.readTree(api(owner, "connectors/devices", null, 200)).get(0);
+                assertEquals(Long.toString(id), initial.get("id").asString());
+                assertFalse(initial.get("enabled").asBoolean());
+                assertFalse(initial.get("available").asBoolean());
+                assertFalse(initial.get("acpAvailable").asBoolean());
+                api(owner, devicePath, "{\"enabled\":\"true\"}", 400);
+                assertEquals("ONLINE", initial.get("state").asString());
+                api(other, devicePath, enable, 404);
+                api(owner, devicePath, enable, 200);
                 var entries = json.readTree(api(owner,"devices",null,200)).at("/0/capabilities");
                 assertEquals(3, entries.size());
                 assertFalse(entries.get(0).has("allowed"));
@@ -1485,7 +1496,13 @@ class SecurityIntegrationTest {
                 socket.sendText(deviceFrame(""+id, first, "CAPABILITIES_UPDATED", java.util.Map.of(
                         "capabilities", java.util.List.of("acp.local@1"))), true).join();
                 assertEquals("EVENT_ACK", json.readTree(frames.poll(5, java.util.concurrent.TimeUnit.SECONDS)).get("type").asString());
+                api(owner, devicePath, "{\"enabled\":false}", 200);
+                assertEquals("[]", api(owner, devicePath + "/acp-tools", null, 200));
+                api(owner, devicePath, enable, 200);
                 assertEquals("[\"local\"]", api(owner, "connectors/devices/" + id + "/acp-tools", null, 200));
+                var restored = json.readTree(api(owner, "connectors/devices", null, 200)).get(0);
+                assertTrue(restored.get("acpAvailable").asBoolean());
+                assertEquals(3, restored.get("version").asInt());
                 var config = """
                         {"implementation":"local-acp","name":"local","deviceConnectorId":"%s","toolId":"local"}
                         """.formatted(id);
@@ -1544,6 +1561,7 @@ class SecurityIntegrationTest {
                 assertFalse(locked.has("pendingSites"));
                 assertThrows(RuntimeException.class, () -> devices.poll(first,id));
                 api(owner,"devices/"+id+"/revoke","{}",200);
+                api(owner, devicePath, enable, 409);
                 assertThrows(RuntimeException.class, () -> devices.poll("second",id));
             } finally {
                 socket.abort();
@@ -1594,7 +1612,7 @@ class SecurityIntegrationTest {
                 .header("Authorization", "Bearer " + token);
         if (key != null) request.header("Idempotency-Key", key);
         if (body != null) request.header("Content-Type", "application/json")
-                .method(path.matches("connectors/models/[0-9]+") ? "PUT" : "POST",
+                .method(path.matches("connectors/(models|devices)/[0-9]+") ? "PUT" : "POST",
                         HttpRequest.BodyPublishers.ofString(body));
         try (var client = HttpClient.newHttpClient()) {
             var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
