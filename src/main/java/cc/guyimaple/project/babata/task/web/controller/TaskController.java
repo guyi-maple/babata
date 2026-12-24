@@ -20,55 +20,14 @@ import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 接收任务创建、触发、授权与状态查询请求。 */
+/** 接收任务创建、触发与状态查询请求。 */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class TaskController {
     private final ManualTaskService service;
-    private final cc.guyimaple.project.babata.task.service.TaskProgress progress;
     private final RunControl control;
     private final ObjectMapper json;
-
-    /** 明确确认任务偏好及单项目标的持续授权。 */
-    @PutMapping("/tasks/{id}/authorization")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void authorize(@PathVariable("id") String task, @RequestHeader("If-Match") String revision,
-                          @RequestBody cc.guyimaple.project.babata.task.web.request.TaskApproval approval) {
-        progress.approve(id(task), version(revision), approval);
-    }
-
-    /** 按任务版本撤权，保留已产生的回执。 */
-    @DeleteMapping("/tasks/{id}/authorization")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void revoke(@PathVariable("id") String task, @RequestHeader("If-Match") String revision) {
-        progress.revoke(id(task), version(revision));
-    }
-
-    /** 查询已确认的偏好、进度与指定业务键的回执。 */
-    @GetMapping("/tasks/{id}/progress")
-    public Map<String,Object> progress(@PathVariable("id") String task,
-                                        @RequestParam(value = "namespace", required = false) String namespace,
-                                        @RequestParam(value = "key", required = false) String key) {
-        return namespace == null ? progress.read(id(task), key) : progress.read(id(task), namespace, key);
-    }
-
-    /** 以二进制附件交付已核验的小型资产，禁止共享缓存。 */
-    @GetMapping(value = "/tasks/{id}/progress/asset", produces = "application/octet-stream")
-    public ResponseEntity<byte[]> asset(@PathVariable("id") String task, @RequestParam("namespace") String namespace,
-                                         @RequestParam("key") String key) {
-        return ResponseEntity.ok().header("Cache-Control","private, no-store")
-                .header("Content-Disposition","attachment")
-                .body(progress.asset(id(task),namespace,key));
-    }
-
-    /** 删除本人已过保留期的资产引用，保留操作回执。 */
-    @DeleteMapping("/tasks/{id}/progress/result")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void purge(@PathVariable("id") String task, @RequestParam("namespace") String namespace,
-                      @RequestParam("key") String key) {
-        progress.purge(id(task),namespace,key);
-    }
 
     /** 校验连接器及运行选项，返回手动任务标识。 */
     @PostMapping("/tasks")

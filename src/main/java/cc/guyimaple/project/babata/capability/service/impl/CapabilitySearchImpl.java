@@ -4,7 +4,6 @@ import cc.guyimaple.project.babata.capability.service.ExecutionCatalog;
 
 import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.capability.provider.BuiltinTool;
-import cc.guyimaple.project.babata.capability.provider.CapabilityProvider;
 import cc.guyimaple.project.babata.capability.service.CapabilitySearch;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
 import static cc.guyimaple.project.babata.capability.provider.CapabilityBinding.candidate;
@@ -21,7 +20,6 @@ public class CapabilitySearchImpl implements CapabilitySearch {
     private final ExecutionCatalog execution;
     private final OwnerContext owners;
     private final cc.guyimaple.project.babata.capability.service.resource.ResourceCatalog resources;
-    private final List<CapabilityProvider> providers;
 
     /** 仅筛选助手类型，执行时仍须独立检查可用状态和授权。 */
     @Override
@@ -79,21 +77,15 @@ public class CapabilitySearchImpl implements CapabilitySearch {
     private List<CapabilityCandidate> catalog() {
         var owner = owners.currentId();
         var results = new ArrayList<CapabilityCandidate>();
-        // 目录只读，适配器显式声明可见性。授权与可发现性分开核验。
-        BuiltinTool.catalog().values().forEach(t -> addProvider(owner, results, t, true));
-        for (var provider : providers)
-            if (provider.visibleTo(owner)) addProvider(owner, results, provider, false);
+        for (var tool : BuiltinTool.catalog().values()) {
+            var d = tool.descriptor();
+            results.add(candidate(owner, d.ref(), "TOOL", d.code(), d.description(),
+                    d.inputSchema(), d.outputSchema(), "AVAILABLE", null, null, null, null, d.policy()));
+        }
         results.addAll(resources.candidates());
         return execution.complete(owner, results);
     }
 
-    private void addProvider(long owner, List<CapabilityCandidate> results, CapabilityProvider provider, boolean builtin) {
-        var d = provider.descriptor();
-        var ref = builtin ? d.ref() : d.providerRef();
-        results.add(candidate(owner, ref, builtin ? "TOOL" : "PROVIDER", d.code(), d.description(),
-                d.inputSchema(), d.outputSchema(), builtin || provider.authorized(owner) ? "AVAILABLE" : "MISSING_PERMISSION",
-                null, null, null, null, d.policy()));
-    }
 
     /** 批量解析计划引用，避免逐节点重建目录。 */
     @Override

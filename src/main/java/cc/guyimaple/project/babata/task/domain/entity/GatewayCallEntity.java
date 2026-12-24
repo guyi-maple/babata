@@ -25,7 +25,6 @@ public class GatewayCallEntity extends SuperEntity {
     private String status;
     private Instant deadline;
     private Instant decidedAt;
-    private String externalId;
     private Long runId;
     @lombok.ToString.Exclude
     private String result;

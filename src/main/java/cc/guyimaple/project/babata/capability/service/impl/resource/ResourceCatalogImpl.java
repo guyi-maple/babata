@@ -74,7 +74,7 @@ public class ResourceCatalogImpl implements ResourceCatalog {
         String ref = "resource/" + id + "/" + key;
         boolean read = "READ".equals(contract.getEffect());
         int timeout = Math.clamp(JSON.readTree(row.getConfig()).path("timeoutMs").asInt(5000), 100, 60000);
-        var policy = new CapabilityPolicy("resource", id, List.of(), read ? "READ_ONLY" : "SIDE_EFFECT",
+        var policy = new CapabilityPolicy("resource", id, read ? "READ_ONLY" : "SIDE_EFFECT",
                 contract.getRisk(), List.of(), "SYNC", (timeout + 999) / 1000 + 1, false, false, false, "REPLAY_RECEIPT");
         var input = drivers.driver(entry.getDriverKey()).inputSchema(JSON.readTree(contract.getInputSchema()));
         var output = JSON.readTree(contract.getOutputSchema());

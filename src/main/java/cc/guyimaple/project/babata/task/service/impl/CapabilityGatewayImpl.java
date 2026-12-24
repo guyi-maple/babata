@@ -5,14 +5,12 @@ import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
 import cc.guyimaple.project.babata.common.domain.StepAttempt;
 import cc.guyimaple.project.babata.task.domain.StepOutcome;
 import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
-import cc.guyimaple.project.babata.capability.domain.dto.ProviderCall;
 import cc.guyimaple.project.babata.capability.domain.dto.ProviderReceipt;
 import cc.guyimaple.project.babata.task.domain.entity.GatewayCallEntity;
 import cc.guyimaple.project.babata.task.domain.entity.GatewayPublicationEntity;
 import cc.guyimaple.project.babata.common.exception.TaskConflict;
 import cc.guyimaple.project.babata.capability.provider.BuiltinTool;
 import cc.guyimaple.project.babata.capability.provider.CapabilityBinding;
-import cc.guyimaple.project.babata.capability.provider.CapabilityProvider;
 import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
 import cc.guyimaple.project.babata.task.domain.repository.GatewayCallRepository;
 import cc.guyimaple.project.babata.task.domain.repository.GatewayPublicationRepository;
@@ -50,7 +48,6 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     private final GatewayCallRepository calls;
     private final TransactionTemplate transactions;
     private final CapabilitySearch search;
-    private final List<CapabilityProvider> providers;
     private final DeviceTools devices;
     private final cc.guyimaple.project.babata.device.service.DeviceService deviceService;
     private final ManualTaskService tasks;
@@ -135,7 +132,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         var candidate = target(ref,binding);
         validate(candidate,input,"INPUT");
         if ("WORKFLOW".equals(candidate.kind())) return 0;
-        if (!Set.of("TOOL","PROVIDER","DEVICE","RESOURCE").contains(candidate.kind())) throw new TaskConflict();
+        if (!Set.of("TOOL","DEVICE","RESOURCE").contains(candidate.kind())) throw new TaskConflict();
         return revision(owners.currentId(), ref, binding);
     }
 
@@ -227,7 +224,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     public Map<String,Object> decide(long id, JsonNode body) {
         long owner = owners.currentId();
         if (!body.path("approved").isBoolean()) throw new IllegalArgumentException();
-        var dispatch = transactions.execute(tx -> {
+        var approved = transactions.execute(tx -> {
             var row = locked(owner,id);
             if (row.getOperationKey().startsWith("reserved/")
                     && !(SecurityContextHolder.getContext().getAuthentication() instanceof TaskAuthentication))
@@ -266,21 +263,21 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                     row.setStatus("ACCEPTED");
                     return null;
                 }
-                case "TOOL","PROVIDER","DEVICE","RESOURCE","LOCAL_ACP" -> {
+                case "TOOL","DEVICE","RESOURCE","LOCAL_ACP" -> {
                     row.setStatus("DISPATCHING");
                     return row;
                 }
                 default -> throw new TaskConflict();
             }
         });
-        if (dispatch == null) return view(calls.findByOwnerIdAndId(owner,id).orElseThrow());
-        return exchange(dispatch,true,false);
+        if (approved == null) return view(calls.findByOwnerIdAndId(owner,id).orElseThrow());
+        return dispatch(approved);
     }
 
     private long startBackgroundRun(GatewayCallEntity row, CapabilityCandidate c, JsonNode input) {
         var parts = c.ref().split("[:@]");
         long id = Long.parseLong(parts[1]);
-        var key = operation(row).operationKey();
+        var key = "gateway-" + row.getId();
         if (c.kind().equals("WORKFLOW")) {
             var kind = "workflows";
             var revision = (Integer) plans.get(kind,id,null).get("published");
@@ -298,10 +295,6 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
 
     private GatewayCallEntity locked(long owner,long id) {
         return calls.findLockedByOwnerIdAndId(owner,id).orElseThrow();
-    }
-
-    private ProviderCall operation(GatewayCallEntity row) {
-        return new ProviderCall(row.getOwnerId(),row.getRef(),"gateway-"+row.getId(),row.getDeadline());
     }
 
     private boolean active(GatewayCallEntity row) {
@@ -344,8 +337,6 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             }
             return current;
         });
-        if (row.getRunId()==null && pending(row) && !"DISPATCHING".equals(row.getStatus()))
-            return exchange(row,false,cancel);
         return view(row);
     }
 
@@ -362,19 +353,14 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         row.setReason("RECONCILIATION_REQUIRED");
     }
 
-    private Map<String,Object> exchange(GatewayCallEntity row, boolean start, boolean cancel) {
+    private Map<String,Object> dispatch(GatewayCallEntity row) {
         CapabilityCandidate candidate;
         try {
             candidate = target(row.getRef(),row.getBinding());
-            if (start && !clock.instant().isBefore(row.getDeadline())) throw new TaskConflict();
+            if (!clock.instant().isBefore(row.getDeadline())) throw new TaskConflict();
             if (!"DEFAULT".equals(candidate.publication()) && !active(row)) throw new TaskConflict();
         } catch (NoSuchElementException | TaskConflict unavailable) {
-            if (!start) return view(row);
-            return store(row,new ProviderReceipt("UNAVAILABLE",null,null));
-        }
-        if (!start && !(cancel ? candidate.policy().cancellable() : candidate.policy().queryable())) {
-            if (cancel) throw new TaskConflict();
-            return view(row);
+            return store(row,new ProviderReceipt("UNAVAILABLE",null));
         }
         if (candidate.resourceTarget() != null) return dispatchResource(row, candidate);
         ProviderReceipt receipt;
@@ -384,21 +370,13 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 case "TOOL" -> ProviderReceipt.success(BuiltinTool.catalog().get(candidate.name()).invoke(input));
                 case "LOCAL_ACP" -> invokeAcp(row, candidate, input.asString());
                 case "DEVICE" -> devices.invokeBound(row.getOwnerId(),candidate,input,() -> active(row));
-                case "PROVIDER" -> {
-                    var source = providers.stream().filter(p -> p.visibleTo(row.getOwnerId())
-                            && p.descriptor().providerRef().equals(row.getRef()) && p.authorized(row.getOwnerId()))
-                            .findFirst().orElseThrow();
-                    yield contact(source,row,input,start,cancel,candidate.policy().timeoutSeconds());
-                }
                 default -> throw new TaskConflict();
             };
             if ("SUCCEEDED".equals(receipt.status())) validate(candidate,receipt.output(),"OUTPUT");
-            if ("ACCEPTED".equals(receipt.status()) && (!candidate.policy().queryable()
-                    || receipt.operationId()==null || receipt.operationId().isBlank())) throw new IllegalStateException();
         } catch (RuntimeException failure) {
             // 不向客户端复制异常或凭据，不以传输失败推断副作用未发生。
             receipt = "TOOL".equals(candidate.kind())
-                    ? new ProviderReceipt(failure instanceof IllegalArgumentException ? "INVALID_INPUT" : "FAILED",null,null)
+                    ? new ProviderReceipt(failure instanceof IllegalArgumentException ? "INVALID_INPUT" : "FAILED",null)
                     : null;
         }
         return store(row,receipt);
@@ -409,36 +387,13 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         var agent = deviceService.bind(row.getOwnerId(), Long.parseLong(candidate.deviceId()), candidate.toolId());
         target(row.getRef(), row.getBinding());
         if (!active(row)) throw new TaskConflict();
-        var key = operation(row).operationKey();
+        var key = "gateway-" + row.getId();
         var context = new cc.guyimaple.project.babata.common.domain.RunContext(row.getOwnerId(), UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), row.getBinding(), key, row.getDeadline(), key);
         var handle = agent.start(new cc.guyimaple.project.babata.common.domain.AgentInput(key, text), context);
         var last = reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(handle.events()).blockLast();
         if (last == null || !"run.completed".equals(last.type())) throw new TaskConflict();
         return ProviderReceipt.success(JSON.valueToTree(last.payload()));
-    }
-
-    private ProviderReceipt contact(CapabilityProvider source, GatewayCallEntity row, JsonNode input,
-                                    boolean start, boolean cancel, int timeout) {
-        var call = operation(row);
-        // 提供方仅接收显式账户上下文。等待超时后中断本地线程，仍按未知副作用处理。
-        var request = new java.util.concurrent.FutureTask<ProviderReceipt>(() -> {
-            if (!active(row) || !source.authorized(call.owner()) || !source.visibleTo(call.owner()))
-                return new ProviderReceipt("UNAVAILABLE",null,null);
-            return start ? source.start(call,input) : cancel ? source.cancel(call,row.getExternalId())
-                    : source.query(call,row.getExternalId());
-        });
-        Thread.startVirtualThread(request);
-        try {
-            return request.get(timeout,java.util.concurrent.TimeUnit.SECONDS);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return null;
-        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException lost) {
-            return null;
-        } finally {
-            request.cancel(true);
-        }
     }
 
     private boolean resourceActive(GatewayCallEntity row) {
@@ -466,7 +421,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                     && !Set.of("BUSY","ACCESS_DENIED","INVALID_INPUT","RESOURCE_DISABLED","DRIVER_UNAVAILABLE",
                     "UNKNOWN_OPERATION","UNSUPPORTED_ACCESS_MODE").contains(code);
             String status = "CANCELLED".equals(code) ? "CANCELLED" : "FAILED";
-            return store(row, uncertain ? null : new ProviderReceipt(status, null, null), code);
+            return store(row, uncertain ? null : new ProviderReceipt(status, null), code);
         }
     }
 
@@ -483,19 +438,17 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 current.setErrorCode(error != null ? error : receipt == null ? "UNKNOWN_EFFECT"
                         : "SUCCEEDED".equals(receipt.status()) ? null : receipt.status());
             }
-            if (receipt==null || receipt.status()==null || current.getExternalId()!=null && receipt.operationId()!=null
-                    && !current.getExternalId().equals(receipt.operationId())) {
+            if (receipt == null || receipt.status() == null) {
                 unknown(current);
                 return view(current);
             }
-            if (receipt.operationId()!=null) current.setExternalId(receipt.operationId());
             current.setReason(null);
             switch (receipt.status()) {
                 case "SUCCEEDED" -> {
                     current.setStatus("SUCCEEDED");
                     current.setResult(receipt.output().toString());
                 }
-                case "ACCEPTED","CANCELLED" -> current.setStatus(receipt.status());
+                case "CANCELLED" -> current.setStatus(receipt.status());
                 case "BUSY","UNAVAILABLE","INVALID_INPUT","FAILED" -> {
                     current.setStatus("FAILED");
                     current.setReason(receipt.status());
@@ -524,11 +477,9 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         result.put("deadline",row.getDeadline().toString());
         result.put("status",row.getStatus());
         result.put("reason",row.getReason());
-        result.put("externalId",row.getExternalId());
         result.put("runId",Objects.toString(row.getRunId(),null));
         result.put("output",row.getResult()==null ? null : JSON.readTree(row.getResult()));
-        result.put("usage",Map.of("calls",row.getDecidedAt()==null || Set.of("REJECTED","EXPIRED").contains(row.getStatus()) ? 0 : 1,
-                "cost","UNKNOWN"));
+        result.put("usage",Map.of("calls",row.getDecidedAt()==null || Set.of("REJECTED","EXPIRED").contains(row.getStatus()) ? 0 : 1));
         result.put("retryable","BUSY".equals(row.getReason()));
         return result;
     }

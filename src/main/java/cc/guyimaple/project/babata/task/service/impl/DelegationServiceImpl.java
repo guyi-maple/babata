@@ -47,8 +47,6 @@ public class DelegationServiceImpl implements DelegationService {
     private final TaskRunRepository runs;
     private final cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository waits;
     private final cc.guyimaple.project.babata.orchestration.domain.repository.PlanVersionRepository versions;
-    private final cc.guyimaple.project.babata.task.service.TaskProgress progress;
-    private final RevisionLog log;
     private final CapabilitySearch search;
     private final AgentConnectorService connectors;
     private final ModelConnectorService models;
@@ -73,7 +71,7 @@ public class DelegationServiceImpl implements DelegationService {
             throw new IllegalArgumentException();
         if (command.executorRef() == null) throw new IllegalArgumentException();
         if ("plan:generated".equals(command.executorRef())) {
-            if (command.requirements()!=null || command.trigger()!=null || command.steps()!=null) throw new IllegalArgumentException();
+            if (command.trigger()!=null || command.steps()!=null) throw new IllegalArgumentException();
             var value = request(command.input());
             var binding = plans.preview(value.get("plan"),value.get("input"));
             var label = "固定工作流";
@@ -82,7 +80,7 @@ public class DelegationServiceImpl implements DelegationService {
                     new ProposalTrigger("IMMEDIATE",null,null,null),command.executorRef(),command.input(),List.of()));
         }
         if (!command.executorRef().startsWith("agent-connector:")) return capability(command);
-        if (command.requirements() != null || command.steps() != null || command.trigger() != null
+        if (command.steps() != null || command.trigger() != null
                 || command.misfire() != null || command.reentry() != null)
             return workflow(command);
         var choice = requireChoice(command.executorRef());
@@ -123,7 +121,7 @@ public class DelegationServiceImpl implements DelegationService {
         var constraints = Map.of("scope", "WORKFLOW", "steps", String.join(",", refs),
                 "executorName", refs.stream().map(available::get).collect(Collectors.joining(" → ")),
                 "misfire", misfire, "reentry", reentry);
-        var content = new ProposalContent(command.objective(), List.of("交付末步文本"), requirements(command, constraints),
+        var content = new ProposalContent(command.objective(), List.of("交付末步文本"), constraints,
                 trigger, command.executorRef(), command.input(), List.of());
         plans.validateText(body(content));
         return draft(command.conversationId(), command.messageId(), content);
@@ -152,18 +150,7 @@ public class DelegationServiceImpl implements DelegationService {
         var constraints = Map.of("scope",plan ? "PUBLISHED" : "CAPABILITY","executorName",label,
                 "binding",target.binding(),"publication",Long.toString(revision),"misfire",misfire,"reentry",reentry);
         return draft(command.conversationId(),command.messageId(),new ProposalContent(command.objective(),
-                List.of("按已确认的版本和输入交付结果"),requirements(command, constraints),trigger,ref,command.input(),List.of()));
-    }
-
-    private Map<String,String> requirements(Delegation command, Map<String,String> constraints) {
-        if (command.requirements() == null) return constraints;
-        if ("PUBLISHED".equals(constraints.get("scope"))) throw new IllegalArgumentException();
-        var result = new HashMap<>(constraints);
-        var merged = TaskSpec.merge(Map.of(), command.requirements());
-        if ("WORKFLOW".equals(constraints.get("scope")))
-            TaskSpec.text(Map.of("input",command.input(),"requirements",merged));
-        result.put("requirements", JSON.writeValueAsString(merged));
-        return result;
+                List.of("按已确认的版本和输入交付结果"),constraints,trigger,ref,command.input(),List.of()));
     }
 
     private TaskCard draft(long conversation, long message, ProposalContent content) {
@@ -340,7 +327,6 @@ public class DelegationServiceImpl implements DelegationService {
             case "MANUAL" -> "手动启动";
             default -> "立即启动";
         };
-        if (content.constraints().containsKey("requirements")) label += " · 要求 " + content.constraints().get("requirements");
         if (capability && cc.guyimaple.project.babata.capability.provider.BuiltinTool.isDefault(content.executorRef()))
             return label + " · 默认工具 · 重入 " + content.constraints().get("reentry");
         return label + " · 重入 " + content.constraints().get("reentry");
@@ -369,8 +355,7 @@ public class DelegationServiceImpl implements DelegationService {
             var current = tasks.detail(id);
             var changes = revisions.findTop10ByOwnerIdAndTaskIdOrderByRevisionDesc(owner, id).reversed().stream()
                     .map(r -> "修订 " + r.getRevision() + " " + r.getSnapshot().get("state") + " "
-                            + timing((Map<?,?>) r.getSnapshot().get("policy")) + " "
-                            + Objects.toString(((Map<?,?>) r.getSnapshot().get("policy")).get("requirements"),"")).collect(Collectors.joining(" → "));
+                            + timing((Map<?,?>) r.getSnapshot().get("policy"))).collect(Collectors.joining(" → "));
             var recent = tasks.history(id, 10, 0);
             var history = recent.stream().map(r -> "运行 " + r.get("runId") + " · " + r.get("state")
                     + " · 流程 " + r.get("planVersion") + " · 修订 " + r.get("triggerVersion")).collect(Collectors.joining("\n"));
@@ -390,16 +375,7 @@ public class DelegationServiceImpl implements DelegationService {
                 || runs.findByOwnerIdAndId(owner, Long.valueOf(command.runId()))
                 .filter(run -> run.getTaskId().equals(id)).isEmpty()))
             return new ManagementReply("请提供该任务的运行编号。", null);
-        var patch = "";
-        var mode = Objects.requireNonNullElse(command.cursorMode(), "KEEP");
-        if ("REVISE".equals(command.operation())) {
-            var after = review(task, command.patch(), mode);
-            patch = JSON.writeValueAsString(command.patch());
-            summary += "\n原要求 " + JSON.writeValueAsString(TaskSpec.requirements(task.getPolicySnapshot()))
-                    + "\n新要求 " + JSON.writeValueAsString(after);
-        }
         var change = switch (command.operation()) {
-            case "REVISE" -> "仅未来运行生效，游标 " + mode + "，保留回执，外部写入须重新授权";
             case "REBIND" -> "流程版本 " + task.getPolicySnapshot().get("boundVersion") + " → " + binding;
             case "RESCHEDULE" -> {
                 if (!task.getPolicySnapshot().containsKey("cron") || command.cron() == null
@@ -417,7 +393,7 @@ public class DelegationServiceImpl implements DelegationService {
                 ? new ProposalTrigger("CRON", command.cron(), command.timezone(), null)
                 : new ProposalTrigger("MANUAL", null, null, null);
         var constraints = Map.of("scope", "CONTROL", "operation", command.operation(), "task", id.toString(),
-                "patch", patch, "cursorMode", mode, "binding", binding, "version", Long.toString(task.getVersion()), "executorName", change, "run", Objects.toString(command.runId(),""));
+                "binding", binding, "version", Long.toString(task.getVersion()), "executorName", change, "run", Objects.toString(command.runId(),""));
         var card = draft(command.conversationId(), command.messageId(), new ProposalContent(change, List.of(change),
                 constraints, trigger, task.getExecutorRef(), summary, List.of()));
         return new ManagementReply("请核对任务与变更后确认。", card.id());
@@ -426,8 +402,7 @@ public class DelegationServiceImpl implements DelegationService {
     private String timing(Map<?,?> policy) {
         var label = policy.containsKey("cron") ? policy.get("cron") + " " + policy.get("timezone")
                 : Objects.toString(policy.get("event"), "手动");
-        return label + " · 流程 " + Objects.toString(policy.get("boundVersion"), "无")
-                + " · 授权 " + Objects.toString(policy.get("grantRevision"), "无");
+        return label + " · 流程 " + Objects.toString(policy.get("boundVersion"), "无");
     }
 
     private long apply(ProposalContent content) {
@@ -435,20 +410,6 @@ public class DelegationServiceImpl implements DelegationService {
         long id = Long.parseLong(data.get("task"));
         long version = Long.parseLong(data.get("version"));
         switch (data.get("operation")) {
-            case "REVISE" -> {
-                log.lockTimer(owners.currentId(), id);
-                var task = records.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
-                if (task.getVersion() != version) throw new TaskConflict();
-                var policy = task.getPolicySnapshot();
-                // 提案没有执行权限，提交时再次核对冻结版本和可用性。
-                var mode = data.get("cursorMode");
-                var after = review(task, JSON.readValue(data.get("patch"), Map.class), mode);
-                policy.put("requirements", after);
-                policy.remove("grantRevision");
-                if ("RESET".equals(mode)) policy.put("cursorEpoch", Long.toString(task.getTriggerVersion()+1));
-                log.record(task);
-                log.finishIfDue(task);
-            }
             case "PAUSE" -> tasks.change(id, version, TaskState.PAUSED);
             case "RESUME" -> tasks.change(id, version, TaskState.ACTIVE);
             case "STOP" -> tasks.change(id, version, TaskState.CANCELLED);
@@ -495,31 +456,12 @@ public class DelegationServiceImpl implements DelegationService {
         return list;
     }
 
-
-    private Map<String,Object> review(cc.guyimaple.project.babata.task.domain.entity.TaskEntity task,
-                                      Map<String,Object> patch, String mode) {
-        var policy = task.getPolicySnapshot();
-        if (!Set.of("KEEP","RESET").contains(mode) || !Set.of(TaskState.ACTIVE,TaskState.PAUSED).contains(task.getState())) throw new TaskConflict();
-        if (policy.get("boundVersion") instanceof String ref) {
-            plans.validateText(versions.findByOwnerIdAndId(task.getOwnerId(), Long.valueOf(ref)).orElseThrow().getBody());
-        } else if (!policy.containsKey("publication") || !policy.get("publication").equals(Long.toString(
-                gateway.preflight(task.getExecutorRef(), (String)policy.get("binding"), JSON.readTree((String)policy.get("input"))))))
-            throw new TaskConflict();
-        var merged = TaskSpec.merge(policy, patch);
-        if (policy.containsKey("boundVersion"))
-            TaskSpec.text(Map.of("input",policy.get("input"),"requirements",merged));
-        return merged;
-    }
-
     private String report(cc.guyimaple.project.babata.task.domain.entity.TaskEntity task, List<Map<String,Object>> history) {
         var owner = task.getOwnerId();
         var id = task.getId();
         var operations = rows.findTop10ByOwnerIdAndTaskIdOrderBySubmittedAtDesc(owner,id).stream()
                 .map(p -> p.getId() + " " + p.getContent().get("objective")).toList();
-        var ledger = progress.read(id,null);
-        var result = "\n要求 " + JSON.writeValueAsString(TaskSpec.snapshot(task).get("requirements"))
-                + "\n进度 " + ledger.get("position") + " · 操作 " + operations
-                + "\n回执与资产 " + ledger.get("namespace") + " " + ledger.get("recent");
+        var result = "\n操作 " + operations;
         if (history.isEmpty()) return result + " · 尚无运行";
         // 不向会话暴露凭据、未确认的中间输出或审批参数。
         var ids = history.stream().map(r -> Long.valueOf((String) r.get("runId"))).toList();

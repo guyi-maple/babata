@@ -54,7 +54,7 @@ public class DeviceCatalog {
                 var ref = "device:" + id + ":" + scope;
                 results.add(candidate(owner,ref,"DEVICE",scope,op == null ? "设备自定义操作" : op.description(),
                         op == null ? OBJECT : op.input(), op == null ? OBJECT : op.output(),state,id,device.getName(),revision,scope,
-                        new CapabilityPolicy("device",ref,List.of(),read ? "READ_ONLY" : "SIDE_EFFECT",
+                        new CapabilityPolicy("device",ref,read ? "READ_ONLY" : "SIDE_EFFECT",
                                 read ? "MEDIUM" : "HIGH",List.of("device.invoke",scope),
                                 "SYNC",30,false,false,false,"MANUAL"),device.getSessionId(),row.getGeneration()));
             }
@@ -66,7 +66,7 @@ public class DeviceCatalog {
                 var ref = "agent-connector:" + binding.getId() + "@1";
                 results.add(candidate(owner,ref,"LOCAL_ACP",binding.getName(),"本地 ACP 文本对话，仅支持文本轮次",
                         MESSAGE,TEXT,status,id,device.getName(),revision,binding.getToolId(),
-                        new CapabilityPolicy("acp","device:"+id+":"+scope,List.of(),"SIDE_EFFECT","HIGH",
+                        new CapabilityPolicy("acp","device:"+id+":"+scope,"SIDE_EFFECT","HIGH",
                                 List.of("agent.run","device.invoke",scope),"SYNC",120,false,false,false,"MANUAL"),
                         device.getSessionId(),scopes.contains(scope) ? entries.get(scope).getGeneration() : null,binding.getUpdateAt()));
             }

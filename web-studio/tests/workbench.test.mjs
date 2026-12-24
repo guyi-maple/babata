@@ -1,7 +1,6 @@
 // 同一构建切换两份能力契约。仅替换 OIDC 客户端和 HTTP 响应，不向应用加入测试登录路径。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,7 +42,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     ref,
     name: '格式' + ref,
     binding: 'binding' + ref,
-    kind: i ? 'PROVIDER' : 'TOOL',
+    kind: i ? 'RESOURCE' : 'TOOL',
     publication: i ? 'PUBLISHED' : 'DEFAULT',
     status: 'AVAILABLE',
     policy: { risk: 'HIGH', resource: 'target-' + ref, effect: 'SIDE_EFFECT', permissions: ['write'] },
@@ -131,26 +130,8 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
         version: 1,
         state: 'PAUSED',
         executor: 'ref',
-        policy: { namespace: 'team' },
+        policy: {},
       })
-    if (path === 'tasks/12/progress')
-      return json({
-        recent: [
-          {
-            key: 'a&b',
-            state: 'CONFIRMED',
-            asset: { stepId: '7', runId: '44', bytes: 2, sha256: createHash('sha256').update('ok').digest('hex') },
-          },
-        ],
-        position: { cursor: 3 },
-        effect: { receipt: 'confirmed' },
-      })
-    if (path === 'tasks/12/progress/asset') {
-      const params = new URL(req.url()).searchParams
-      assert.equal(params.get('namespace'), 'team')
-      assert.equal(params.get('key'), 'a&b')
-      return route.fulfill({ body: 'ok', contentType: 'application/octet-stream' })
-    }
     if (path === 'capabilities/search') return json(targets)
     if (path === 'capabilities/calls') {
       const id = String(calls.length + 1)
@@ -230,10 +211,7 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
   await expect(page.getByText('操作已确认')).toBeVisible()
   await expect(button('确认执行')).toBeDisabled()
   await button('查看原任务 #12').click()
-  await expect(page.getByText('来源运行 44 · 步骤 7')).toBeVisible()
-  const download = page.waitForEvent('download')
-  await button('下载附件').click()
-  assert.equal(await (await download).failure(), null)
+  await expect(page.getByText('核对回执').first()).toBeVisible()
   for (const ref of ['a', 'b']) {
     await button('任务中心').click()
     await button('按能力执行').click()

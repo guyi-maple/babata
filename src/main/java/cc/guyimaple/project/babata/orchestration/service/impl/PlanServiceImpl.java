@@ -52,7 +52,6 @@ import static cc.guyimaple.project.babata.orchestration.planner.PlanCompiler.*;
 public class PlanServiceImpl implements PlanService {
     private final cc.guyimaple.project.babata.capability.service.CapabilitySearch catalog;
     private final GatewayPublicationRepository publications;
-    private final cc.guyimaple.project.babata.task.service.TaskRevisions revisionLog;
     private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final OwnerContext owners;
     private final PlanDefinitionRepository definitions;
@@ -167,7 +166,6 @@ public class PlanServiceImpl implements PlanService {
         if (key.isBlank() || key.length() > 128) throw new IllegalArgumentException();
         var owner = owners.currentId();
         var def = definitions.findLockedByOwnerIdAndKindAndId(owner, kind, id).orElseThrow();
-        revisionLog.lockTimer(owner,def.getTaskId());
         var task = tasks.findLockedByOwnerIdAndId(owner, def.getTaskId()).orElseThrow();
         // 已确认的任务只能用绑定的输入和版本运行，发布新版本不改变持续授权。
         if (task.getPolicySnapshot().containsKey("boundVersion")) {
@@ -204,10 +202,7 @@ public class PlanServiceImpl implements PlanService {
         if (prior.isPresent()) return prior.get().getId();
         var policy = task.getPolicySnapshot();
         var version = versions.findByOwnerIdAndId(owner, Long.valueOf((String) policy.get("boundVersion"))).orElseThrow();
-        var text = revisionLog.text(task);
-        var run = enqueue(task, version, key, Map.of("text", text), now, overlap, true);
-        revisionLog.finishIfDue(task);
-        return run;
+        return enqueue(task, version, key, Map.of("text", policy.get("input")), now, overlap, true);
     }
 
     private long enqueue(TaskEntity task, PlanVersionEntity version, String triggerKey, Map<String,Object> input,
@@ -245,7 +240,6 @@ public class PlanServiceImpl implements PlanService {
             policy.put("textOnly", true);
             snapshot.put("triggerVersion", task.getTriggerVersion());
             snapshot.put("trigger", new HashMap<>(task.getPolicySnapshot()));
-            snapshot.put("spec", revisionLog.snapshot(task));
         }
         run.setVersionSnapshot(snapshot);
         runs.save(run);
@@ -349,7 +343,7 @@ public class PlanServiceImpl implements PlanService {
                 node.put("publication","0");
                 continue;
             }
-            if (c==null || !Set.of("PROVIDER","TOOL","DEVICE","RESOURCE").contains(c.kind())
+            if (c==null || !Set.of("TOOL","DEVICE","RESOURCE").contains(c.kind())
                     || !"AVAILABLE".equals(c.status()) || !"PUBLISHED".equals(c.publication())
                     || grant==null || !grant.isEnabled() || !grant.getBinding().equals(c.binding())) throw new AccessDeniedException("Capability unavailable");
             node.put("contract",JSON.convertValue(c,Map.class));

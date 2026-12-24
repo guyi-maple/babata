@@ -9,13 +9,13 @@ import { useUpdates } from './useUpdates'
 import { labels, terminal } from './taskState'
 import type { Go } from './Workspace'
 import { Workbench, CallView } from './Workbench'
-import { Delivery, Progress, useExpired } from './DeliveryView'
+import { Delivery, useExpired } from './DeliveryView'
 import { expired } from './delivery'
 import './tasks.css'
 
 type Task = {
   id: string; objective: string; executor: string; version: number; state: string; nextFireAt?: string
-  spec?: unknown; policy: { namespace?:string; publication?: string; type?: string; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; executeAt?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
+  policy: { publication?: string; type?: string; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; executeAt?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
 }
 type History = { planVersion?: number; triggerVersion?: number; runId: string; createdAt: string; state: string; usedTokens: number }
 type Run = History & {
@@ -169,8 +169,6 @@ function TaskView({ id, go }: { id: string; go: Go }) {
       <Button onClick={()=>go('chat','new:task:'+id)}>在新对话中管理</Button>
     </div>
     {t.policy.gatewayCall && <Button onClick={()=>go('tasks','call-'+t.policy.gatewayCall)}>查看调用回执</Button>}
-    {t.spec!=null && <details className="panel taskNote"><summary>当前要求、交付与停止条件</summary><Delivery value={t.spec}/></details>}
-    <Progress key={t.policy.namespace} id={id} namespace={t.policy.namespace || 'default'}/>
     {t.policy.executeAt && <p>单次执行 · {time(t.policy.executeAt)} · {active && t.nextFireAt ? '等待触发' : t.state === 'PAUSED' ? '已暂停' : '无下次触发'}</p>}
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
       <strong>{t.policy.cron} · {t.policy.timezone}</strong>

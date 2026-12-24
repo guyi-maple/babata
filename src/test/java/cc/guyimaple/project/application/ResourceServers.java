@@ -47,6 +47,7 @@ final class ResourceServers implements AutoCloseable {
         var entries = new ArrayList<String>();
         for (var path : List.of("/state", "/other", "/auth", "/slow", "/redirect", "/bad", "/pending", "/huge", "/cancel"))
             entries.add("http|" + url(path) + "|127.0.0.1|");
+        entries.add("mapping|" + url("/state") + "|127.0.0.1|");
         entries.add("mcp|" + url("/mcp") + "|127.0.0.1|");
         entries.add("mcp|" + url("/mcp") + "/moved|127.0.0.1|");
         return String.join(",", entries);

@@ -67,7 +67,7 @@ pnpm dev
 
 - 在任一 Babata 会话按任务编号提出修订，核对原要求、生效范围和待补项。在任务详情选择「在新对话中管理」可预填任务编号，由用户编辑后发送。在任务中心按编号或目标查找任务，查看规格、历史、进度和最近十条回执。运行详情提供审批、调用与交付入口。
 - 「任务中心 → 按能力执行」按本人目录搜索版本。默认工具可直接预览，其他能力发布后持续有效，停用或目标变化会使授权失效。输入按 Schema 生成，复杂字段填写 JSON。预览后核对目标、风险、权限、参数和截止时间，再确认本次调用。记下调用编号，后续可在同一入口查回执。仅收到受理编号时不要重复提交。
-- 结果按字段或表格展示，未知格式保留为文本。只有绝对 HTTPS 链接可主动打开。任务进度附件通过固定的同源接口下载，提供大小或 SHA-256 时会核验后保存。部署时先升级任务服务再更新工作台。回退时先恢复旧工作台，再回退服务。
+- 结果按字段或表格展示，未知格式保留为文本。只有绝对 HTTPS 链接可主动打开。
 - 在 `web-studio` 运行 `npm run build` 和 `npm run test:workbench`。最后一项需要本机有 Playwright Chromium，使用独立临时构建、模拟身份和接口。
 
 ### 任务与审批工作台
@@ -159,20 +159,18 @@ mvn test -Dtest=StudioE2eIT
 |`GET /api/v1/capabilities/search?q=coding&limit=10`|在本人候选的名称、用途、类型、引用、设备名和工具标识中匹配关键词，忽略大小写。q 可省略，最多 128 字符；limit 默认 10，允许 1–50。优先返回可用项，再按名称精确匹配与稳定引用排序|
 |`GET /api/v1/task-proposals/{id}`|查询本人的当前提案修订、来源、正文、摘要与可选回执。无权访问或不存在返回 404|
 
-目录按认证账户汇总内置工具、扩展 Provider、模型依赖、已发布 Agent、设备工具、本地 ACP、工作流。自动 Agent 连接器只展示当前发布版本，手动绑定可保留指定历史版本。客户端可调用 `POST /api/v1/delegations/discover`，以 `{"goal":"本轮目标"}` 获取最多 20 个候选。返回的说明与模式仅供规划，不能用于确认调用。
+目录按认证账户汇总内置工具、直连资源、模型依赖、已发布 Agent、设备工具、本地 ACP、工作流。自动 Agent 连接器只展示当前发布版本，手动绑定可保留指定历史版本。客户端可调用 `POST /api/v1/delegations/discover`，以 `{"goal":"本轮目标"}` 获取最多 20 个候选。返回的说明与模式仅供规划，不能用于确认调用。
 
 #### 通过能力网关调用
 
 以下请求均需登录，路径前缀为 `/api/v1/capabilities`。默认只读工具 `current.time@1` 标为 `DEFAULT`，无需发布，普通 Agent 按已选引用使用。仍需使用当前账户返回的绑定指纹，其他账户不能读取任务和回执。默认工具跳过第 2 步。接口定义见 [OpenAPI](docs/run-control.openapi.yaml)。
 
 1. 从 `GET /search` 原样复制 `ref` 和 `binding`。前者标识来源实例与接口版本，后者固定账户、实际目标、模式、策略及连接代次。来源状态 `AVAILABLE` 仅表示本地检查通过。`OFFLINE`、`DISABLED`、`MISSING_PERMISSION`、`MISSING_CREDENTIAL`、`TOOL_MISSING` 分别表示离线、停用、缺权限、缺凭据、绑定工具已撤下。撤下的独立实例不再返回。模型只作依赖。
-2. 对需要发布的能力，`GET /publications` 查看本人发布记录。首次 `POST /publications` 提交 `{"ref":"<扩展完整引用>","binding":"<指纹>","revision":0,"enabled":true}`。此后修改须使用最新 revision，停用传 enabled=false。每次变更废止旧审批并请求取消旧版本的本地运行。来源另行授权，原分类接口保留各自的权限规则。
+2. 对需要发布的能力，`GET /publications` 查看本人发布记录。首次 `POST /publications` 提交 `{"ref":"<能力完整引用>","binding":"<指纹>","revision":0,"enabled":true}`。此后修改须使用最新 revision，停用传 enabled=false。每次变更废止旧审批并请求取消旧版本的本地运行。来源另行授权，原分类接口保留各自的权限规则。
 3. `POST /calls` 带 `Idempotency-Key` 和 `{"ref":"current.time@1","binding":"<指纹>","input":{"timezone":"UTC"}}`。用户核对输入、目标与风险后，在十分钟内向 `POST /calls/{id}/decision` 发送 `{"approved":true,"digest":"<原摘要>"}`。拒绝传 false。同键同参重放已有记录，改参或授权失效返回 409。参数不符返回 400，无本人记录返回 404。
-4. `GET /calls/{id}` 查询结果。异步受理返回 externalId 或 runId。支持取消时用 `POST /calls/{id}/cancel`，以实际回执为准。投递中断进入 `UNKNOWN_EFFECT`，只按原操作键或外部号对账。来源不支持查询或授权已失效时人工核对，不能直接换键重试。未报告费用标为 UNKNOWN。
+4. `GET /calls/{id}` 查询结果。后台运行返回 runId。支持取消时用 `POST /calls/{id}/cancel`，以实际回执为准。投递结果不明时标记为 `UNKNOWN_EFFECT`，需人工核实，不能直接换键重试。
 
-扩展在应用中注册可信 `CapabilityProvider` Bean，声明唯一的提供方、资源标识、代码与版本。visibleTo 和 authorized 默认拒绝。资源标识、说明及 Schema 只能包含可公开的元数据，凭据在适配器内部解析。资产字段按方向声明引用数组，每项提供 ref、mediaType、bytes，网关检查声明，提供方还须校验账户归属与实际文件。异步来源实现 start 和 query，支持取消时实现 cancel。来源必须遵守调用 deadline，复用 operationKey，并在实际操作前检查资源许可。变更契约或替换实例须更新版本或资源标识。
-
-任务内部使用 `TaskProposalService`。draft 接收可信来源和 ProposalContent，修订从 1 开始，revise 指定预期修订。待澄清字段填入 missing。完整草稿须有验收标准、执行引用和触发方式（IMMEDIATE、MANUAL、CRON 或 EVENT）。保存提案不会注册触发器。recordSubmission 须在任务创建事务中调用，成功后提案冻结。没有面向客户端的来源或回执写接口。
+任务内部使用 `TaskProposalService`。draft 接收可信来源和 ProposalContent，修订从 1 开始，revise 指定预期修订。待澄清字段填入 missing。完整草稿须有验收标准、执行引用和触发方式（IMMEDIATE、MANUAL、AT、CRON 或 EVENT）。保存提案不会注册触发器。recordSubmission 须在任务创建事务中调用，成功后提案冻结。没有面向客户端的来源或回执写接口。
 
 ## 对话创建持续任务
 
@@ -182,21 +180,8 @@ mvn test -Dtest=StudioE2eIT
 
 |入口|行为|
 |---|---|
-|会话内任务管理|HISTORY 查询最近十次修订和运行。REVISE、PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
+|会话内任务管理|HISTORY 查询最近十次修订和运行。PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
 |`POST /api/v1/tasks/{id}/events`|使用账户令牌、`Idempotency-Key` 消息编号和 `{"event":"ready"}`，仅匹配已绑定事件名的任务。重复投递返回同一运行。唤醒等待步骤仍使用 `POST /api/v1/signals`|
-|`PUT /api/v1/tasks/{id}/authorization`|用 If-Match 任务版本确认可选 namespace（默认 default）、preferences 字符串映射、operation、target、payload 和 expiresAt（UTC 时间）。同一任务同时保留一项生效范围，更新替换原授权|
-|`DELETE /api/v1/tasks/{id}/authorization`|用 If-Match 撤销当前授权|
-|`GET /api/v1/tasks/{id}/progress?key=业务键`|查询偏好、游标和回执。外部调用预占和对账仅供任务服务内部适配器使用|
-
-持续文本流程和直接能力委派的详情包含 `spec`。例如在另一会话提出“把摘要改成表格，最多运行三次，保留进度”。对话服务用 `REVISE` 生成提案，用户核对新旧要求并确认。示例增量如下。
-
-```json
-{"patch":{"constraints":{"language":"zh"},"delivery":{"format":"表格"},"acceptance":["列出来源"],"stop":{"maxRuns":3}},"cursorMode":"KEEP"}
-```
-
-- 创建时使用 `requirements`。约束和交付按字段合并，用 null 删除字段。验收数组和停止条件整组替换，空停止对象解除上限。累计次数含已启动的失败和取消轮次，达到上限后任务自动完成，最后一轮继续交付。文本要求交给文本执行器，结构化能力保留原授权输入，交付描述不会创建外发权限。
-- 修订仅影响未来运行，原有外部写入授权失效。KEEP 沿用当前进度，RESET 切换任务游标世代，不删除回执。修改对象键语义时另行确认新命名空间的授权。旧请求只按原空间和原键对账。
-- 内部适配器可通过 `TaskProgress.settleAsset` 登记来源步骤、SHA-256 和最多 1 MiB 的内容。用 `GET /api/v1/tasks/{id}/progress/asset?namespace=default&key=业务键` 下载。确认满 30 天后可用同参数向 `/progress/result` 发 DELETE 清理内容和引用，保留审计摘要和去重凭证。
 
 ## 指定电脑
 
@@ -204,7 +189,7 @@ mvn test -Dtest=StudioE2eIT
 
 ## 从对话创建能力任务
 
-Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建议只说明缺口，不授予权限。内置工具默认可用，外部扩展需先[通过能力网关发布](#通过能力网关调用)。同名实例按完整引用区分，提案冻结输入、目标指纹、触发条件及发布修订。版本变化后需重新提案。
+Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建议只说明缺口，不授予权限。内置工具默认可用，需要发布的能力应先[通过能力网关发布](#通过能力网关调用)。同名实例按完整引用区分，提案冻结输入、目标指纹、触发条件及发布修订。版本变化后需重新提案。
 
 - 普通问答、即时工具查询、助手分析、配置建议、澄清与未确认提案均不创建活动任务。需要后台执行时，通过 task_request 原生工具提交提案。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
 - `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。确认后立即启动的后台任务只提交一次，重复触发只允许只读能力。支持 AT（executeAt 指定一次性执行时间）、MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名）。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
@@ -237,14 +222,14 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 ### 重试、取消和用量
 
-- 网络错误、超时、限流默认最多尝试 3 次（含首次）。仅对可安全重放的步骤间隔 1 秒重试。重试保留原截止时间。权限、配置错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
+- 网络错误、超时、限流和配置错误直接结束，由用户决定是否重试。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
 - 执行中取消由 Worker 定期检查并中断模型流。取消或失败后，可在步骤的 `partialText` 查看最近保存的未确认文本，最多 32000 个 Java 字符。运行的 `text` 只包含已确认结果。
 - 运行详情的 usedTokens 汇总模型实际返回的用量。单次输出仍由模型配置决定。
 - 仅按任务自身的 maxParallel 限制有效租约数。手动启动禁止重入，定时触发可显式允许多个运行排队。
 
 |参数|默认值|含义|
 |---|---:|---|
-|`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
+|`babata.tasks.max-attempts`|3|失租恢复时的单步尝试上限，含首次，允许 1 到 20|
 
 ### 工作流
 
@@ -398,7 +383,7 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 ### 参数与授权
 
 - 通过 `GET /api/v1/capabilities/search` 读取完整引用、Schema 和权限。除默认工具外，先发布需要的能力。图的发布不代替能力发布。
-- 固定图的 `CALL` 节点使用目录引用。每个输入字段可填 JSON 常量、`${input.start}`、`${steps.a.output}` 或 `${steps.a.output.next}`，直接传值，保留类型。引用必须占整个字段。图入口使用实际参数复核，前驱值在投递前复核。资产字段按媒体类型、件数和单件大小校验。
+- 固定图的 `CALL` 节点使用目录引用。每个输入字段可填 JSON 常量、`${input.start}`、`${steps.a.output}` 或 `${steps.a.output.next}`，直接传值，保留类型。引用必须占整个字段。图入口使用实际参数复核，前驱值在投递前复核。
 - 查看 `GET /api/v1/runs/{runId}/steps`。固定任务及图内需审批的操作以 `APPROVE_调用编号` 标出。用该编号读取 `GET /api/v1/capabilities/calls/{id}`，核对引用、输入和摘要后向对应的 `/decision` 提交 `approved` 和原始 `digest`。重复确认只返回原回执。异步调用释放租约，按原键查账。
 - 操作以同次运行、版本引用和规范化实参识别。未知结果、授权变化时暂停，查看步骤原因并人工核账，必要时取消该轮。只有明确的 `USER_INPUT` 订阅可通过信号确认。不要用新键重发结果未知的操作。
 

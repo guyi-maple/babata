@@ -16,7 +16,6 @@ import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
 import cc.guyimaple.project.babata.task.service.StepLeaseService;
 import jakarta.persistence.EntityManager;
 import java.util.List;
-import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -123,15 +122,6 @@ public class StepLeaseServiceImpl implements StepLeaseService {
         step.setReason(reason);
     }
 
-    private boolean retry(TaskRunEntity run, TaskStepEntity step, String reason, Instant now) {
-        if (reason == null || !Set.of("NETWORK", "TIMEOUT", "THROTTLED").contains(reason)
-                || !safe(run, step) || step.getAttemptNo() >= tasks.getMaxAttempts()) return false;
-        var due = now.plusSeconds(1);
-        if (!due.isBefore(run.getDeadline())) return false;
-        step.setDueAt(due);
-        return true;
-    }
-
     /** 续租不能复活过期令牌，也不能延长运行的总截止时间。 */
     @Override
     public boolean renew(StepAttempt a, int seconds) {
@@ -174,7 +164,6 @@ public class StepLeaseServiceImpl implements StepLeaseService {
             } else if ("UNKNOWN_EFFECT".equals(outcome.reason()) || run.getGraphReady()!=null
                     && "AUTHORIZATION_CHANGED".equals(outcome.reason()))
                 state = WAITING_EVENT;
-            else if (retry(run, step, outcome.reason(), now)) state = RETRY_WAIT;
         } else {
             step.setOutput(output(outcome));
             step.setPartialText(null);

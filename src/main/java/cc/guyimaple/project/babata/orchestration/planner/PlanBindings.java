@@ -1,6 +1,5 @@
 package cc.guyimaple.project.babata.orchestration.planner;
 
-import cc.guyimaple.project.babata.capability.domain.dto.AssetConstraint;
 import cc.guyimaple.project.babata.capability.domain.dto.CapabilityCandidate;
 import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
 import cc.guyimaple.project.babata.capability.provider.CapabilityBinding;
@@ -12,7 +11,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 import static cc.guyimaple.project.babata.orchestration.planner.PlanCompiler.object;
 
-/** 在发布、增量编译和投递边界使用同一份参数、资产与回执契约。 */
+/** 在发布、增量编译和投递边界使用同一份参数与回执契约。 */
 public final class PlanBindings {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final SchemaRegistry SCHEMAS = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
@@ -20,35 +19,14 @@ public final class PlanBindings {
             "\\$\\{(?:input\\.([a-zA-Z][a-zA-Z0-9_]*)|steps\\.([a-zA-Z][a-zA-Z0-9_-]*)\\.output(?:\\.([a-zA-Z_][a-zA-Z0-9_-]*))?)\\}");
     private PlanBindings() {}
 
-    private static String field(JsonNode item,String key) {
-        var value = item.path(key);
-        check(value.isString() && !value.asString().isBlank());
-        return value.asString();
-    }
-
     private static void check(boolean valid) {
         if (!valid) throw new IllegalArgumentException("Invalid capability mapping");
     }
 
-    /** 用实际数据验证完整 JSON Schema 和所声明的资产边界。 */
+    /** 用实际数据验证完整 JSON Schema。 */
     public static void validate(CapabilityCandidate c, JsonNode value, String direction) {
         var schema = "INPUT".equals(direction) ? c.inputSchema() : c.outputSchema();
         if (value == null || !SCHEMAS.getSchema(schema).validate(value).isEmpty()) throw new IllegalArgumentException();
-        for (var rule : c.policy().assets())
-            if (rule.direction().equals(direction)) validateAssets(rule,value.path(rule.field()));
-    }
-
-    private static void validateAssets(AssetConstraint rule,JsonNode assets) {
-        if (assets.isMissingNode() && rule.minItems()==0) return;
-        if (!assets.isArray() || assets.size()<rule.minItems() || assets.size()>rule.maxItems())
-            throw new IllegalArgumentException();
-        for (var asset : assets) {
-            field(asset,"ref");
-            var size = asset.path("bytes");
-            if (!rule.mediaType().equals(field(asset,"mediaType")) || !size.isIntegralNumber()
-                    || !size.canConvertToLong() || size.asLong()<0 || size.asLong()>rule.maxBytes())
-                throw new IllegalArgumentException();
-        }
     }
 
     static String source(Object value) {
@@ -77,11 +55,6 @@ public final class PlanBindings {
         return JSON.convertValue(node.get("contract"),CapabilityCandidate.class);
     }
 
-    private static AssetConstraint asset(CapabilityCandidate c,String direction,String field) {
-        return c.policy().assets().stream().filter(a -> direction.equals(a.direction()) && a.field().equals(field))
-                .findFirst().orElse(null);
-    }
-
     /** 对拓扑有序的映射做静态检查，动态值在具体化后复核。 */
     public static void verify(List<Map<String,Object>> nodes, Map<String,Object> input) {
         var prior = new HashMap<String,Map<String,Object>>();
@@ -106,8 +79,6 @@ public final class PlanBindings {
         var schema = c.inputSchema();
         check("object".equals(schema.path("type").asString("")));
         for (var key : schema.path("required")) check(mapping.containsKey(key.asString()));
-        for (var rule : c.policy().assets())
-            if (rule.direction().equals("INPUT") && rule.minItems()>0) check(mapping.containsKey(rule.field()));
         boolean complete = true;
         var resolved = new HashMap<>(mapping);
         for (var entry : mapping.entrySet()) {
@@ -123,20 +94,14 @@ public final class PlanBindings {
                 var match = PATH.matcher((String)value);
                 check(match.matches());
                 var name = match.group(3);
-                var needed = asset(c,"INPUT",key);
                 if (producer.containsKey("contract")) {
                     var other = candidate(producer);
                     var actual = other.outputSchema();
                     if (name!=null) actual = actual.path("properties").path(name);
                     check(!actual.isMissingNode());
                     compatible(actual,expected);
-                    var supplied = asset(other,"OUTPUT",name);
-                    if (needed!=null || supplied!=null)
-                        check(needed!=null && supplied!=null && needed.mediaType().equals(supplied.mediaType())
-                                && needed.minItems()<=supplied.minItems() && needed.maxItems()>=supplied.maxItems()
-                                && needed.maxBytes()>=supplied.maxBytes());
                 } else {
-                    check(needed==null && (name==null || name.equals("text")));
+                    check(name==null || name.equals("text"));
                     compatible(JSON.valueToTree(Map.of("type","string")),expected);
                 }
                 continue;
@@ -150,8 +115,6 @@ public final class PlanBindings {
                 value = input.get(s.substring(8,s.length()-1));
                 resolved.put(key,value);
             }
-            var constraint = asset(c,"INPUT",key);
-            if (constraint!=null) validateAssets(constraint,JSON.valueToTree(value));
             if (!expected.isMissingNode() && !expected.has("$ref"))
                 check(SCHEMAS.getSchema(expected).validate(JSON.valueToTree(value)).isEmpty());
         }

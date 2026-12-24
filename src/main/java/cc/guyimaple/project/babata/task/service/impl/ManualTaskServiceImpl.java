@@ -103,7 +103,7 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         task.setOwnerId(owner);
         task.setObjective(objective);
         task.setExecutorRef(CONNECTOR + connectorId);
-        task.setState(TaskState.DRAFT.transitionTo(TaskState.ACTIVE));
+        task.setState(TaskState.ACTIVE);
         task.setPolicySnapshot(policy);
         tasks.save(task);
         log.record(task);
@@ -128,7 +128,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         if (taskId <= 0 || key == null || key.isBlank() || key.length() > 128
                 || text == null || text.isBlank() || text.length() > 32000) throw new IllegalArgumentException();
         var owner = owners.currentId();
-        log.lockTimer(owner,taskId);
         var task = tasks.findLockedByOwnerIdAndId(owner, taskId).orElseThrow();
         return launch(task, MANUAL + ":" + key, text, clock.instant(), false);
     }
@@ -168,12 +167,11 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
             run.setRequestHash(hash);
             run.setState(ExecutionState.QUEUED);
             run.setVersionSnapshot(Map.of("kind","capability","ref",task.getExecutorRef(),
-                    "spec",TaskSpec.snapshot(task),"policy",new HashMap<>(policy),"triggerVersion",task.getTriggerVersion()));
+                    "policy",new HashMap<>(policy),"triggerVersion",task.getTriggerVersion()));
             run.setPlanVersion(1);
             run.setDeadline(now.plusSeconds(((Number) policy.get("timeoutSeconds")).longValue()));
             runs.save(run);
             enqueue(run,task.getExecutorRef(),text,now);
-            log.finishIfDue(task);
             return run.getId();
         }
         if (task.getState() != TaskState.ACTIVE || !task.getExecutorRef().startsWith(CONNECTOR)
@@ -213,10 +211,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var policy = task.getPolicySnapshot();
         run.setState(policy.containsKey("target") ? ExecutionState.WAITING_USER
                 : policy.containsKey("waitType") ? ExecutionState.WAITING_EVENT : ExecutionState.QUEUED);
-        snapshot = new HashMap<>(snapshot);
-        var spec = TaskSpec.snapshot(task);
-        spec.put("input",text);
-        snapshot.put("spec",spec);
         run.setVersionSnapshot(snapshot);
         run.setPlanVersion(1);
         run.setDeadline(now.plusSeconds(((Number) task.getPolicySnapshot().get("timeoutSeconds")).longValue()));
@@ -391,7 +385,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         var result = new HashMap<>(view(task));
         if (task.getPolicySnapshot().containsKey("input")) {
             result.put("policy", task.getPolicySnapshot());
-            result.put("spec",TaskSpec.snapshot(task));
         }
         triggers.findByOwnerIdAndTaskIdAndType(owner, id, "AT".equals(task.getPolicySnapshot().get("type")) ? "AT" : "CRON").filter(TaskTriggerEntity::isEnabled).ifPresent(t -> result.put("nextFireAt", t.getNextFireAt()));
         return result;
@@ -487,9 +480,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         }
         policy.put("input",content.input());
         policy.put("acceptance",content.acceptance());
-        if (content.constraints().containsKey("requirements"))
-            policy.put("requirements", tools.jackson.databind.json.JsonMapper.builder().build()
-                    .readValue(content.constraints().get("requirements"), Map.class));
         var trigger = content.trigger();
         policy.put("type", trigger.type());
         if (trigger.event() != null) policy.put("event", trigger.event());
@@ -547,14 +537,13 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
     public long event(long id, String event, String message) {
         if (event == null || message == null || message.isBlank() || message.length() > 128)
             throw new IllegalArgumentException();
-        log.lockTimer(owners.currentId(),id);
         var task = tasks.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
         var policy = task.getPolicySnapshot();
         if (!event.equals(policy.get("event"))) throw new TaskConflict();
         return launch(task,"EVENT:"+message,(String) policy.get("input"),clock.instant(),Boolean.TRUE.equals(policy.get("allowOverlap")));
     }
 
-    /** 先锁定定义再锁任务，与手动调用顺序一致，换版时清除外部授权引用。 */
+    /** 先锁定定义再锁任务，与手动调用顺序一致。 */
     public void rebind(long id, long version, String binding) {
         var latest = plans.latest(id);
         var task = tasks.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
@@ -563,8 +552,6 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                 || !policy.containsKey("boundVersion") || !binding.equals(latest.get("id"))
                 || binding.equals(policy.get("boundVersion"))) throw new TaskConflict();
         policy.put("boundVersion", binding);
-        var body = (Map<?,?>) latest.get("body");
-        policy.remove("grantRevision");
         log.record(task);
     }
 }

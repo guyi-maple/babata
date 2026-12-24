@@ -33,7 +33,7 @@ public final class BuiltinTool implements CapabilityProvider {
         return TOOLS;
     }
 
-    /** 仅信任内置目录中的完整版本引用，扩展即使同名也不能获得默认权限。 */
+    /** 仅信任内置目录中的完整版本引用，其他来源即使同名也不能获得默认权限。 */
     public static boolean isDefault(String ref) {
         return TOOLS.values().stream().anyMatch(tool -> tool.descriptor().ref().equals(ref));
     }

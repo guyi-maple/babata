@@ -1,37 +1,36 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.capability.domain.dto.CapabilityDescriptor;
-import cc.guyimaple.project.babata.capability.domain.dto.CapabilityPolicy;
-import cc.guyimaple.project.babata.capability.provider.CapabilityProvider;
-import java.util.*;
+import cc.guyimaple.project.babata.capability.driver.resource.DirectConnection;
+import cc.guyimaple.project.babata.capability.driver.resource.DirectDriver;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 用随机版本引用及非对称输入输出验证图不依赖字段名。 */
-class MappingFixture implements CapabilityProvider {
-    static final String CODE = "mapping."+UUID.randomUUID();
+/** 通过直连资源路径验证任务触发、写入审批和工作流字段映射。 */
+class MappingFixture implements DirectDriver {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     final AtomicInteger writes = new AtomicInteger();
+    final AtomicInteger reads = new AtomicInteger();
 
-    /** 输入与输出使用不同的键。 */
-    public CapabilityDescriptor descriptor() {
-        var schema = """
-                {"type":"object","properties":{"seed":{"type":"integer"}},"required":["seed"],"additionalProperties":false}
-                """;
-        return new CapabilityDescriptor(CODE,3,"mapped",JSON.readTree(schema),JSON.readTree(schema.replace("seed","next")),
-                new CapabilityPolicy("mapping",CODE,List.of(),"SIDE_EFFECT","HIGH",List.of(),"SYNC",30,true,false,false,"REPLAY"));
+    /** 仅在测试应用注册映射驱动。 */
+    public String key() {
+        return "mapping";
     }
 
-    /** 仅由测试应用导入。 */
-    public boolean visibleTo(long owner) { return true; }
+    /** 确保操作与声明的读写类型一致。 */
+    public void validate(JsonNode endpoint, String operation, JsonNode mapping, String effect) {
+        if (!operation.equals(effect)) throw new IllegalArgumentException();
+    }
 
-    /** 配额与每次写入仍由网关检查。 */
-    public boolean authorized(long owner) { return true; }
+    /** 探测时只列出操作，不计入调用次数。 */
+    public List<String> probe(DirectConnection connection) {
+        return List.of("READ", "WRITE");
+    }
 
-    /** 统计真实进入提供方的次数。 */
-    public JsonNode invoke(JsonNode input) {
-        writes.incrementAndGet();
-        return JSON.createObjectNode().put("next",input.get("seed").asInt()+1);
+    /** 统计实际调用并返回下一步需要的数值。 */
+    public JsonNode invoke(DirectConnection connection, String operation, JsonNode input) {
+        ("WRITE".equals(operation) ? writes : reads).incrementAndGet();
+        return JSON.createObjectNode().put("next", input.get("seed").asInt() + 1);
     }
 }

@@ -106,7 +106,7 @@ public class ExecutionCatalogImpl implements ExecutionCatalog {
             schema.set("properties",JSON.valueToTree(fields));
             schema.set("required",JSON.valueToTree(fields.keySet()));
             var status = states.get(def.getTaskId()) == TaskState.ACTIVE ? "AVAILABLE" : "DISABLED";
-            var policy = new CapabilityPolicy("plan", ref, List.of(), "SIDE_EFFECT", "HIGH",
+            var policy = new CapabilityPolicy("plan", ref, "SIDE_EFFECT", "HIGH",
                     List.of("workflow.invoke"), "ASYNC", 3600, true,true,true,"QUERY_RUN");
             results.add(candidate(owner,ref,"WORKFLOW",def.getName(),
                     "已发布工作流",schema,OBJECT,status,null,null,null,null,policy,version.getRevision()));
@@ -136,7 +136,7 @@ public class ExecutionCatalogImpl implements ExecutionCatalog {
             var status = modelStatus(m, ready, m.getRevisionId());
             var ref = "model:" + m.getId() + "@" + m.getRevisionId();
             results.add(candidate(owner,ref,"MODEL",m.getName(),"文本模型推理",TEXT,TEXT,status,null,null,null,null,
-                    new CapabilityPolicy("model",ref,List.of(),"INFERENCE","MEDIUM",List.of("model.invoke"),
+                    new CapabilityPolicy("model",ref,"INFERENCE","MEDIUM",List.of("model.invoke"),
                             "SYNC",90,false,false,false,"DEPENDENCY_ONLY")));
         }
         boolean enabled = modelMap.values().stream().anyMatch(ModelConnectorEntity::isEnabled);
@@ -150,7 +150,7 @@ public class ExecutionCatalogImpl implements ExecutionCatalog {
             var status = binding.isEnabled() && enabled ? (available ? "AVAILABLE" : "MISSING_CREDENTIAL") : "DISABLED";
             var ref = "agent-connector:" + binding.getId() + "@1";
             results.add(candidate(owner,ref,"AGENT",binding.getName(),purpose.isEmpty() ? "内置智能体文本对话" : purpose,
-                    MESSAGE,TEXT,status,null,null,null,null,new CapabilityPolicy("agent",ref,List.of(),"INFERENCE",
+                    MESSAGE,TEXT,status,null,null,null,null,new CapabilityPolicy("agent",ref,"INFERENCE",
                             "MEDIUM",List.of("agent.run","model.invoke"),"ASYNC",3600,true,true,true,"QUERY_RUN"),
                     version.getId(),binding.getUpdateAt()));
         }

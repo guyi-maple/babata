@@ -20,9 +20,6 @@ public interface TaskWaitRepository extends JpaRepository<TaskWaitEntity, Long> 
     /** 审计只引用人工审批，忽略前面已匹配的事件。 */
     Optional<TaskWaitEntity> findByOwnerIdAndRunIdAndKind(Long owner, Long run, String kind);
 
-    /** 读取运行最近一次订阅，兼容多个依次等待的图节点。 */
-    Optional<TaskWaitEntity> findFirstByOwnerIdAndRunIdOrderByIdDesc(Long owner, Long run);
-
     /** 按账户、阶段与游标查询人工审批。 */
     List<TaskWaitEntity> findByOwnerIdAndKindAndPhaseOrderById(
             Long owner, String kind, String phase, Pageable page);

@@ -429,7 +429,6 @@ CREATE TABLE gateway_call (
     status TEXT NOT NULL,
     deadline TIMESTAMPTZ NOT NULL,
     decided_at TIMESTAMPTZ,
-    external_id TEXT,
     run_id BIGINT,
     result TEXT,
     reason TEXT,
@@ -452,7 +451,7 @@ CREATE TABLE task (
     version BIGINT DEFAULT 0 NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    CONSTRAINT task_state_check CHECK (state IN ('DRAFT', 'ACTIVE', 'PAUSED', 'COMPLETED', 'CANCELLED', 'ARCHIVED')),
+    CONSTRAINT task_state_check CHECK (state IN ('ACTIVE', 'PAUSED', 'CANCELLED')),
     CONSTRAINT task_owner_id_id_key UNIQUE (owner_id, id),
     CONSTRAINT task_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
 );
@@ -746,19 +745,6 @@ CREATE TABLE task_outbox (
 );
 CREATE INDEX pending_delivery ON task_outbox (create_at, id)
     WHERE (NOT delivered);
-
-CREATE TABLE task_progress (
-    id BIGINT PRIMARY KEY,
-    owner_id BIGINT NOT NULL,
-    task_id BIGINT NOT NULL,
-    business_key TEXT NOT NULL,
-    data JSONB NOT NULL,
-    version BIGINT DEFAULT 0 NOT NULL,
-    create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    CONSTRAINT task_progress_owner_id_task_id_business_key_key UNIQUE (owner_id, task_id, business_key),
-    CONSTRAINT task_progress_owner_id_task_id_fkey FOREIGN KEY (owner_id, task_id) REFERENCES task(owner_id, id)
-);
 
 -- 每条命令追加不可变快照。用户键与会话消息键分域，旧版本可用于回放和审计。
 CREATE INDEX agent_connector_sources ON agent_connector(owner_id,source_id);

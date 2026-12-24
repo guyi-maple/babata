@@ -32,7 +32,7 @@ public class TaskEntity extends SuperEntity {
     @Version
     private long version;
 
-    /** 仅允许状态机规定的启用、暂停、结束和归档操作。 */
+    /** 仅允许状态机规定的启用、暂停和取消操作。 */
     public void setState(TaskState next) {
         if (state != next) state = state == null ? next : state.transitionTo(next);
     }

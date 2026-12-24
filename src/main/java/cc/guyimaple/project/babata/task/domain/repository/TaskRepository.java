@@ -21,10 +21,7 @@ public interface TaskRepository extends JpaRepository<TaskEntity, Long> {
 
     /** 仅返回归属当前账户的指定记录。 */
     Optional<TaskEntity> findByOwnerIdAndId(Long ownerId, Long id);
+
     /** 按最近活动读取最多三个目标匹配项，避免把有歧义的名称当成唯一引用。 */
     List<TaskEntity> findTop3ByOwnerIdAndObjectiveContainingIgnoreCaseOrderByUpdateAtDescIdDesc(Long owner, String objective);
-
-
-    /** 查询直接绑定指定连接器的任务，停用前展示影响范围。 */
-    List<TaskEntity> findByOwnerIdAndExecutorRef(Long owner, String ref);
 }

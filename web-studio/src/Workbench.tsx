@@ -30,7 +30,6 @@ type Call = {
   output: unknown
   usage: unknown
   reason?: string
-  externalId?: string
   runId?: string
 }
 function callable(target: Candidate) {
@@ -234,7 +233,7 @@ export function CallView({ id, go }: { id: string; go: Go }) {
           </>
         )}
         <strong>调用回执</strong>
-        <Delivery value={{ 状态: call.status, 原因: call.reason, 外部编号: call.externalId, 用量: call.usage }} />
+        <Delivery value={{ 状态: call.status, 原因: call.reason, 用量: call.usage }} />
         {call.runId && <Button onClick={() => go('tasks', 'run-' + call.runId)}>查看运行与成果</Button>}
         <Button onClick={() => q.refetch()}>重新核对回执</Button>
       </section>

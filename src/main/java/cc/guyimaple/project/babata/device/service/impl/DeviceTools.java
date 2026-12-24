@@ -86,7 +86,7 @@ public class DeviceTools {
                 target.outputSchema(), target.policy(), target.deviceVersion(), new Object[]{binding.session(), binding.generation()});
         if (!actual.equals(target.binding())) throw new TaskConflict();
         var result = JSON.readTree(invoke(binding, operation(row), input.toString()));
-        return new ProviderReceipt(result.path("status").asString(), null, result.get("output"));
+        return new ProviderReceipt(result.path("status").asString(), result.get("output"));
     }
 
     private String invoke(DeviceBinding binding, DeviceOperation op, String raw) {
