@@ -1,12 +1,49 @@
 openapi: 3.0.3
 info:
   title: Babata 运行控制
-  version: 1.11.0
+  version: 1.12.0
 servers:
   - url: /api/v1
 security:
   - bearer: []
 paths:
+  /task-proposals/{id}:
+    get:
+      summary: 读取当前账户的提案原文、约束、待补项和提交回执
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: 工作台核对提案摘要后展示要求和影响，决定仍由委派接口处理
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, revision, digest, content]
+                properties:
+                  id: {$ref: '#/components/schemas/Id'}
+                  revision: {type: integer, format: int64}
+                  digest: {type: string}
+                  content:
+                    type: object
+                    properties:
+                      constraints: {type: object, additionalProperties: {type: string}}
+                      acceptance: {type: array, items: {type: string}}
+                      missing: {type: array, items: {type: string}}
+        '404': {description: 提案不存在或不属于当前账户}
+  /steps/{step}/attachments/{part}:
+    get:
+      summary: 在已配置文件目录的部署中下载本人成功步骤的附件
+      parameters:
+        - {name: step, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {name: part, in: path, required: true, schema: {type: string, enum: [asset, qa]}}
+      responses:
+        '200':
+          description: 私有附件，禁止缓存。保留历史下载地址兼容旧客户端。
+          content:
+            '*/*':
+              schema: {type: string, format: binary}
+        '404': {description: 未启用、不存在或无权访问}
   /tasks/{id}/archive:
     get:
       summary: 按原始记录编号读取本人历史证据
@@ -700,6 +737,17 @@ paths:
                     attemptNo: {type: integer, minimum: 0}
                     retryAt: {type: string, format: date-time, nullable: true}
                     reason: {type: string, nullable: true, description: 脱敏错误码或等待原因}
+                    attachments:
+                      type: array
+                      description: 仅由已验证的步骤回执生成。历史附件可能没有大小或媒体类型。
+                      items:
+                        type: object
+                        required: [part]
+                        properties:
+                          part: {type: string, enum: [asset, qa]}
+                          mediaType: {type: string, nullable: true}
+                          bytes: {type: integer, format: int64, minimum: 0, nullable: true}
+                          sha256: {type: string, nullable: true}
                     partialText: {type: string, nullable: true, description: 未确认文本，最多 32000 个 Java 字符}
                     text: {type: string, nullable: true, description: 已确认的最终结果}
         '400': {description: 运行标识无效}

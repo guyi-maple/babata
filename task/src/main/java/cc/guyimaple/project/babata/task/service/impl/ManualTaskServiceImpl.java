@@ -7,6 +7,7 @@ import cc.guyimaple.project.babata.common.OffsetPage;
 import cc.guyimaple.project.babata.domain.BuiltinTools;
 import cc.guyimaple.project.babata.domain.task.ExecutionState;
 import cc.guyimaple.project.babata.domain.task.RunStatus;
+import cc.guyimaple.project.babata.domain.task.StepAttachment;
 import cc.guyimaple.project.babata.domain.task.StepStatus;
 import cc.guyimaple.project.babata.domain.task.TaskConflict;
 import cc.guyimaple.project.babata.domain.task.TaskOptions;
@@ -407,8 +408,20 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         return steps.findByOwnerIdAndRunIdOrderById(owner, runId).stream().map(step ->
                 new StepStatus(step.getId().toString(), step.getLogicalStepId(), step.getStatus(), step.getAttemptNo(),
                         step.getReason(), step.getStatus() == ExecutionState.RETRY_WAIT ? step.getDueAt() : null,
-                        step.getPartialText(), step.getOutput() == null ? null : (String) step.getOutput().get("text")))
+                        step.getPartialText(), step.getOutput() == null ? null : (String) step.getOutput().get("text"),
+                        attachments(step)))
                 .toList();
+    }
+
+    private List<StepAttachment> attachments(TaskStepEntity step) {
+        var output = step.getOutput();
+        // 历史文件回执仅有本步骤编号和摘要。普通文本或模型返回的链接不能声明下载地址。
+        if (step.getStatus() != ExecutionState.SUCCEEDED || output == null
+                || !step.getId().toString().equals(output.get("artifactId"))
+                || !(output.get("sha256") instanceof String digest)) return List.of();
+        var size = output.get("bytes") instanceof Number value ? value.longValue() : null;
+        return List.of(new StepAttachment("asset", (String) output.get("mediaType"), size, digest),
+                new StepAttachment("qa", "application/json", null, null));
     }
 
     /** 按认证账户查询运行，返回可安全公开的状态与字符串标识。 */

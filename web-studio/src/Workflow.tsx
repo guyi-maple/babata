@@ -4,7 +4,7 @@ import { Button, Input, Modal, Select, Tag } from 'antd'
 import { api, useList } from './api'
 import { Header, useAction } from './ui'
 import type { Go } from './Workspace'
-import { LegacyCanvas, initial, type Graph } from './LegacyCanvas'
+import { LegacyCanvas, type Graph } from './LegacyCanvas'
 import { NativeCanvas } from './NativeCanvas'
 import { template, type NativeGraph } from './flowgram.ts'
 
@@ -109,9 +109,6 @@ export default function Workflow({ go }: { go: Go }) {
     <>
       <Header title="工作流工作室" sub="拖动端口连接节点，点击节点编辑参数。发布会冻结当前画布。">
         <div className="flowActions">
-          <Button disabled={!!busy} onClick={() => open(undefined, initial)}>
-            新建工具工作流
-          </Button>
           <Button disabled={!!busy} onClick={() => open()}>
             新建工作流
           </Button>

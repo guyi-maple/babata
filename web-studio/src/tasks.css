@@ -38,3 +38,15 @@
   .rail nav button:not(.ant-btn) { padding-block:9px; }
   .recent { min-height:72px; }
 }
+.delivery { min-width:0; max-width:100%; overflow:auto; max-height:55vh; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; margin:4px 0; }
+.delivery > div { display:grid; grid-template-columns:minmax(72px, 24%) minmax(0,1fr); gap:12px; border-bottom:1px solid var(--line); padding:6px 0; }
+.delivery dt { color:var(--muted); }
+.delivery dd { margin:0; }
+.delivery table { width:100%; border-collapse:collapse; text-align:left; }
+.delivery th, .delivery td { padding:8px 12px; min-width:100px; vertical-align:top; border-bottom:1px solid var(--line); }
+.delivery th { background:#f4f2fc; }
+.delivery a { text-decoration:underline; color:var(--purple); }
+.comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:16px; }
+.comparison section { min-width:0; }
+.taskNote select { display:block; min-width:160px; max-width:100%; padding:8px; border:1px solid var(--line); border-radius:8px; }
+.taskFilters { margin-top:12px; flex-wrap:wrap; }

@@ -2,23 +2,26 @@ import { useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, CalendarClock, ChevronRight, CircleCheck, ListChecks, Play, Plus, ShieldCheck } from 'lucide-react'
-import { api, cache, refresh, request, useList, type AgentConnector } from './api'
+import { api, ApiError, cache, refresh, useList, type AgentConnector } from './api'
 import { CopyText, Fail, Header, time, useAction } from './ui'
 import { useUpdates } from './useUpdates'
 import { labels, terminal } from './taskState'
 import type { Go } from './Workspace'
+import { Workbench, CallView } from './Workbench'
+import { Delivery, Attachment, Progress, useExpired, type Asset } from './Delivery'
+import { expired, attachmentPath } from './delivery'
 import './tasks.css'
 
 type Task = {
   id: string; objective: string; executor: string; version: number; state: string; nextFireAt?: string
-  policy: { publication?: string; type?: string; retired?: boolean; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
+  spec?: unknown; policy: { namespace?:string; publication?: string; type?: string; retired?: boolean; gatewayCall?: string; acpDevice?: string; input?: string; event?: string; cron?: string; timezone?: string; target?: string; waitType?: string; correlation?: string }
 }
 type History = { planVersion?: number; triggerVersion?: number; runId: string; createdAt: string; state: string; usedTokens: number }
 type Run = History & {
   taskId: string; text?: string; deadline: string; planVersion: number; kind: string; agentVersionId?: string
   write: boolean; retryable: boolean; tokenBudget: number | null; reservedTokens: number
 }
-type Step = { logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
+type Step = { stepId:string; attachments?: (Asset & {part:string})[]; logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
 type Node = { confirmation?: string; id: string; type: string; parents: string[]; executor: string; state: string }
 type Approval = {
   id: string; runId: string; status: string; operation: string; target: string; expiresAt: string
@@ -45,6 +48,8 @@ function Back({ go, id }: { go: Go; id?: string }) {
 
 export function Tasks({ route, go }: { route: string; go: Go }) {
   const [page, id] = route.split('-')
+  if (page === 'catalog' || page === 'config') return <Workbench config={page==='config'} go={go}/>
+  if (id && page === 'call') return <CallView id={id} go={go}/>
   if (id && page === 'run') return <RunView id={id} go={go}/>
   if (id && page === 'task') return <TaskView id={id} go={go}/>
   return <TaskList go={go}/>
@@ -54,18 +59,23 @@ function TaskList({ go }: { go: Go }) {
   const tasks = useList<Task>('tasks', 10000)
   const [creating, setCreating] = useState(false)
   const [filter, setFilter] = useState('')
-  const rows = tasks.data?.filter(t => !filter || t.state === filter).reverse()
+  const [query,search]=useState('')
+  const rows = tasks.data?.filter(t => (!filter || t.state === filter) &&
+    (t.id===query || t.objective.toLowerCase().includes(query.trim().toLowerCase()))).reverse()
   return <>
     <Header title="任务中心" sub="手动运行或按计划执行，离开工作台后任务仍会继续。">
-      <div className="row">
+      <div className="row" style={{flexWrap:'wrap'}}>
+        <Button onClick={()=>go('tasks','config')}>配置提案</Button>
+        <Button onClick={()=>go('tasks','catalog')}>按能力执行</Button>
         <Button type="primary" icon={<Plus size={16}/>} onClick={() => setCreating(true)}>新建任务</Button>
       </div>
     </Header>
+    <Input.Search aria-label="查找任务" placeholder="按任务编号或目标查找" onChange={e=>search(e.target.value)} allowClear/>
     <div className="taskFilters">{[['','全部'],['ACTIVE','已启用'],['PAUSED','已暂停']].map(([key, label]) =>
       <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
     {tasks.isError ? <Fail query={tasks}/> : !rows ? <Spin/> : !rows.length ?
-      <div className="panel empty"><ListChecks/><h3>{filter ? '没有符合条件的任务' : '还没有任务'}</h3>
-        <p>{filter ? '切换筛选条件查看其他任务。' : '选择 Agent 连接器，创建第一个任务。'}</p></div> :
+      <div className="panel empty"><ListChecks/><h3>{filter || query ? '没有符合条件的任务' : '还没有任务'}</h3>
+        <p>{filter || query ? '切换筛选条件查看其他任务。' : '在默认对话中描述任务目标，或按需选择执行方式。'}</p></div> :
       <div className="panel list">{rows.map(t =>
         <button key={t.id} className="item row taskRow" onClick={() => go('tasks', detail(t.id))}>
           <span className="tile">{t.policy.cron ? <CalendarClock/> : <ListChecks/>}</span>
@@ -160,6 +170,13 @@ function TaskView({ id, go }: { id: string; go: Go }) {
           <Button loading={busy === 'state'} disabled={!!busy} onClick={toggle}>{active ? '暂停任务' : '恢复任务'}</Button>}
       </div>
     </Header>
+    <div className="row">
+      <p className="grow">任务 #{id} · 修订 {t.version}</p>
+      <Button onClick={()=>go('chat','new:task:'+id)}>在新对话中管理</Button>
+    </div>
+    {t.policy.gatewayCall && <Button onClick={()=>go('tasks','call-'+t.policy.gatewayCall)}>查看调用回执</Button>}
+    {t.spec!=null && <details className="panel taskNote"><summary>当前要求、交付与停止条件</summary><Delivery value={t.spec}/></details>}
+    {!t.policy.retired && <Progress key={t.policy.namespace} id={id} namespace={t.policy.namespace || 'default'}/>}
     {t.policy.cron && <div className="panel row"><CalendarClock/><div className="grow">
       <strong>{t.policy.cron} · {t.policy.timezone}</strong>
       <p>{active && t.nextFireAt ? '下次触发 ' + time(t.nextFireAt) : t.state === 'PAUSED' ? '定时触发已暂停' : '无下次触发'}</p>
@@ -210,7 +227,9 @@ function RunView({ id, go }: { id: string; go: Go }) {
       return { status, steps, tree, receipt }
     },
   })
-  const offline = useUpdates(id, terminal(q.data?.status.state))
+  const denied = q.isError && q.error instanceof ApiError && [401,403,404].includes(q.error.status)
+  const offline = useUpdates(id, denied || terminal(q.data?.status.state))
+  if (denied) return <Fail query={q}/>
   if (!q.data) return <><Back go={go}/>{q.isError ? <Fail query={q}/> : <Spin/>}</>
   const { status: r, steps, tree, receipt } = q.data
   const nodes = tree ?? steps.map(s => ({ id:s.logicalStepId, state:s.state, type:r.kind === 'capability' ? '能力调用' : r.kind === 'device' ? 'DEVICE' : 'AGENT', parents:[], executor:r.agentVersionId }))
@@ -241,12 +260,15 @@ function RunView({ id, go }: { id: string; go: Go }) {
     </div>
     {receipt && <section className="panel taskNote">
       <div className="row"><ShieldCheck size={18}/><strong className="grow">{receipt.operation} · {receipt.target}</strong><State value={receipt.status}/></div>
+      <p>风险 {receipt.risk || '未标明'} · 参数摘要 {receipt.payloadHash}</p>
+      {receipt.result!=null && <Delivery value={receipt.result}/>}
       <p>实际调用 {receipt.calls} 次 · 调用号 {receipt.invocationId}</p>
       {receipt.history.includes('WAIT_RECONCILE') && <p>超时对账 · {receipt.status === 'CONFIRMED' ? '回执已确认' : labels[receipt.status]}</p>}
       {receipt.status === 'PENDING' && <Button type="primary" onClick={() => go('approvals', runRoute(id))}>核对并审批</Button>}
     </section>}
+    {r.state==='SUCCEEDED' && r.text && !steps.some(s=>s.text===r.text) && <section className="panel taskNote"><strong>最终结果</strong><Delivery value={r.text}/></section>}
     <h3>执行计划 <small>{r.kind === 'agent' ? (r.agentVersionId ? 'Agent 版本 ' + r.agentVersionId : '本地 ACP') :
-      r.kind === 'device' ? '设备任务' : (r.kind === 'teams' ? '团队' : '工作流') + ' V' + r.planVersion}</small></h3>
+      r.kind === 'device' ? '设备任务' : r.kind==='capability' ? '能力调用' : (r.kind === 'teams' ? '团队' : '工作流') + ' V' + r.planVersion}</small></h3>
     <div className="panel list">{nodes.map((n, index) => {
       const step = steps.find(s => s.logicalStepId === n.id)
       const reason = step?.reason
@@ -264,17 +286,13 @@ function RunView({ id, go }: { id: string; go: Go }) {
           {!!step?.attemptNo && <p>第 {step.attemptNo} 次执行</p>}
           {reason && reason !== 'NOT_SELECTED' && <p>{labels[reason] || reason} {step?.retryAt && time(step.retryAt)}</p>}
           {step?.partialText && <><small>部分结果</small><pre>{step.partialText}</pre></>}
-          {step?.text && <pre>{step.text}</pre>}
-          {step?.state==='SUCCEEDED' && step.text && ['comfy.image@1','blender.model@1','video.compose@1','blender.hull@1','video.montage@1'].includes(n.executor ?? '') &&
-            (['asset','qa'] as const).map(part => <Button key={part} disabled={!!busy} onClick={()=>run(part,async()=>{
-              const res=await request('creative/'+step.text+'/'+part,{binary:true})
-              const url=URL.createObjectURL(await res.blob())
-              const link=document.createElement('a')
-              link.href=url
-              link.download=res.headers.get('Content-Disposition')?.split('filename=')[1]??part
-              link.click()
-              setTimeout(()=>URL.revokeObjectURL(url),60000)
-            })}>{part==='asset'?'下载资产':'下载质检报告'}</Button>)}
+          {step?.text && <Delivery value={step.text}/>}
+          {reason && /^APPROVE_[1-9]\d*$/.test(reason) && <Button onClick={()=>go('tasks','call-'+reason.slice(8))}>核对调用与风险</Button>}
+          {step?.state==='SUCCEEDED' && step.attachments?.map(asset=>{
+            const path=attachmentPath(step.stepId,asset.part)
+            return path && <Attachment key={asset.part} path={path} asset={{...asset,stepId:step.stepId}}
+              label={asset.part==='asset'?'下载资产':'下载质检报告'}/>
+          })}
         </div>
       </article>
     })}</div>
@@ -283,30 +301,32 @@ function RunView({ id, go }: { id: string; go: Go }) {
 
 export function Approvals({ go, route }: { go: Go; route: string }) {
   const list = useList<Approval>('approvals', 3500)
-  const [selected, select] = useState(route.replace(/^run-/, ''))
-  const active = list.data?.find(a => a.runId === selected) ?? list.data?.[0]
+  const selected = route.replace(/^run-/, '')
+  const active = selected ? list.data?.find(a => a.runId === selected) : list.data?.[0]
   return <>
     <Header title="审批中心" sub="确认操作、目标和拟发送内容。批准仅对本次调用有效。"/>
-    {list.isError ? <Fail query={list}/> : !list.data ? <Spin/> : !active ?
+    {list.isError ? <Fail query={list}/> : !list.data ? <Spin/> : !list.data.length ?
       <div className="panel empty"><CircleCheck/><h3>没有待审批的操作</h3><Button onClick={() => go('tasks')}>查看任务</Button></div> :
       <div className="approvalGrid">
         <div className="panel approvalList">{list.data.map(a =>
-          <button key={a.id} aria-pressed={a.id === active.id} onClick={() => select(a.runId)}>
+          <button key={a.id} aria-pressed={a.id === active?.id} onClick={() => go('approvals',runRoute(a.runId))}>
             <strong>{a.target}</strong><small>运行 {a.runId}</small>
           </button>)}</div>
-        <Review key={active.id} id={active.runId} go={go}/>
+        {active ? <Review key={active.id} id={active.runId} go={go}/> :
+          <div>原审批已失效或处理完毕。请选择其他审批。</div>}
       </div>}
   </>
 }
 
 function Review({ id, go }: { id:string; go:Go }) {
   const { busy, run } = useAction()
-  const q = useQuery({ queryKey:['review',id], queryFn:() => api<Approval>('runs/' + id + '/audit'), staleTime:0 })
+  const q = useQuery({ queryKey:['review',id], queryFn:() => api<Approval>('runs/' + id + '/audit'), staleTime:0, refetchInterval:3500 })
   const a = q.data
+  const stale = useExpired(a?.expiresAt)
   if (q.isError) return <Fail query={q}/>
   if (!a) return <Spin/>
-  const expired = Date.parse(a.expiresAt) <= Date.now()
   const decide = (approved:boolean) => run('decision', async () => {
+    if (expired(a.expiresAt) || a.status!=='PENDING') { await q.refetch(); return }
     try {
       await api('approvals/' + a.id + '/decision', {
         body: { approved, payloadHash: a.payloadHash }, revision: a.version,
@@ -319,6 +339,7 @@ function Review({ id, go }: { id:string; go:Go }) {
   return <article className="panel review">
     <div className="row"><ShieldCheck/><strong className="grow">{a.operation}</strong><Tag color="orange">外部写入</Tag></div>
     <dl>
+      <dt>风险</dt><dd>{a.risk || "未标明"}</dd>
       <dt>操作</dt><dd>{a.operation}</dd>
       <dt>发布目标</dt><dd>{a.target}</dd>
       <dt>有效期至</dt><dd>{time(a.expiresAt)}</dd>
@@ -328,7 +349,7 @@ function Review({ id, go }: { id:string; go:Go }) {
     <pre>{a.text}</pre>
     <details><summary>核对参数摘要</summary>{a.payloadHash}<CopyText text={a.payloadHash}/></details>
     <div className="reviewActions">
-      {expired || a.status !== 'PENDING' ? <State value={expired ? 'EXPIRED' : a.status}/> :
+      {stale || a.status !== 'PENDING' ? <State value={a.status==='PENDING' ? 'EXPIRED' : a.status}/> :
         <>{[false,true].map(approve =>
           <Popconfirm key={String(approve)} title={approve ? '批准这次操作？' : '拒绝并结束这次运行？'}
             okText={approve ? '确认批准' : '确认拒绝'} cancelText="返回" onConfirm={() => decide(approve)}>

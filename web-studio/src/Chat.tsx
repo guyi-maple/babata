@@ -45,7 +45,7 @@ function Reply({ text }: { text: string }) {
 const starters = [
   [Lightbulb, '整理思路', '帮我梳理一个新想法，先向我提出三个问题。'],
   [FileText, '起草周报', '帮我整理本周工作，按进展、风险和下周计划组织。'],
-  [Search, '网络搜索', '请搜索上海博物馆官方网站并附上来源链接。'],
+  [Search, '核对任务', '请列出我正在执行和等待确认的任务。'],
 ] as const
 
 export function ChatView({
@@ -59,7 +59,9 @@ export function ChatView({
 }) {
   const [conversation, setConversation] = useState(initial.startsWith('new:') ? '' : initial)
   const [selected, select] = useState(initial.startsWith('new:connector:') ? initial.slice(14) : '')
-  const [text, setText] = useState('')
+  // 跨会话管理只预填任务引用，保留用户编辑和发送这一步。
+  const taskId = /^new:task:([1-9]\d*)$/.exec(initial)?.[1]
+  const [text, setText] = useState(taskId ? '请核对任务 #' + taskId + ' 的进度、待处理事项和交付结果。' : '')
   const [pending, setPending] = useState('')
   const [partial, setPartial] = useState('')
   const [tool, setTool] = useState('')
@@ -73,7 +75,7 @@ export function ChatView({
   const chats = useList<Chat>('conversations')
   const stored = chats.data?.find((c) => c.id === conversation)
   const ready = agents.data?.filter((a) => a.available) ?? []
-  const requested = initial.startsWith('new:') && !initial.startsWith('new:connector:') ? initial.slice(4) : ''
+  const requested = /^new:([1-9]\d*)$/.exec(initial)?.[1] ?? ''
   const binding = useQuery({
     queryKey: ['conversations/babata'],
     queryFn: () => api<{ connectorId?: string }>('conversations/babata'),
@@ -214,6 +216,7 @@ export function ChatView({
             {version && <span className="version">V{version.versionNo}</span>}
           </div>
         )}
+        {main && <Button size="small" onClick={()=>go('tasks','config')}>配置提案</Button>}
         {usage && (
           <Popover
             placement="bottomRight"
@@ -273,7 +276,7 @@ export function ChatView({
               </>
             ) : (
               <>
-                <p>{main ? unavailable || '直接提问，或委派一次文本任务。执行前可以核对提案。'
+                <p>{main ? unavailable || '描述目标或按编号管理已有任务。执行前可以核对提案。'
                   : '选择已发布的内置助手并设为 Babata，即可通过对话委派任务。'}</p>
                 {main && modelMissing && <Button onClick={() => go('models')}>模型已停用，检查模型连接器</Button>}
                 {main && unavailable && <Button onClick={() => go('agent-connectors')}>检查连接器授权</Button>}

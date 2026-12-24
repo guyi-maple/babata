@@ -1,6 +1,6 @@
 # FlowGram 原生画布与持久运行
 
-工作室默认使用 [OpenAPI](run-control.openapi.yaml) 的原生 v2 文档。选择「新建工具工作流」可使用 v1 工具和 Agent 编排。打开已有草稿时按原格式编辑，不自动迁移。编辑器和执行进程均采用 1.0.16，参考 [FlowGram 源码](https://github.com/bytedance/flowgram.ai/tree/6b7c2ee/packages/runtime)。只存储画布无需运行 Node.js。
+工作室默认使用 [OpenAPI](run-control.openapi.yaml) 的原生 v2 文档。已有 v1 草稿可按原格式打开，保留节点引用和输入映射，不自动迁移。新增能力调用请从任务中心按账户目录选择。编辑器和执行进程均采用 1.0.16，参考 [FlowGram 源码](https://github.com/bytedance/flowgram.ai/tree/6b7c2ee/packages/runtime)。只存储画布无需运行 Node.js。
 
 ## 工作室操作
 

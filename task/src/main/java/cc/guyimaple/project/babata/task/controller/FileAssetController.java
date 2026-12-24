@@ -4,7 +4,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import lombok.RequiredArgsConstructor;
 
-/** 只在已配置外部文件目录时保留历史下载入口。 */
+/** 按步骤下载外部文件目录中的交付物，同时兼容历史链接。 */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
@@ -12,8 +12,8 @@ import lombok.RequiredArgsConstructor;
 public class FileAssetController {
     private final cc.guyimaple.project.babata.task.service.RenderService renders;
 
-    /** 校验账户后流式下载创作主文件或对应的 QA 清单。 */
-    @GetMapping("/creative/{step}/{part:asset|qa}")
+    /** 按当前账户和步骤校验归属，流式返回附件或对应的校验清单。 */
+    @GetMapping({"/steps/{step}/attachments/{part:asset|qa}", "/creative/{step}/{part:asset|qa}"})
     public ResponseEntity<org.springframework.core.io.Resource> download(@PathVariable("step") long step,
                                                                         @PathVariable("part") String part) {
         var path = renders.download(step,part.equals("qa"));

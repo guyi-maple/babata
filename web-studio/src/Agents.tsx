@@ -193,7 +193,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                 >
                   <Input.TextArea maxLength={32000} rows={6} placeholder="描述助手的角色、目标和工作方式…" />
                 </Form.Item>
-                <p>所有 Agent 均可查询当前时间、搜索网络，并调用本人在线设备上报的全部能力。</p>
+                <p>可调用的能力取决于账户授权和设备在线状态。</p>
                 <div className="row end">
                   <Button
                     disabled={!!busy}
@@ -299,7 +299,7 @@ function Editor({ initial, go, close }: { initial: Agent; go: Go; close: () => v
                 <Alert
                   showIcon
                   type="warning"
-                  title="实际调用已配置模型，可能产生费用。网络搜索会将关键词发送给必应。"
+                  title="实际调用已配置模型，可能产生费用。调用外部服务可能向其发送输入，请勿填写密钥。"
                 />
                 <Select
                   aria-label="调试版本"

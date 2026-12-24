@@ -3199,6 +3199,19 @@ class SecurityIntegrationTest {
             Thread.sleep(1100);
             assertTrue(renders.poll());
             assertTrue(graphs.advance());
+            // 工作台按步骤元数据发现文件，下载端仍逐次校验所属账户。
+            var delivered = gatewayJson.readTree(api(token,"runs/"+run+"/steps",null,200));
+            var attachments = delivered.valueStream().filter(item -> step.getId().toString().equals(item.path("stepId").asString()))
+                    .findFirst().orElseThrow().get("attachments");
+            assertEquals("asset",attachments.at("/0/part").asString());
+            assertTrue(attachments.at("/0/bytes").asLong()>0);
+            assertEquals("qa",attachments.at("/1/part").asString());
+            api(other,"runs/"+run+"/steps",null,404);
+            var attachment = "steps/"+step.getId()+"/attachments/";
+            api(other,attachment+"asset",null,404);
+            api(other,attachment+"qa",null,404);
+            api(token,attachment+"asset",null,200);
+            api(token,attachment+"qa",null,200);
             var link = "creative/"+step.getId();
             var report = JsonMapper.builder().build().readTree(api(token,link+"/qa",null,200));
             assertTrue(report.has("bytes"));

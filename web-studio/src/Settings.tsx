@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Switch, Spin, Tag } from 'antd'
-import { ArrowRight, Boxes, Clock, Search, FlaskConical, KeyRound, Plus } from 'lucide-react'
-import { api, refresh, useList, type ModelConnector, type Tool } from './api'
+import { Button, Form, Input, InputNumber, Modal, Popconfirm, Switch, Spin, Tag } from 'antd'
+import { ArrowRight, Boxes, FlaskConical, KeyRound, Plus } from 'lucide-react'
+import { api, refresh, useList, type ModelConnector } from './api'
 import { Fail, Header, useAction } from './ui'
 import type { Go } from './Workspace'
 
@@ -150,65 +150,6 @@ export function Models({ go }: { go: Go }) {
           </Button>
         </Form>
       </Modal>
-    </>
-  )
-}
-
-type SearchHit = { title: string; url: string; snippet: string }
-
-function BuiltinTool({ tool }: { tool: Tool }) {
-  const search = tool.descriptor.code === 'web.search'
-  const { busy, run } = useAction()
-  const [value, setValue] = useState(search ? '' : Intl.DateTimeFormat().resolvedOptions().timeZone)
-  const [now, setNow] = useState('')
-  const [results, setResults] = useState<SearchHit[]>()
-  const label = search ? '网络搜索' : '查询当前时间'
-  const test = () => run('test', async () => {
-    setResults(undefined)
-    setNow('')
-    const path = 'capabilities/' + tool.id + '/invoke'
-    const key = crypto.randomUUID()
-    if (search) {
-      const data = await api<{ output: { results: SearchHit[] } }>(path, { body: { query: value.trim() }, key })
-      setResults(data.output.results)
-    } else {
-      const body = value.trim() ? { timezone: value.trim() } : {}
-      const data = await api<{ output: { dateTime: string; timezone: string } }>(path, { body, key })
-      setNow(data.output.dateTime + ' · ' + data.output.timezone)
-    }
-  })
-  return (
-    <article className="panel tool" style={{ marginBottom: 16 }}>
-      <div className="row">
-        <b className="tile">{search ? <Search /> : <Clock />}</b>
-        <div className="grow"><strong>{label}</strong><p>{tool.descriptor.code}@{tool.descriptor.version}</p></div>
-        <Tag color="green">默认可用</Tag>
-      </div>
-      <p>{search ? '关键词会发送给必应。请勿输入隐私信息或密钥。' : '使用 IANA 时区，默认填入浏览器时区。留空使用服务器时区。'}</p>
-      <form className="row" onSubmit={e => { e.preventDefault(); void test() }}>
-        <Input aria-label={search ? '搜索关键词' : '时区'} value={value} disabled={!!busy}
-          maxLength={search ? 256 : 80} placeholder={search ? '输入公开搜索关键词' : 'Asia/Shanghai'}
-          onChange={e => { setValue(e.target.value); setNow(''); setResults(undefined) }} />
-        <Button htmlType="submit" type="primary" loading={!!busy} disabled={search && !value.trim()}>{label}</Button>
-      </form>
-      {now && <Alert type="success" title={now} />}
-      {results?.length === 0 && <p>未找到相关网页</p>}
-      {results?.map(hit => <div key={hit.url} style={{ overflowWrap: 'anywhere', marginTop: 14 }}>
-        <a href={hit.url} target="_blank" rel="noopener noreferrer">{hit.title}</a>
-        <p>{hit.snippet}</p><small>{hit.url}</small>
-      </div>)}
-    </article>
-  )
-}
-
-export function Tools() {
-  const tools = useList<Tool>('capabilities')
-  if (tools.isError) return <Fail query={tools} />
-  if (tools.isPending) return <Spin />
-  return (
-    <>
-      <Header title="内置工具" sub="所有 Agent 均可使用下列工具和本人在线设备上报的能力。" />
-      {tools.data.map(tool => <BuiltinTool key={tool.id} tool={tool} />)}
     </>
   )
 }

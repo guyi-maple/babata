@@ -148,7 +148,6 @@ aside {
 .main,
 .chat,
 .stack,
-.tool,
 .cards article,
 .transcript {
   display: flex;
@@ -331,7 +330,6 @@ h3 small {
   gap: 18px;
 }
 .cards article,
-.tool,
 .stack {
   gap: 20px;
 }
@@ -401,9 +399,6 @@ pre {
 summary {
   color: var(--purple);
   cursor: pointer;
-}
-.tool {
-  max-width: 600px;
 }
 .end {
   justify-content: flex-end;

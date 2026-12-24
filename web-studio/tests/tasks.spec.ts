@@ -217,7 +217,8 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
   const path = 'workflows/'+def.id
   await api(path+'/publish',{}, {version:def.version})
   const {runId} = await api(path+'/runs',{small:'短输入',large:'预算分支不应调用'.repeat(1000)},{key:name})
-  await expect.poll(async () => (await api('runs/'+runId)).state).toBe('FAILED')
+  // 图运行预算不足时等待人工处理，保留已成功的分支，禁止自动重投。
+  await expect.poll(async () => (await api('runs/'+runId)).state).toBe('WAITING_EVENT')
   await button(page,'任务中心').click()
   await page.getByText('并行'+name,{exact:true}).click()
   await page.locator('.taskRow').filter({hasText:runId}).click()
@@ -226,6 +227,9 @@ test('并行分支共享预算，超额停止并保留前一分支结果', async
   await expect(page.locator('.taskStep').filter({hasText:'large ·'})).toContainText('Token 预算不足')
   await expect(page.locator('.taskStep').filter({hasText:'join ·'})).toContainText('等待前序步骤')
   expect((await api('runs/'+runId)).usedTokens).toBe(9)
+  await button(page,'取消运行').click()
+  await button(page,'确认取消').click()
+  await expect.poll(async () => (await api('runs/'+runId)).state).toBe('CANCELLED')
 })
 
 test('受控重试保留历史，超时发布对账后只调用一次', async ({page}) => {
@@ -271,7 +275,7 @@ test('Babata · 澄清、确认、刷新恢复和账户隔离', async ({ page, b
   const { api, ref } = await seed(page)
   await api('conversations/babata/' + ref.split(/[:@]/)[1], {})
   await page.reload()
-  await expect(page.getByText('直接提问，或委派一次文本任务。执行前可以核对提案。')).toBeVisible()
+  await expect(page.getByText('描述目标或按编号管理已有任务。执行前可以核对提案。')).toBeVisible()
   const send = async (text: string) => {
     await page.getByLabel('消息', { exact: true }).fill(text)
     await button(page, '发送消息').click()
@@ -294,6 +298,9 @@ test('Babata · 澄清、确认、刷新恢复和账户隔离', async ({ page, b
   await expect(card.locator('.markdown')).toHaveCount(1)
   await button(page, '查看运行与成果').click()
   await expect(page.getByText('已完成').first()).toBeVisible()
+  await button(page, '任务详情').click()
+  await button(page, '在新对话中管理').click()
+  await expect(page.getByLabel('消息', {exact:true})).toHaveValue(new RegExp('#' + task.split(' ').at(-1)))
   const other = await browser.newPage()
   try {
     const visitor = await login(other, 'visitor')

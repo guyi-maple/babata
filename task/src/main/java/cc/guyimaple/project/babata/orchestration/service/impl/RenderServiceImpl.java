@@ -80,7 +80,9 @@ public class RenderServiceImpl implements RenderService {
             step.setStatus(QUEUED);
             step.setStatus(RUNNING);
             step.setStatus(SUCCEEDED);
-            step.setOutput(Map.of("text",id,"artifactId",id,"sha256",digest));
+            // 从已校验的回执保留交付信息，前端无需根据执行器推断文件类型。
+            step.setOutput(Map.of("text",id,"artifactId",id,"sha256",digest,
+                    "mediaType",contract.get("produces"),"bytes",receipt.output().at("/assets/0/bytes").asLong()));
         } catch (IOException | IllegalArgumentException | NoSuchElementException | tools.jackson.core.JacksonException failure) {
             step.setStatus(FAILED);
             if (step.getReason()==null) step.setReason("RENDER_FAILED");

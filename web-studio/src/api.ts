@@ -44,16 +44,6 @@ export type ModelConnector = {
   enabled: boolean
   timeoutSeconds: number
 }
-export type Tool = {
-  id: string
-  descriptor: {
-    code: string
-    description: string
-    version: number
-    inputSchema: unknown
-    outputSchema: unknown
-  }
-}
 export type Chat = { babata?: boolean; id: string; title: string; agentConnectorId: string; agentId?: string; agentVersionId?: string; updatedAt: string }
 export type Msg = { proposalId?: string; id: string; role: 'USER' | 'ASSISTANT'; body: string; status: string; runId: string }
 export type Totals = {
@@ -83,12 +73,14 @@ export class ApiError extends Error {
 }
 type Options = { binary?: boolean; method?: 'PUT' | 'POST'; body?: unknown; key?: string; revision?: number; signal?: AbortSignal; stream?: boolean; after?: string }
 export async function request(path: string, opts: Options = {}) {
+  const owner = auth.subject
   try {
     await auth.updateToken(35)
   } catch {
     auth.clearToken()
     throw new ApiError(401)
   }
+  if (!owner || auth.subject !== owner) throw new ApiError(401)
   const headers = new Headers({
     Authorization: 'Bearer ' + auth.token,
     Accept: opts.binary ? "*/*" : opts.stream ? 'text/event-stream' : 'application/json',
@@ -99,10 +91,12 @@ export async function request(path: string, opts: Options = {}) {
   if (opts.revision !== undefined) headers.set('If-Match', '"' + opts.revision + '"')
   const res = await fetch('/api/v1/' + path, {
     headers,
+    redirect: 'error',
     signal: opts.signal,
     method: opts.method ?? (opts.body === undefined ? 'GET' : path.endsWith('/draft') ? 'PUT' : 'POST'),
     body: JSON.stringify(opts.body),
   })
+  if (auth.subject !== owner) throw new ApiError(401)
   if (res.status === 401) auth.clearToken()
   if (!res.ok) {
     const error = res.status === 503 ? await res.json().catch(() => null) : null

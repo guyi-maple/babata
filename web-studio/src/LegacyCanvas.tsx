@@ -16,7 +16,6 @@ type Block = {
   type: string
   ref?: string
   input?: Record<string, string>
-  targetHeightMm?: number
 }
 type Edge = { from: string; to: string; when?: string }
 export type Graph = {
@@ -26,21 +25,6 @@ export type Graph = {
   nodes: Block[]
   edges: Edge[]
   policy: object
-}
-export const initial: Graph = {
-  schemaVersion: 1,
-  entry: 'concept',
-  policy: { maxSteps: 20, timeoutSeconds: 600 },
-  nodes: [
-    { id: 'concept', type: 'TOOL', ref: 'comfy.image@1', input: { prompt: '${input.text}' } },
-    {
-      id: 'clip',
-      type: 'TOOL',
-      ref: 'video.compose@1',
-      input: { artifactId: '${steps.concept.output.artifactId}' },
-    },
-  ],
-  edges: [{ from: 'concept', to: 'clip' }],
 }
 export function LegacyCanvas({
   source,
@@ -59,11 +43,6 @@ export function LegacyCanvas({
   const { run } = useAction()
   const active = graph.nodes.find((n) => n.id === selected)
   const options = [
-    { label: '图片 · ComfyUI', value: 'comfy.image@1' },
-    { label: '三视图轮廓 · Blender', value: 'blender.hull@1' },
-    { label: '双镜头 · 需要作业音轨与字幕', value: 'video.montage@1' },
-    { label: '视频 · FFmpeg', value: 'video.compose@1' },
-    { label: '浮雕 · Blender', value: 'blender.model@1' },
     ...(agents.data || [])
       .filter((a) => a.available)
       .map((a) => ({ label: a.name, value: 'agent-connector:' + a.id + '@1' })),
@@ -148,7 +127,7 @@ export function LegacyCanvas({
             run('add', async () => {
               const body = read()
               const id = 'step' + Date.now()
-              load({ ...body, nodes: [...body.nodes, { ...initial.nodes[0], id }] }, id)
+              load({ ...body, nodes: [...body.nodes, { id, type: 'AGENT', input: {text:'${input.text}'} }] }, id)
             })
           }
         >
@@ -163,17 +142,7 @@ export function LegacyCanvas({
               options={options}
               onChange={(ref) =>
                 run('edit', async () => {
-                  const key = ref.startsWith('agent-connector:')
-                    ? 'text'
-                    : ref.startsWith('comfy')
-                      ? 'prompt'
-                      : 'artifactId'
-                  edit({
-                    ref,
-                    targetHeightMm: ['blender.model@1','blender.hull@1'].includes(ref) ? active.targetHeightMm : undefined,
-                    type: key === 'text' ? 'AGENT' : 'TOOL',
-                    input: { [key]: Object.values(active.input ?? {})[0] ?? '${input.text}' },
-                  })
+                  edit({ ref, type:'AGENT', input:{ text:'${input.text}' } })
                 })
               }
             />
@@ -181,14 +150,7 @@ export function LegacyCanvas({
               Object.entries(active.input).map(([key, value]) => (
                 <div key={key}>
                   <small>
-                    {{
-                      prompt: '图片提示词',
-                      text: '发送给 Agent 的文本',
-                      artifactId: '上游生成的文件标识',
-                      audioId: '录音标识',
-                      draft: '待处理草稿',
-                    }[key] ?? key}{' '}
-                    · 选择输入来源
+                    {key} · 选择输入来源
                   </small>
                   <Select
                     style={{ width: 250, display: 'block' }}
@@ -212,18 +174,6 @@ export function LegacyCanvas({
                   />
                 </div>
               ))}
-            {['blender.model@1','blender.hull@1'].includes(active.ref ?? '') && (
-              <label>
-                浮雕目标高度（毫米，1–500）
-                <InputNumber
-                  min={1}
-                  max={500}
-                  precision={0}
-                  value={active.targetHeightMm ?? 160}
-                  onChange={(v) => edit({ targetHeightMm: v ?? 160 })}
-                />
-              </label>
-            )}
           </>
         )}
       </Space>
