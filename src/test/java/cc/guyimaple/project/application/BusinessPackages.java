@@ -11,13 +11,10 @@ final class BusinessPackages implements SliceAssignment {
     static String owner(JavaClass type) {
         String name = type.getPackageName();
         if (!name.startsWith(ROOT)) return null;
+        if (name.equals(ROOT + "babata")) return "application";
         if (!name.startsWith(ROOT + "babata.")) return name.substring(ROOT.length()).split("[.]", 2)[0];
         String relative = name.substring((ROOT + "babata.").length());
-        // 共享领域类型按整体检查，其余类型取技术分层之后的业务包名。
-        if (relative.equals("domain") || relative.startsWith("domain.")) return "domain";
-        String path = relative.startsWith("service.impl.")
-                ? relative.substring("service.impl.".length()) : relative.substring(relative.indexOf('.') + 1);
-        String group = path.split("[.]", 2)[0];
+        String group = relative.split("[.]", 2)[0];
         // 设备、编排和任务共用运行状态与事务边界。
         return switch (group) {
             case "device", "orchestration" -> "task";

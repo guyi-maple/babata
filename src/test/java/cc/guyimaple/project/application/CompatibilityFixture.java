@@ -1,6 +1,6 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.planner.orchestration.PlanAdapter;
+import cc.guyimaple.project.babata.orchestration.planner.PlanAdapter;
 import java.util.Map;
 
 /** 只在显式导入的旧版工作流回归环境提供历史模板。 */

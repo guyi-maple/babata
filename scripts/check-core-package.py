@@ -17,8 +17,8 @@ markers = ('重庆后端', '求职', 'salaryK', 'JobSearch', 'RecruitmentService
 def check(jar, label):
     with ZipFile(jar) as archive:
         required = {
-            'BOOT-INF/classes/cc/guyimaple/project/application/Application.class',
-            'BOOT-INF/classes/cc/guyimaple/project/babata/service/impl/task/DelegationServiceImpl.class',
+            'BOOT-INF/classes/cc/guyimaple/project/babata/Application.class',
+            'BOOT-INF/classes/cc/guyimaple/project/babata/task/service/impl/DelegationServiceImpl.class',
             'BOOT-INF/classes/application.yml',
             'BOOT-INF/classes/v1.schema.json',
         }

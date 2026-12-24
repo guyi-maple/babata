@@ -6,9 +6,11 @@ Babata 以账户为边界，将交互式会话和持久任务连接起来。用�
 
 ## 1. 服务边界
 
-后端由根目录的 Maven 工程构建一个可执行 JAR。唯一入口 [Application](../src/main/java/cc/guyimaple/project/application/Application.java) 同时加载会话和任务配置。
+后端由根目录的 Maven 工程构建一个可执行 JAR。唯一入口 [Application](../src/main/java/cc/guyimaple/project/babata/Application.java) 同时加载会话和任务配置。
 
-业务代码位于 [cc.guyimaple.project.babata](../src/main/java/cc/guyimaple/project/babata/)，先按类型分包，再按业务划分子包。以任务为例，控制器位于 `controller.task`，服务接口和实现分别位于 `service.task` 和 `service.impl.task`，实体与仓库分别位于 `entity.task` 和 `repository.task`。资源接入使用 `capability.resource` 作为业务子包。
+[业务根包](../src/main/java/cc/guyimaple/project/babata/) 下先按模块划分，再在模块内按职责分层。以任务模块为例，`task.domain` 下的 `entity`、`repository`、`dto` 和 `enums` 分别存放实体、仓库、内部数据结构和枚举。`task.web` 下的 `controller`、`request` 和 `response` 负责 HTTP 接口。服务接口位于 `task.service`，实现位于 `task.service.impl`。
+
+各模块按需设置分层。资源接入属于 `capability` 模块，在对应层内使用 `resource` 子包。共享领域类型和持久化基类位于 `common.domain`，统一分页、事件流和异常处理位于 `api.web`。
 
 | 业务范围 | 职责 |
 | --- | --- |
@@ -18,7 +20,7 @@ Babata 以账户为边界，将交互式会话和持久任务连接起来。用�
 | `delegation` | 定义会话委派与任务卡的服务接口和数据结构 |
 | `task`、`orchestration`、`device` | 管理委派、任务、运行、步骤、审批与调度，编译工作流和团队计划，管理设备及能力网关 |
 | `capability` | 提供内置工具、能力契约、资源登记、候选生成、探测与协议执行 |
-| `domain`、`common` | 提供共享领域类型、持久化基础设施和 PostgreSQL 的 Liquibase 迁移 |
+| `common` | 提供共享领域类型、持久化基类、主键生成和分页工具 |
 
 会话服务直接调用 `DelegationService`。服务在当前用户的安全上下文中处理提案、管理请求、配置建议和资源工具调用。客户端通过 `/delegations/{id}` 查询提案，通过 `/delegations/{id}/decision` 提交决定。
 
@@ -143,6 +145,6 @@ HTTP 请求只接受以上四个字段。`resourceId` 使用数字字符串，`i
 ## 7. 实现与验证依据
 
 - [数据库迁移清单](../src/main/resources/db/changelog/db.changelog-master.yaml) 中的 004、005、006 分别记录资源与绑定、探测结果和网关资源调用字段。
-- [资源服务](../src/main/java/cc/guyimaple/project/babata/service/impl/capability/resource/) 负责登记、候选、探测和执行快照。[直连驱动](../src/main/java/cc/guyimaple/project/babata/driver/capability/resource/) 负责目标解析及 HTTP、MCP 交互。
-- [任务服务实现](../src/main/java/cc/guyimaple/project/babata/service/impl/task/) 中的 `ResourceInvocationsImpl` 处理调用编号和重放，`CapabilityGatewayImpl` 管理发布、决定、派发及回执。
+- [资源服务](../src/main/java/cc/guyimaple/project/babata/capability/service/impl/resource/) 负责登记、候选、探测和执行快照。[直连驱动](../src/main/java/cc/guyimaple/project/babata/capability/driver/resource/) 负责目标解析及 HTTP、MCP 交互。
+- [任务服务实现](../src/main/java/cc/guyimaple/project/babata/task/service/impl/) 中的 `ResourceInvocationsImpl` 处理调用编号和重放，`CapabilityGatewayImpl` 管理发布、决定、派发及回执。
 - [集成测试](../src/test/java/cc/guyimaple/project/application/SecurityIntegrationTest.java) 中的 `resourceRegistryLifecycle`、`directHttpResource`、`directMcpResource` 覆盖登记和协议执行。`m3HttpReplay`、`m3Callbacks`、`m3Approval`、`m3Task`、`m3LocalToolApproval` 和 `m3Cancel` 覆盖重放、会话工具、审批、持久任务、会话工具授权和取消。

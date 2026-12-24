@@ -1,16 +1,16 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.entity.agent.AgentConnectorEntity;
-import cc.guyimaple.project.babata.entity.agent.AgentDraftEntity;
-import cc.guyimaple.project.babata.entity.agent.AgentVersionEntity;
-import cc.guyimaple.project.babata.entity.conversation.ConversationEntity;
-import cc.guyimaple.project.babata.entity.model.ModelConnectorEntity;
-import cc.guyimaple.project.babata.entity.model.ModelRevisionEntity;
-import cc.guyimaple.project.babata.entity.security.AccountEntity;
-import cc.guyimaple.project.babata.entity.task.ArchiveEntryEntity;
-import cc.guyimaple.project.babata.entity.task.SchedulerGateEntity;
-import cc.guyimaple.project.babata.entity.task.TaskProposalEntity;
-import cc.guyimaple.project.babata.entity.task.TaskRunEntity;
+import cc.guyimaple.project.babata.agent.domain.entity.AgentConnectorEntity;
+import cc.guyimaple.project.babata.agent.domain.entity.AgentDraftEntity;
+import cc.guyimaple.project.babata.agent.domain.entity.AgentVersionEntity;
+import cc.guyimaple.project.babata.conversation.domain.entity.ConversationEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelConnectorEntity;
+import cc.guyimaple.project.babata.model.domain.entity.ModelRevisionEntity;
+import cc.guyimaple.project.babata.security.domain.entity.AccountEntity;
+import cc.guyimaple.project.babata.task.domain.entity.ArchiveEntryEntity;
+import cc.guyimaple.project.babata.task.domain.entity.SchedulerGateEntity;
+import cc.guyimaple.project.babata.task.domain.entity.TaskProposalEntity;
+import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
 import jakarta.persistence.PersistenceConfiguration;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
@@ -51,14 +51,14 @@ class TaskMigrationTest {
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }
             try (var factory = mapping(postgres)
-                    .managedClass(cc.guyimaple.project.babata.entity.task.ConfigurationEventEntity.class)
-                    .managedClass(cc.guyimaple.project.babata.entity.capability.resource.CapabilityDefinitionEntity.class)
-                    .managedClass(cc.guyimaple.project.babata.entity.capability.resource.ResourceAccessBindingEntity.class)
-                    .managedClass(cc.guyimaple.project.babata.entity.capability.resource.ResourceCapabilityBindingEntity.class)
-                    .managedClass(cc.guyimaple.project.babata.entity.capability.resource.ResourceDefinitionEntity.class)
-                    .managedClass(cc.guyimaple.project.babata.entity.capability.resource.ResourceEntity.class)
-                    .managedClass(cc.guyimaple.project.babata.entity.capability.resource.ResourceHealthEntity.class)
-                    .managedClass(cc.guyimaple.project.babata.entity.task.GatewayCallEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.task.domain.entity.ConfigurationEventEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.CapabilityDefinitionEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceAccessBindingEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceCapabilityBindingEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceDefinitionEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceHealthEntity.class)
+                    .managedClass(cc.guyimaple.project.babata.task.domain.entity.GatewayCallEntity.class)
                     .managedClass(SchedulerGateEntity.class).managedClass(ArchiveEntryEntity.class)
                     .managedClass(TaskRunEntity.class).managedClass(TaskProposalEntity.class)
                     .managedClass(ModelConnectorEntity.class).managedClass(ModelRevisionEntity.class)

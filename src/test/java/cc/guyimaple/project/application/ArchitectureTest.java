@@ -1,9 +1,11 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.entity.common.SuperEntity;
+import cc.guyimaple.project.babata.Application;
+import cc.guyimaple.project.babata.common.domain.entity.SuperEntity;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.domain.PackageMatcher;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import jakarta.persistence.Entity;
@@ -31,12 +33,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 检查业务包依赖、持久层边界和组件布局。 */
 class ArchitectureTest {
     private static final String ROOT = "cc.guyimaple.project.babata.";
-    private static final String SERVICE = ROOT + "service.";
-    private static final String IMPLEMENTATION = SERVICE + "impl.";
+    private static final String MODULE = ROOT + "*.";
+
+    private static final PackageMatcher SERVICE = PackageMatcher.of(MODULE + "service..");
+    private static final PackageMatcher IMPLEMENTATION = PackageMatcher.of(MODULE + "service.impl..");
 
     private static boolean serviceContract(JavaClass type) {
-        return type.isInterface() && type.getPackageName().startsWith(SERVICE)
-                && !type.getPackageName().startsWith(IMPLEMENTATION);
+        return type.isInterface() && SERVICE.matches(type.getPackageName())
+                && !IMPLEMENTATION.matches(type.getPackageName());
     }
 
     @Test
@@ -47,18 +51,25 @@ class ArchitectureTest {
         assertTrue(Application.class.isAnnotationPresent(SpringBootApplication.class));
         assertTrue(classes.stream().filter(type -> type.isAnnotatedWith(SpringBootApplication.class)).count() == 1,
                 "单体应用只保留一个启动入口");
-        classes().that().resideInAPackage("..babata.domain..").should().onlyDependOnClassesThat()
-                .resideInAnyPackage("java..", "..babata.domain..").check(classes);
+        // 技术分层必须位于模块内，避免新增类型又回到根包下。
+        noClasses().should().resideInAnyPackage(ROOT + "domain..", ROOT + "web..", ROOT + "service..").check(classes);
+        // 纯领域模型与枚举保持独立，持久化和数据传输类型可使用各自的框架。
+        classes().that().areEnums().should().resideInAPackage(MODULE + "domain.enums..").check(classes);
+        noClasses().that().resideInAPackage(MODULE + "domain..").should().dependOnClassesThat()
+                .resideInAPackage(MODULE + "web..").check(classes);
+        classes().that().resideInAnyPackage(MODULE + "domain", MODULE + "domain.enums..")
+                .should().onlyDependOnClassesThat()
+                .resideInAnyPackage("java..", MODULE + "domain", MODULE + "domain.enums..").check(classes);
         noClasses().that().resideInAPackage("..api..").should().dependOnClassesThat()
                 .resideInAnyPackage("java.sql..", "org.springframework.jdbc..", "jakarta.persistence..",
                         "org.springframework.data..", "..repository..", "..entity..").check(classes);
-        noClasses().that().resideInAPackage(ROOT + "controller..").should().dependOnClassesThat()
-                .resideInAnyPackage(ROOT + "repository..", ROOT + "entity..", ROOT + "service.impl..",
+        noClasses().that().resideInAPackage(MODULE + "web..").should().dependOnClassesThat()
+                .resideInAnyPackage(MODULE + "domain.repository..", MODULE + "domain.entity..", MODULE + "service.impl..",
                         "org.springframework.data..", "jakarta.persistence..").check(classes);
         noClasses().that().resideInAPackage("..conversation..").should().dependOnClassesThat()
-                .resideInAnyPackage("..entity.agent..", "..repository.agent..", "..task..", "..device..", "..orchestration..").check(classes);
+                .resideInAnyPackage(ROOT + "agent.domain.entity..", ROOT + "agent.domain.repository..", "..task..", "..device..", "..orchestration..").check(classes);
         noClasses().that().resideInAnyPackage("..device..", "..orchestration..").should().dependOnClassesThat()
-                .resideInAPackage("..service.impl.task..").check(classes);
+                .resideInAPackage(ROOT + "task.service.impl..").check(classes);
         noClasses().that().resideInAPackage("..common..").should().beAnnotatedWith(Entity.class).check(classes);
         noClasses().that().resideInAPackage("..common..").should().beAssignableTo(JpaRepository.class).check(classes);
         noClasses().that().resideInAPackage("..api..").should()
@@ -66,26 +77,26 @@ class ArchitectureTest {
         // 对生产代码执行持久化边界检查，避免在服务中重新引入直接查询。
         noClasses().should().dependOnClassesThat()
                 .resideInAnyPackage("java.sql..", "org.springframework.jdbc..").check(classes);
-        classes().that().areAnnotatedWith(Entity.class).should().resideInAPackage(ROOT + "entity..")
+        classes().that().areAnnotatedWith(Entity.class).should().resideInAPackage(MODULE + "domain.entity..")
                 .andShould().beAssignableTo(SuperEntity.class).check(classes);
         classes().that().areAssignableTo(JpaRepository.class).should()
-                .resideInAPackage(ROOT + "repository..").check(classes);
-        classes().that().areAnnotatedWith(RestController.class).should().resideInAPackage(ROOT + "controller..").check(classes);
+                .resideInAPackage(MODULE + "domain.repository..").check(classes);
+        classes().that().areAnnotatedWith(RestController.class).should().resideInAPackage(MODULE + "web.controller..").check(classes);
         classes().that().areAnnotatedWith(org.springframework.stereotype.Service.class).should()
-                .resideInAPackage(ROOT + "service.impl..").check(classes);
+                .resideInAPackage(MODULE + "service.impl..").check(classes);
         classes().that().areAnnotatedWith(org.springframework.context.annotation.Configuration.class).should()
-                .resideInAPackage(ROOT + "config..").check(classes);
+                .resideInAPackage(MODULE + "config..").check(classes);
         classes().that().areAssignableTo(RuntimeException.class).should()
-                .resideInAPackage(ROOT + "exception..").check(classes);
+                .resideInAPackage(MODULE + "exception..").check(classes);
         classes().that().areInterfaces().and().haveSimpleNameEndingWith("Service").should()
-                .resideInAPackage(ROOT + "service..").check(classes);
+                .resideInAPackage(MODULE + "service..").check(classes);
         // 控制器中的项目依赖只允许服务契约，防止绕过接口注入实现类。
         for (var type : classes) {
             if (type.isAnnotatedWith(Entity.class)) verifyEntityFields(type.reflect());
             if (type.isAssignableTo(JpaRepository.class)) verifyQueries(type.reflect());
             if (!type.isInterface() && type.getRawInterfaces().stream()
                     .anyMatch(ArchitectureTest::serviceContract)) {
-                assertTrue(type.getPackageName().startsWith(IMPLEMENTATION),
+                assertTrue(IMPLEMENTATION.matches(type.getPackageName()),
                         () -> type.getName() + " 必须放入服务实现包");
             }
             if (!type.isAnnotatedWith(RestController.class)) continue;
@@ -117,7 +128,7 @@ class ArchitectureTest {
             assertTrue(types.stream().anyMatch(t -> t.isAnnotatedWith(RestController.class)), group + " 缺控制器");
             assertTrue(types.stream().anyMatch(t -> t.isAnnotatedWith(Entity.class)), group + " 缺实体");
             assertTrue(types.stream().anyMatch(t -> t.isAssignableTo(JpaRepository.class)), group + " 缺仓库");
-            assertTrue(types.stream().anyMatch(t -> t.getPackageName().startsWith(IMPLEMENTATION)
+            assertTrue(types.stream().anyMatch(t -> IMPLEMENTATION.matches(t.getPackageName())
                     && t.getRawInterfaces().stream().anyMatch(i -> group.equals(BusinessPackages.owner(i))
                     && serviceContract(i))), group + " 缺服务契约或实现");
         }

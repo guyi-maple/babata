@@ -1,11 +1,11 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.dto.capability.CapabilityDescriptor;
-import cc.guyimaple.project.babata.dto.capability.CapabilityPolicy;
-import cc.guyimaple.project.babata.dto.capability.ProviderCall;
-import cc.guyimaple.project.babata.dto.capability.ProviderReceipt;
-import cc.guyimaple.project.babata.provider.capability.CapabilityProvider;
-import cc.guyimaple.project.babata.provider.capability.CurrentTimeProvider;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityDescriptor;
+import cc.guyimaple.project.babata.capability.domain.dto.CapabilityPolicy;
+import cc.guyimaple.project.babata.capability.domain.dto.ProviderCall;
+import cc.guyimaple.project.babata.capability.domain.dto.ProviderReceipt;
+import cc.guyimaple.project.babata.capability.provider.CapabilityProvider;
+import cc.guyimaple.project.babata.capability.provider.CurrentTimeProvider;
 import tools.jackson.databind.JsonNode;
 import java.time.Clock;
 import java.util.*;

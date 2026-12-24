@@ -1,10 +1,10 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.dto.task.LocalApprovalReceipt;
-import cc.guyimaple.project.babata.entity.task.MockReceiptEntity;
-import cc.guyimaple.project.babata.entity.task.TaskWaitEntity;
-import cc.guyimaple.project.babata.repository.task.MockReceiptRepository;
-import cc.guyimaple.project.babata.service.task.LocalApproval;
+import cc.guyimaple.project.babata.task.domain.dto.LocalApprovalReceipt;
+import cc.guyimaple.project.babata.task.domain.entity.MockReceiptEntity;
+import cc.guyimaple.project.babata.task.domain.entity.TaskWaitEntity;
+import cc.guyimaple.project.babata.task.domain.repository.MockReceiptRepository;
+import cc.guyimaple.project.babata.task.service.LocalApproval;
 import lombok.RequiredArgsConstructor;
 import java.util.Optional;
 import java.util.Set;

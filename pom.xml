@@ -229,7 +229,7 @@
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <version>${spring-boot.version}</version>
                 <configuration>
-                    <mainClass>cc.guyimaple.project.application.Application</mainClass>
+                    <mainClass>cc.guyimaple.project.babata.Application</mainClass>
                 </configuration>
                 <executions>
                     <execution>

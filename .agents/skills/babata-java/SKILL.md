@@ -1,11 +1,11 @@
 ---
 name: babata-java
-description: 在 Babata 项目生成、修改、重构或审查 Java 后端代码时使用。规范中文注释、Spring Boot 三层架构、包名、PostgreSQL 实体映射和 Spring Data JPA 查询。
+description: 在 Babata 项目生成、修改、重构或审查 Java 后端代码时使用。规范中文注释、按业务模块分层的 Java 包结构、PostgreSQL 实体映射和 Spring Data JPA 查询。
 ---
 
 # Babata Java 开发规范
 
-项目采用单体架构，先按类型、再按业务职责组织 Java 包。使用 Spring Boot、Spring Data JPA 和 PostgreSQL。新代码遵守以下规则，即使附近的旧代码采用其他布局。修改既有代码时聚焦本次涉及的类型和方法，避免无关迁移。
+项目采用单体 Maven 工程，Java 包按“根包 → 业务模块 → 技术分层”组织。使用 Spring Boot、Spring Data JPA 和 PostgreSQL。新代码遵守以下规则，即使附近的旧代码采用其他布局。修改既有代码时聚焦本次涉及的类型和方法，避免无关迁移。
 
 ## 注释
 
@@ -16,24 +16,33 @@ description: 在 Babata 项目生成、修改、重构或审查 Java 后端代�
 
 ## 分层与包名
 
-按 Controller → Service → Repository 调用。业务代码统一以 `cc.guyimaple.project.babata` 为根包。先按组件类型分包，再按业务划分子包。下表使用任务业务举例。
+业务根包为 `cc.guyimaple.project.babata`。先确定类型所属模块，再按职责放入模块内的 `domain`、`web`、`service` 等包。禁止在业务根包下直接创建技术分层包。模块按需设置子包，无需创建空目录或独立的 Maven 子工程。
+
+现有模块包括 `agent`、`api`、`capability`、`common`、`conversation`、`delegation`、`device`、`model`、`orchestration`、`security` 和 `task`。下表以任务模块为例，包名均相对于业务根包。
 
 | 组件 | 相对包名示例 | 职责 |
 | --- | --- | --- |
-| Controller | `controller.task` | 接收和校验请求，调用 Service 接口并返回响应，禁止直接调用 Repository |
-| Service 接口 | `service.task` | 定义业务操作契约 |
-| Service 实现类 | `service.impl.task` | 实现接口，处理业务规则、事务、查询编排和结果转换 |
-| Entity | `entity.task` | 映射 PostgreSQL 表、主键、列及必要的关联 |
-| Repository | `repository.task` | 封装 JPA 持久化和查询 |
-| DTO | `dto.task` | 定义跨层传递的请求、响应和数据结构 |
-| 配置类 | `config.task` | 装配组件并指定扫描范围 |
-| 异常类 | `exception.domain` | 描述共享领域错误 |
+| 领域模型 | `task.domain` | 定义领域对象、业务规则和领域契约 |
+| Entity | `task.domain.entity` | 映射 PostgreSQL 表、主键、列及必要的关联 |
+| Repository | `task.domain.repository` | 封装 JPA 持久化和查询 |
+| DTO | `task.domain.dto` | 定义业务内部传递的数据结构 |
+| 枚举 | `task.domain.enums` | 定义业务状态和枚举值 |
+| Controller | `task.web.controller` | 接收和校验 HTTP 请求，调用 Service 接口并返回响应 |
+| 请求实体 | `task.web.request` | 定义 HTTP 请求参数和请求体 |
+| 响应实体 | `task.web.response` | 定义对外返回的数据结构 |
+| Service 接口 | `task.service` | 定义业务操作契约 |
+| Service 实现类 | `task.service.impl` | 实现接口，处理业务规则、事务、查询编排和结果转换 |
+| 配置类 | `task.config` | 装配组件并指定扫描范围 |
+| 运行时组件 | `task.runtime` | 负责执行任务和调度工作 |
 
-业务子包可以继续细分，例如 `entity.capability.resource` 和 `repository.capability.resource`。共享领域类型放在 `domain` 下。仅在实现内部使用的辅助类型可与实现类同包。新增或移动类型时核对源码路径、导入、Spring 组件、实体与仓库扫描范围以及自动配置注册文件。
+- 按 Controller → Service → Repository 调用。Controller 依赖 Service 接口，禁止直接依赖实现类、Repository 或 Entity。仅在实现内部使用的辅助类型可与实现类同包。
+- `domain` 禁止依赖 `web`。HTTP 专用请求和响应放在模块的 `web` 下，需要与内部 DTO 分离时在边界处转换。
+- 通用 HTTP 返回、分页、事件流和统一异常处理放在 `api.web` 下，共用响应实体放在 `api.web.response`。业务异常放在所属模块的 `exception` 包，如 `agent.exception`。跨模块共享的领域异常放在 `common.exception`。
+- 跨模块共享的领域类型放在 `common.domain`，持久化基类放在 `common.domain.entity`。模块内需要进一步细分时，在技术分层之后追加业务子包，如 `capability.domain.entity.resource` 和 `capability.service.impl.resource`。
 
 ## 实体映射与 Lombok
 
-- 所有 Entity 类必须继承 `cc.guyimaple.project.babata.entity.common.SuperEntity`。
+- 所有 Entity 类必须继承 `cc.guyimaple.project.babata.common.domain.entity.SuperEntity`。
 - 所有 Entity 类必须使用 Lombok 的 `@Data` 注解，并确保保留 JPA 所需的 public 或 protected 无参构造器。
 - Entity 字段禁止使用数组类型。集合字段只能声明为 `Set`、`List` 或 `Map`。
 - Entity 的每个集合字段都必须标注 `@JdbcTypeCode(SqlTypes.JSON)`，明确指定 Hibernate 按 JSON 格式读写。Liquibase 中对应的列必须使用 `json`、`jsonb` 或其他与 JSON 映射兼容的类型。
@@ -51,6 +60,8 @@ description: 在 Babata 项目生成、修改、重构或审查 Java 后端代�
 4. 仅当前述方案均无法实现需求时，才允许在 Repository 方法上使用 `@Query(value = "...", nativeQuery = true)`。注释说明限制，使用固定 PostgreSQL SQL 和绑定参数，确保结果列完整映射到对应 Entity。
 
 ## 交付检查
+
+新增或移动类型时，核对模块归属、分层、源码目录、包声明和导入。同步检查 Spring 组件、实体与仓库扫描范围、自动配置注册文件、测试和文档中的包路径。包结构变更后运行 `SourceLayoutTest` 和 `ArchitectureTest`，验证目录布局和模块依赖方向。
 
 逐个检查 Entity 字段，确认没有数组，集合字段仅使用 `Set`、`List` 或 `Map`。确认每个集合字段都标注了 `@JdbcTypeCode(SqlTypes.JSON)`，并核对 Liquibase 中对应的列类型是否与 JSON 映射兼容。
 

@@ -1,6 +1,7 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.repository.task.TaskWaitRepository;
+import cc.guyimaple.project.babata.Application;
+import cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;

@@ -1,0 +1,16 @@
+package cc.guyimaple.project.babata.api.service;
+
+import cc.guyimaple.project.babata.common.domain.RunEvent;
+import reactor.core.publisher.Flux;
+
+import java.util.function.Supplier;
+
+/** 约定进程内短期请求的幂等执行与结果重放。 */
+public interface ExecutionKeys {
+
+    /** 按操作和资源区分请求，同键同输入允许复用结果。 */
+    <T> T execute(String operation, String resource, String value, Object input, Class<T> type, Supplier<T> action);
+
+    /** 为流式请求保存终态并拒绝并发重复执行。 */
+    Flux<RunEvent> stream(String resource, String value, Object input, Supplier<Flux<RunEvent>> action);
+}

@@ -1,6 +1,6 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.service.capability.PlanTransform;
+import cc.guyimaple.project.babata.capability.service.PlanTransform;
 import java.util.Map;
 
 /** 仅为历史图的测试生成合成转写数据。 */

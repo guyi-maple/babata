@@ -1,6 +1,6 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.driver.capability.resource.ResourceDriverDescriptor;
+import cc.guyimaple.project.babata.capability.driver.resource.ResourceDriverDescriptor;
 import tools.jackson.databind.JsonNode;
 
 /** 仅在集成测试安装的离线只读驱动描述，永不访问登记地址。 */

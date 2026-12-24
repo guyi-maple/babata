@@ -1,33 +1,34 @@
 package cc.guyimaple.project.application;
 
-import cc.guyimaple.project.babata.domain.AgentVersionRef;
-import cc.guyimaple.project.babata.domain.task.ExecutionState;
-import cc.guyimaple.project.babata.domain.task.ProposalContent;
-import cc.guyimaple.project.babata.domain.task.ProposalTrigger;
-import cc.guyimaple.project.babata.domain.task.StepAttempt;
-import cc.guyimaple.project.babata.domain.task.StepOutcome;
-import cc.guyimaple.project.babata.domain.task.TaskApproval;
-import cc.guyimaple.project.babata.domain.task.TaskEffect;
-import cc.guyimaple.project.babata.domain.task.TaskState;
-import cc.guyimaple.project.babata.entity.security.PermissionGrantEntity;
-import cc.guyimaple.project.babata.entity.task.TaskEntity;
-import cc.guyimaple.project.babata.entity.task.TaskRunEntity;
-import cc.guyimaple.project.babata.exception.capability.resource.ResourceFailure;
-import cc.guyimaple.project.babata.exception.domain.TaskConflict;
-import cc.guyimaple.project.babata.repository.agent.AgentVersionRepository;
-import cc.guyimaple.project.babata.repository.capability.CapabilityInvocationRepository;
-import cc.guyimaple.project.babata.repository.security.AccountRepository;
-import cc.guyimaple.project.babata.repository.security.PermissionGrantRepository;
-import cc.guyimaple.project.babata.repository.task.CheckpointRepository;
-import cc.guyimaple.project.babata.repository.task.StepAttemptRepository;
-import cc.guyimaple.project.babata.repository.task.TaskRepository;
-import cc.guyimaple.project.babata.repository.task.TaskRunRepository;
-import cc.guyimaple.project.babata.repository.task.TaskStepRepository;
-import cc.guyimaple.project.babata.runtime.agent.ChatAgentHandle;
-import cc.guyimaple.project.babata.service.agent.AgentRegistry;
-import cc.guyimaple.project.babata.service.task.StepLeaseService;
-import cc.guyimaple.project.babata.service.task.TaskProgress;
-import cc.guyimaple.project.babata.service.task.TaskProposalService;
+import cc.guyimaple.project.babata.Application;
+import cc.guyimaple.project.babata.common.domain.AgentVersionRef;
+import cc.guyimaple.project.babata.task.domain.enums.ExecutionState;
+import cc.guyimaple.project.babata.task.domain.ProposalContent;
+import cc.guyimaple.project.babata.task.domain.ProposalTrigger;
+import cc.guyimaple.project.babata.common.domain.StepAttempt;
+import cc.guyimaple.project.babata.task.domain.StepOutcome;
+import cc.guyimaple.project.babata.task.web.request.TaskApproval;
+import cc.guyimaple.project.babata.task.domain.TaskEffect;
+import cc.guyimaple.project.babata.task.domain.enums.TaskState;
+import cc.guyimaple.project.babata.security.domain.entity.PermissionGrantEntity;
+import cc.guyimaple.project.babata.task.domain.entity.TaskEntity;
+import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
+import cc.guyimaple.project.babata.capability.exception.resource.ResourceFailure;
+import cc.guyimaple.project.babata.common.exception.TaskConflict;
+import cc.guyimaple.project.babata.agent.domain.repository.AgentVersionRepository;
+import cc.guyimaple.project.babata.capability.domain.repository.CapabilityInvocationRepository;
+import cc.guyimaple.project.babata.security.domain.repository.AccountRepository;
+import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
+import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
+import cc.guyimaple.project.babata.task.domain.repository.StepAttemptRepository;
+import cc.guyimaple.project.babata.task.domain.repository.TaskRepository;
+import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
+import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
+import cc.guyimaple.project.babata.agent.runtime.ChatAgentHandle;
+import cc.guyimaple.project.babata.agent.service.AgentRegistry;
+import cc.guyimaple.project.babata.task.service.StepLeaseService;
+import cc.guyimaple.project.babata.task.service.TaskProgress;
+import cc.guyimaple.project.babata.task.service.TaskProposalService;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -68,7 +69,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 使用临时 PostgreSQL 和模拟身份端点验证账户隔离及业务接口。 */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(classes = Application.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @org.springframework.context.annotation.Import({ResourceDriverFixture.class,MappingFixture.class,ReceiptFixture.class,ArbitraryFixture.class,ConversationTestConfiguration.class})
 class SecurityIntegrationTest {
     private static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:17");
@@ -77,20 +78,20 @@ class SecurityIntegrationTest {
     private static HttpServer keys;
     private static final java.util.concurrent.atomic.AtomicInteger restartCalls = new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.concurrent.atomic.AtomicInteger toolRequests = new java.util.concurrent.atomic.AtomicInteger();
-    @Autowired cc.guyimaple.project.babata.service.task.ExecutionJournal journal;
+    @Autowired cc.guyimaple.project.babata.task.service.ExecutionJournal journal;
     private static RSAKey signingKey;
     @LocalServerPort int port;
     @Autowired AccountRepository accounts;
-    @Autowired cc.guyimaple.project.babata.repository.model.ModelRevisionRepository revisions;
+    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelRevisionRepository revisions;
     @Autowired TaskRepository tasks;
-    @Autowired cc.guyimaple.project.babata.service.task.WaitService waits;
-    @Autowired cc.guyimaple.project.babata.service.task.TaskMaintenance timers;
-    @Autowired cc.guyimaple.project.babata.repository.task.OutboxRepository outbox;
-    @Autowired cc.guyimaple.project.babata.repository.task.InboxRepository inbox;
-    @Autowired cc.guyimaple.project.babata.repository.task.TaskWaitRepository subscriptions;
+    @Autowired cc.guyimaple.project.babata.task.service.WaitService waits;
+    @Autowired cc.guyimaple.project.babata.task.service.TaskMaintenance timers;
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.OutboxRepository outbox;
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.InboxRepository inbox;
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository subscriptions;
     @Autowired StepLeaseService leases;
-    @Autowired cc.guyimaple.project.babata.runtime.task.StepWorker worker;
-    @Autowired cc.guyimaple.project.babata.repository.model.ModelConnectorRepository connectors;
+    @Autowired cc.guyimaple.project.babata.task.runtime.StepWorker worker;
+    @Autowired cc.guyimaple.project.babata.model.domain.repository.ModelConnectorRepository connectors;
     @Autowired StepAttemptRepository attempts;
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired jakarta.persistence.EntityManager entityManager;
@@ -643,7 +644,7 @@ class SecurityIntegrationTest {
                 awaitTask(alice, run, "WAITING_EVENT");
                 assertFalse(waits.resume());
                 try (var other = workerApp(false)) {
-                    var recovered = other.getBean(cc.guyimaple.project.babata.service.task.WaitService.class);
+                    var recovered = other.getBean(cc.guyimaple.project.babata.task.service.WaitService.class);
                     recovered.deliver();
                     assertTrue(recovered.resume());
                 }
@@ -726,7 +727,7 @@ class SecurityIntegrationTest {
                 """);
         var original = json.readTree(api(alice, skipped, null, 200));
         try (var other = workerApp(false)) {
-            other.getBean(cc.guyimaple.project.babata.service.task.TaskMaintenance.class).fire(now);
+            other.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class).fire(now);
         }
         assertTrue(runs.findByOwnerIdAndTaskIdAndTriggerKey(owner,
                 Long.valueOf(original.get("id").asString()), "CRON:" + due).isEmpty());
@@ -791,7 +792,7 @@ class SecurityIntegrationTest {
         api(alice, "runs/" + waiting + "/cancel", "{}", 204);
     }
 
-    @Autowired cc.guyimaple.project.babata.service.orchestration.GraphService graphs;
+    @Autowired cc.guyimaple.project.babata.orchestration.service.GraphService graphs;
 
     private String specialist(String token, String name) throws Exception {
         var id = publishTaskAgent(token, name);
@@ -857,10 +858,10 @@ class SecurityIntegrationTest {
         assertTrue(api(alice, path + "/versions/1", null, 200).contains("demo-box"));
         api(alice, "signals", "{\"correlation\":\"meeting-ready\"}", 202);
         try (var other = workerApp(false)) {
-            var subscriptions = other.getBean(cc.guyimaple.project.babata.service.task.WaitService.class);
+            var subscriptions = other.getBean(cc.guyimaple.project.babata.task.service.WaitService.class);
             for (int i = 0; i < 10; i++) subscriptions.deliver();
             assertTrue(subscriptions.resume());
-            assertTrue(other.getBean(cc.guyimaple.project.babata.service.orchestration.GraphService.class).advance());
+            assertTrue(other.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class).advance());
         }
         assertTrue(worker.poll());
         assertTrue(graphs.advance());
@@ -1002,7 +1003,7 @@ class SecurityIntegrationTest {
                 .filter(s -> s.getExecutorRef().startsWith("agent:")).allMatch(s -> s.getStatus() == ExecutionState.CANCELLED));
     }
 
-    @Autowired cc.guyimaple.project.babata.service.task.FlowGramService flowGram;
+    @Autowired cc.guyimaple.project.babata.task.service.FlowGramService flowGram;
     @Autowired org.springframework.context.ApplicationContext context;
 
     @Test
@@ -1193,7 +1194,7 @@ class SecurityIntegrationTest {
                 id = enqueue(alice, path, "demo", "stream-case-tools-restart");
                 owner = accounts.findByIssuerAndOidcSubject(ISSUER, "restart-owner").orElseThrow().getId();
                 deadline = runs.findByOwnerIdAndId(owner, id).orElseThrow().getDeadline();
-                assertTrue(first.getBean(cc.guyimaple.project.babata.runtime.task.StepWorker.class).poll());
+                assertTrue(first.getBean(cc.guyimaple.project.babata.task.runtime.StepWorker.class).poll());
                 var step = steps.findByOwnerIdAndRunIdOrderById(owner, id).getFirst();
                 assertEquals(ExecutionState.RETRY_WAIT, step.getStatus(), step.getReason());
                 assertEquals("NETWORK", step.getReason());
@@ -1362,7 +1363,7 @@ class SecurityIntegrationTest {
         var modelB = publishTaskAgent(alice, "slots-b");
         var modelC = publishTaskAgent(bob, "slots-c");
         var modelD = publishTaskAgent(bob, "slots-d");
-        var held = new java.util.ArrayList<cc.guyimaple.project.babata.domain.task.StepAttempt>();
+        var held = new java.util.ArrayList<cc.guyimaple.project.babata.common.domain.StepAttempt>();
         // 同模型第 3 个、同账户第 4 个和全局第 6 个分别等待释放配额。
         for (var model : java.util.List.of(modelA, modelA, modelA, modelB, modelB, modelC, modelC, modelD)) {
             var token = model.equals(modelC) || model.equals(modelD) ? bob : alice;
@@ -1613,18 +1614,18 @@ class SecurityIntegrationTest {
     void b2RollbackAndValidation() throws Exception {
         var owner = jwt("b2-rollback", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
         publishTaskAgent(owner, "rollback");
-        var client = context.getBean(cc.guyimaple.project.babata.service.delegation.DelegationService.class);
+        var client = context.getBean(cc.guyimaple.project.babata.delegation.service.DelegationService.class);
         try {
             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(owner), List.of()));
             var ref = client.choices().getFirst().ref();
-            var trigger = new cc.guyimaple.project.babata.dto.delegation.Schedule("CRON", "0 0 9 * * *", "Asia/Shanghai", "ready");
-            var invalid = new cc.guyimaple.project.babata.dto.delegation.Delegation(11, 12, ref, "invalid", "data",
+            var trigger = new cc.guyimaple.project.babata.delegation.domain.dto.Schedule("CRON", "0 0 9 * * *", "Asia/Shanghai", "ready");
+            var invalid = new cc.guyimaple.project.babata.delegation.domain.dto.Delegation(11, 12, ref, "invalid", "data",
                     List.of(ref), trigger, 0, null, null, null);
             assertThrows(IllegalArgumentException.class, () -> client.preview(invalid));
-            var valid = new cc.guyimaple.project.babata.dto.delegation.Delegation(11, 12, ref, "rollback", "data",
+            var valid = new cc.guyimaple.project.babata.delegation.domain.dto.Delegation(11, 12, ref, "rollback", "data",
                     List.of(ref), trigger, 5000, "ONCE", "ALLOW", null);
             var preview = client.preview(valid);
-            var decision = new cc.guyimaple.project.babata.dto.delegation.Decision(preview.revision(), preview.digest(), true);
+            var decision = new cc.guyimaple.project.babata.delegation.web.request.Decision(preview.revision(), preview.digest(), true);
             long id = Long.parseLong(preview.id());
             transactions.executeWithoutResult(tx -> {
                 assertNotNull(client.decide(id, decision).taskId());
@@ -1781,10 +1782,10 @@ class SecurityIntegrationTest {
         var json = JsonMapper.builder().build();
         var due = Instant.parse(json.readTree(api(token,path,null,200)).get("nextFireAt").asString());
         try (var app = workerApp(false)) {
-            app.getBean(cc.guyimaple.project.babata.service.task.TaskMaintenance.class).fire(due);
-            assertTrue(app.getBean(cc.guyimaple.project.babata.service.orchestration.GraphService.class).advance());
-            assertTrue(app.getBean(cc.guyimaple.project.babata.runtime.task.StepWorker.class).poll());
-            assertTrue(app.getBean(cc.guyimaple.project.babata.service.orchestration.GraphService.class).advance());
+            app.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class).fire(due);
+            assertTrue(app.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class).advance());
+            assertTrue(app.getBean(cc.guyimaple.project.babata.task.runtime.StepWorker.class).poll());
+            assertTrue(app.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class).advance());
         }
         var second = bindBabata(token);
         var report = turn(token,second,"最近摘要的结果","g4-history");
@@ -1807,7 +1808,7 @@ class SecurityIntegrationTest {
         assertTrue(changed.get("input").toString().contains("表格"));
         assertEquals(TaskState.COMPLETED,tasks.findById(Long.valueOf(id)).orElseThrow().getState());
         assertTrue(graphs.advance());
-        assertTrue(context.getBean(cc.guyimaple.project.babata.runtime.task.StepWorker.class).poll());
+        assertTrue(context.getBean(cc.guyimaple.project.babata.task.runtime.StepWorker.class).poll());
         assertTrue(graphs.advance());
     }
 
@@ -1819,7 +1820,7 @@ class SecurityIntegrationTest {
         var chat = bindBabata(token);
         var id = confirmTurn(token,chat,"漏掉补一次");
         var task = tasks.findById(Long.valueOf(id)).orElseThrow();
-        var triggers = context.getBean(cc.guyimaple.project.babata.repository.task.TaskTriggerRepository.class);
+        var triggers = context.getBean(cc.guyimaple.project.babata.task.domain.repository.TaskTriggerRepository.class);
         assertEquals(id,confirmTurn(token,chat,"暂停"));
         var timer = triggers.findByOwnerIdAndTaskIdAndType(task.getOwnerId(),task.getId(),"CRON").orElseThrow();
         timer.setNextFireAt(Instant.now().minusSeconds(259200));
@@ -1889,7 +1890,7 @@ class SecurityIntegrationTest {
             assertThrows(TaskConflict.class,() -> service.purge(id,"alpha","same"));
             assertThrows(TaskConflict.class,() -> service.settle(id,effect,"receipt","changed","old"));
             // 只将测试回执的保留时间移至过去，验证清理不解除去重。
-            var progress = context.getBean(cc.guyimaple.project.babata.repository.task.TaskProgressRepository.class);
+            var progress = context.getBean(cc.guyimaple.project.babata.task.domain.repository.TaskProgressRepository.class);
             var row = progress.findByOwnerIdAndTaskIdAndBusinessKey(owner,id,"ns:alpha:effect:same").orElseThrow();
             row.getData().put("retainUntil",Instant.EPOCH.toString());
             progress.saveAndFlush(row);
@@ -1960,9 +1961,9 @@ class SecurityIntegrationTest {
         // 每轮重新启动完整应用，从数据库领取定时器，不保持浏览器或会话连接。
         for (int round = 0; round < 2; round++) {
             try (var app = workerApp(false)) {
-                var timer = app.getBean(cc.guyimaple.project.babata.service.task.TaskMaintenance.class);
-                var graph = app.getBean(cc.guyimaple.project.babata.service.orchestration.GraphService.class);
-                var executor = app.getBean(cc.guyimaple.project.babata.runtime.task.StepWorker.class);
+                var timer = app.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class);
+                var graph = app.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class);
+                var executor = app.getBean(cc.guyimaple.project.babata.task.runtime.StepWorker.class);
                 timer.fire(due);
                 timer.fire(due);
                 for (int i = 0; i < 2; i++) {
@@ -2045,15 +2046,15 @@ class SecurityIntegrationTest {
         api(other, draft, null, 404);
         var confirm = decision(owner, draft, true);
         // 人为回滚整个提交事务，覆盖任务、触发器、步骤和回执的共同边界。
-        var client = context.getBean(cc.guyimaple.project.babata.service.delegation.DelegationService.class);
+        var client = context.getBean(cc.guyimaple.project.babata.delegation.service.DelegationService.class);
         try {
             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(owner), List.of()));
             var target = client.card(Long.parseLong(draft.substring(draft.lastIndexOf('/') + 1)));
             var data = proposals.get(Long.parseLong(target.id()));
-            var changed = cc.guyimaple.project.babata.dto.delegation.Delegation.once(Long.parseLong(data.conversationId()),
+            var changed = cc.guyimaple.project.babata.delegation.domain.dto.Delegation.once(Long.parseLong(data.conversationId()),
                     Long.parseLong(data.messageId()), target.executorRef(), "修改后的目标", target.input());
             assertThrows(TaskConflict.class, () -> client.preview(changed));
-            var submit = json.readValue(confirm, cc.guyimaple.project.babata.dto.delegation.Decision.class);
+            var submit = json.readValue(confirm, cc.guyimaple.project.babata.delegation.web.request.Decision.class);
             transactions.executeWithoutResult(tx -> {
                 assertNotNull(client.decide(Long.parseLong(target.id()), submit).runId());
                 tx.setRollbackOnly();
@@ -2301,7 +2302,7 @@ class SecurityIntegrationTest {
         assertTrue(devices.poll("home", ids.getLast()).isEmpty());
     }
 
-    @Autowired cc.guyimaple.project.babata.service.device.DeviceService devices;
+    @Autowired cc.guyimaple.project.babata.device.service.DeviceService devices;
 
     private String deviceFrame(String id, String session, String type, java.util.Map<String,Object> payload) {
         return JsonMapper.builder().build().writeValueAsString(java.util.Map.of("deviceId", id, "type", type,
@@ -2484,7 +2485,7 @@ class SecurityIntegrationTest {
         }
     }
 
-    @Autowired cc.guyimaple.project.babata.repository.device.PairTicketRepository pairTickets;
+    @Autowired cc.guyimaple.project.babata.device.domain.repository.PairTicketRepository pairTickets;
 
     @Test
     void pairTicketIsSingleUseAndExpires() throws Exception {
@@ -2497,7 +2498,7 @@ class SecurityIntegrationTest {
             try {
                 devices.link(secret,"test");
                 return true;
-            } catch (cc.guyimaple.project.babata.exception.domain.TaskConflict used) {
+            } catch (cc.guyimaple.project.babata.common.exception.TaskConflict used) {
                 return false;
             }
         };
@@ -2511,7 +2512,7 @@ class SecurityIntegrationTest {
         var hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                 .digest(expired.getBytes(StandardCharsets.US_ASCII)));
         transactions.executeWithoutResult(status -> pairTickets.findLockedByDigest(hash).orElseThrow().setExpiresAt(Instant.EPOCH));
-        assertThrows(cc.guyimaple.project.babata.exception.domain.TaskConflict.class,()->devices.link(expired,"test"));
+        assertThrows(cc.guyimaple.project.babata.common.exception.TaskConflict.class,()->devices.link(expired,"test"));
     }
 
     private static String baseUrl() {
@@ -3081,7 +3082,7 @@ class SecurityIntegrationTest {
         assertEquals(2,invocations.findByOwnerId(runs.findById(run).orElseThrow().getOwnerId()).size());
     }
 
-    @Autowired cc.guyimaple.project.babata.service.task.RenderService renders;
+    @Autowired cc.guyimaple.project.babata.task.service.RenderService renders;
     private static java.nio.file.Path renderRoot;
 
     @Test
@@ -3298,7 +3299,7 @@ class SecurityIntegrationTest {
             assertEquals(receipt, api(owner, proposal + "/decision", body, 200));
             assertEquals(1, JsonMapper.builder().build().readTree(api(owner, "tasks", null, 200)).size());
             api(owner, "tasks/" + task, null, 200);
-            var recovered = restored.getBean(cc.guyimaple.project.babata.runtime.task.StepWorker.class);
+            var recovered = restored.getBean(cc.guyimaple.project.babata.task.runtime.StepWorker.class);
             assertTrue(recovered.poll());
             assertTrue(api(owner, run, null, 200).contains("SUCCEEDED"));
         } finally {
@@ -3610,7 +3611,7 @@ class SecurityIntegrationTest {
         }
     }
 
-    @Autowired cc.guyimaple.project.babata.repository.task.ArchiveEntryRepository archiveEntries;
+    @Autowired cc.guyimaple.project.babata.task.domain.repository.ArchiveEntryRepository archiveEntries;
 
     /** 在真实接口验证历史证据按账户可见，旧审批无法激活或发起新运行。 */
     @Test
@@ -3627,7 +3628,7 @@ class SecurityIntegrationTest {
         task.setExecutorRef("archive");
         task.setPolicySnapshot(Map.of("retired", true, "source", "legacy033"));
         var id = tasks.saveAndFlush(task).getId();
-        var row = new cc.guyimaple.project.babata.entity.task.ArchiveEntryEntity();
+        var row = new cc.guyimaple.project.babata.task.domain.entity.ArchiveEntryEntity();
         row.setCreateAt(Instant.now());
         row.setOwnerId(account);
         row.setTaskId(id);
@@ -3945,7 +3946,7 @@ class SecurityIntegrationTest {
     }
 
     private static ResourceServers servers;
-    @Autowired cc.guyimaple.project.babata.service.capability.resource.ResourceExecution resourceExecution;
+    @Autowired cc.guyimaple.project.babata.capability.service.resource.ResourceExecution resourceExecution;
 
     private String directAccess(String path) {
         var transport = path.equals("/mcp") ? ",\"transport\":\"streamable-http\"" : "";
@@ -4171,7 +4172,7 @@ class SecurityIntegrationTest {
         try {
             long owner = directOwner("m3-tools", token);
             var tools = new java.util.ArrayList<org.springframework.ai.tool.ToolCallback>();
-            context.publishEvent(new cc.guyimaple.project.babata.config.agent.InteractiveTools(owner, () -> true, tools));
+            context.publishEvent(new cc.guyimaple.project.babata.agent.config.InteractiveTools(owner, () -> true, tools));
             var search = tools.stream().filter(t -> "capability_search".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
             var invoke = tools.stream().filter(t -> "capability_invoke".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
             var found = gatewayJson.readTree(search.call("{\"query\":\"test.air\"}"));
@@ -4295,7 +4296,7 @@ class SecurityIntegrationTest {
         try {
             long owner = directOwner("m3-remote", token);
             var tools = new java.util.ArrayList<org.springframework.ai.tool.ToolCallback>();
-            context.publishEvent(new cc.guyimaple.project.babata.config.agent.InteractiveTools(owner, () -> true, tools));
+            context.publishEvent(new cc.guyimaple.project.babata.agent.config.InteractiveTools(owner, () -> true, tools));
             var search = tools.stream().filter(t -> "capability_search".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
             var invoke = tools.stream().filter(t -> "capability_invoke".equals(t.getToolDefinition().name())).findFirst().orElseThrow();
             var candidate = gatewayJson.readTree(search.call("{}")).get(0);
