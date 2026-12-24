@@ -1581,7 +1581,7 @@ class SecurityIntegrationTest {
             var tool = json.readTree(api(owner,"capabilities/search?q=current.time",null,200)).get(0);
             assertEquals(1,json.readTree(api(owner,"capabilities/search?q=current.time",null,200)).size());
             assertEquals("[]",api(owner,"capabilities/search?q="+ArbitraryFixture.CODE,null,200));
-            publishCapability(owner,tool,0,1);
+            assertEquals("DEFAULT",tool.get("publication").asString());
             String capabilityDraft;
             String draft;
             try (var conversationApp = standalone(cc.guyimaple.project.babata.bootstrap.conversation.ConversationApplication.class, taskPort)) {
@@ -3437,6 +3437,41 @@ class SecurityIntegrationTest {
     }
 
     @Test
+    void defaultToolsRecurring() throws Exception {
+        var owner = jwt("default-tools",ISSUER,AUD,Instant.now().plusSeconds(600),signingKey);
+        var other = jwt("default-other",ISSUER,AUD,Instant.now().plusSeconds(600),signingKey);
+        publishTaskAgent(owner,"主助手");
+        var chat = bindBabata(owner);
+        var schedule = Map.of("type","CRON","cron","0 0 17 * * *","timezone","Asia/Shanghai");
+        for (var ref : List.of("web.search@1","current.time@1")) {
+            var target = gatewayJson.readTree(api(owner,"capabilities/search?q="+ref,null,200)).get(0);
+            assertEquals("DEFAULT",target.get("publication").asString());
+            var input = ref.equals("web.search@1") ? Map.of("query","今日热点新闻") : Map.of("timezone","UTC");
+            var action = "执行已选流程 "+gatewayJson.writeValueAsString(Map.of("action","propose","ref",ref,
+                    "objective","每天下午五点执行","input",input,"trigger",schedule));
+            var path = "tasks/"+confirmTurn(owner,chat,action);
+            var detail = gatewayJson.readTree(api(owner,path,null,200));
+            assertEquals(ref,detail.get("executor").asString());
+            assertEquals("0 0 17 * * *",detail.at("/policy/cron").asString());
+            assertEquals("Asia/Shanghai",detail.at("/policy/timezone").asString());
+            api(other,path,null,404);
+            // 搜索只验证真实提案和排程，不访问公网。用同一默认目录中的时间工具连续触发两次。
+            if (ref.equals("current.time@1")) {
+                for (int i=1;i<=2;i++) {
+                    timers.fire(Instant.parse(detail.get("nextFireAt").asString()));
+                    assertTrue(worker.poll());
+                    var runs = gatewayJson.readTree(api(owner,path+"/runs",null,200));
+                    assertEquals(i,runs.size());
+                    assertTrue(runs.valueStream().allMatch(r -> "SUCCEEDED".equals(r.get("state").asString())));
+                    detail = gatewayJson.readTree(api(owner,path,null,200));
+                }
+            }
+            assertEquals(204,revisionRequest(owner,path+"/pause","{}",detail.get("version").asLong()).statusCode());
+        }
+        assertEquals("[]",api(owner,PUBLICATIONS,null,200));
+    }
+
+    @Test
     void g1GatewayContract() throws Exception {
         int baseline = fixture.deliveries.get();
         var owner = jwt("g1-owner",ISSUER,AUD,Instant.now().plusSeconds(300),signingKey);
@@ -3450,15 +3485,18 @@ class SecurityIntegrationTest {
         assertEquals("current.time@1",sync.get("ref").asString());
         assertTrue(async.get("ref").asString().endsWith(":current.time@2"));
         var request = gatewayRequest(sync,Map.of("timezone","UTC"));
-        api(owner,CALLS,request,409,"sync");
-        publishCapability(owner,sync,0,1);
+        assertEquals("DEFAULT",sync.get("publication").asString());
+        assertEquals("UNPUBLISHED",async.get("publication").asString());
+        api(other,CALLS,request,409,"wrong-owner");
+        api(owner,CALLS,gatewayRequest(async,Map.of()),409,"unpublished");
         api(owner,CALLS,gatewayRequest(sync,Map.of("x",1)),400,"sync");
         api(owner,CALLS,request.replace("@1","@9"),409,"sync");
         var pending = api(owner,CALLS,request,200,"sync");
         var result = gatewayJson.readTree(approveCapability(owner,pending,200));
         assertEquals("UTC",result.at("/output/timezone").asString());
         assertEquals(result,gatewayJson.readTree(api(owner,CALLS,request,200,"sync")));
-        api(owner,CALLS,request,409,"exhausted");
+        assertTrue(approveCapability(owner,api(owner,CALLS,request,200,"again"),200).contains("SUCCEEDED"));
+        assertEquals("[]",api(owner,PUBLICATIONS,null,200));
         api(owner,CALLS,request.replace("UTC","GMT"),409,"sync");
         api(other,CALLS+"/"+result.get("id").asString(),null,404);
         assertEquals("[]",api(other,PUBLICATIONS,null,200));

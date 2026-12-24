@@ -114,6 +114,8 @@ public class CapabilitySearchImpl implements CapabilitySearch {
         var refs = new HashSet<String>();
         return results.stream().map(c -> {
             if (!refs.add(c.ref())) throw new IllegalStateException("Duplicate capability reference");
+            // 默认工具沿用 Agent 的内置能力，不受历史发布额度影响。
+            if ("TOOL".equals(c.kind()) && BuiltinTool.isDefault(c.ref())) return c.published("DEFAULT");
             var row = published.get(c.ref());
             if (row == null) return c;
             return c.published(!row.isEnabled() ? "DISABLED" : !row.getBinding().equals(c.binding()) ? "STALE"

@@ -443,6 +443,13 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         for (var node : calls) {
             var c = visible.get(node.get("ref"));
             var grant = grants.get(node.get("ref"));
+            // 默认工具仍固定账户、版本和输入契约，调用上限由计划预算控制。
+            if (c!=null && "DEFAULT".equals(c.publication()) && "AVAILABLE".equals(c.status())) {
+                node.put("contract",JSON.convertValue(c,Map.class));
+                node.put("publication",Long.toString(grant==null ? 0 : grant.getRevision()));
+                node.put("quota",limit(policy,"maxCalls",64,64));
+                continue;
+            }
             if (c==null || !Set.of("PROVIDER","TOOL","DEVICE").contains(c.kind())
                     || !"AVAILABLE".equals(c.status()) || !"PUBLISHED".equals(c.publication())
                     || grant==null || !grant.isEnabled() || !grant.getBinding().equals(c.binding())

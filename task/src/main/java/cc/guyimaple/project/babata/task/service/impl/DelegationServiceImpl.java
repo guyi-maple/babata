@@ -329,6 +329,8 @@ public class DelegationServiceImpl implements TaskClient {
             default -> "立即启动";
         };
         if (content.constraints().containsKey("requirements")) label += " · 要求 " + content.constraints().get("requirements");
+        if (capability && cc.guyimaple.project.babata.capability.BuiltinTool.isDefault(content.executorRef()))
+            return label + " · 默认工具 · 重入 " + content.constraints().get("reentry");
         if (capability) return label + " · 每次消耗 1 次发布额度 · 重入 " + content.constraints().get("reentry");
         return label + " · 重入 " + content.constraints().get("reentry") + " · 每轮 "
                 + content.constraints().get("budget") + " Token";

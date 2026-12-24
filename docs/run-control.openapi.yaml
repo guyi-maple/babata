@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Babata 运行控制
-  version: 1.12.0
+  version: 1.13.0
 servers:
   - url: /api/v1
 security:
@@ -237,7 +237,7 @@ paths:
               schema: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/Candidate'}}
   /capabilities/publications:
     get:
-      summary: 查看本人的发布与剩余额度
+      summary: 查看本人的显式发布与剩余额度，不含默认工具
       responses:
         '200':
           description: 当前发布列表
@@ -257,6 +257,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Publication'}
+        '400': {description: 默认工具不接受发布操作，或参数不合法}
         '409': {description: 修订冲突或目标不可用}
   /capabilities/calls:
     post:
@@ -1092,7 +1093,10 @@ components:
         inputSchema: {type: object}
         outputSchema: {type: object}
         status: {type: string}
-        publication: {type: string, enum: [UNPUBLISHED, PUBLISHED, DISABLED, STALE, EXHAUSTED]}
+        publication:
+          type: string
+          enum: [DEFAULT, UNPUBLISHED, PUBLISHED, DISABLED, STALE, EXHAUSTED]
+          description: DEFAULT 仅用于服务端内置只读工具，免发布和发布额度，保留账户绑定、任务确认和计划预算。
         policy:
           type: object
           properties:

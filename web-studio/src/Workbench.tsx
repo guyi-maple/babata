@@ -33,6 +33,15 @@ type Call = {
   externalId?: string
   runId?: string
 }
+function callable(target: Candidate) {
+  return target.status === 'AVAILABLE' && target.kind !== 'MODEL' &&
+    (target.publication === 'PUBLISHED' || (target.kind === 'TOOL' && target.publication === 'DEFAULT'))
+}
+
+function availability(target: Candidate) {
+  return target.publication === 'DEFAULT' ? '默认可用 · 无需发布' : target.publication
+}
+
 function Risk({ target }: { target: Candidate }) {
   return (
     <Alert
@@ -42,7 +51,7 @@ function Risk({ target }: { target: Candidate }) {
         <div className="delivery">
           目标 {target.ref} · {target.deviceName} {target.policy.resource}
           <br />
-          权限 {target.policy.permissions.join('、') || '未列出'} · {target.status} · {target.publication}
+          权限 {target.policy.permissions.join('、') || '未列出'} · {target.status} · {availability(target)}
         </div>
       }
     />
@@ -122,7 +131,7 @@ function Prepare({ target, go }: { target: Candidate; go: Go }) {
         <summary>输入与输出 Schema</summary>
         <Delivery value={[target.inputSchema, target.outputSchema]} />
       </details>
-      {target.status === 'AVAILABLE' && target.publication === 'PUBLISHED' && target.kind !== 'MODEL' ? (
+      {callable(target) ? (
         <Button type="primary" loading={!!busy} onClick={prepare}>
           生成调用预览
         </Button>
@@ -206,8 +215,7 @@ export function CallView({ id, go }: { id: string; go: Go }) {
                 disabled={
                   !target ||
                   catalog.isError ||
-                  target.publication !== 'PUBLISHED' ||
-                  target.status !== 'AVAILABLE' ||
+                  !callable(target) ||
                   !!busy
                 }
                 onClick={() => decide(true)}
@@ -338,7 +346,7 @@ export function Workbench({ go, config }: { go: Go; config: boolean }) {
         </>
       ) : (
         <>
-          <Header title="按能力执行" sub="选择账户已发布的版本。预览后核对目标、参数和风险，再决定是否调用。" />
+          <Header title="按能力执行" sub="选择默认工具或本账户已发布的版本。预览后核对目标、参数和风险，再决定是否调用。" />
           <div className="row">
             <Input
               aria-label="调用编号"
@@ -377,7 +385,7 @@ export function Workbench({ go, config }: { go: Go; config: boolean }) {
                     {c.name}
                     <small>{c.ref}</small>
                   </span>
-                  {c.publication}
+                  {availability(c)}
                 </button>
                 {selected === c.ref && <Prepare key={c.binding} target={c} go={go} />}
               </section>

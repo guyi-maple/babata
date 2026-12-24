@@ -45,7 +45,8 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
 
     /** 已撤下的来源仍能查询和关闭历史授权。 */
     public List<Map<String,Object>> publications() {
-        return publications.findByOwnerId(owners.currentId()).stream().map(this::publication).toList();
+        return publications.findByOwnerId(owners.currentId()).stream()
+                .filter(row -> !BuiltinTool.isDefault(row.getRef())).map(this::publication).toList();
     }
 
     private Map<String,Object> publication(GatewayPublicationEntity row) {
@@ -59,6 +60,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         long owner = owners.currentId();
         var ref = field(body,"ref");
         var binding = field(body,"binding");
+        if (BuiltinTool.isDefault(ref)) throw new IllegalArgumentException();
         if (!body.path("enabled").isBoolean() || !body.path("revision").isIntegralNumber()
                 || !body.get("revision").canConvertToLong()) throw new IllegalArgumentException();
         accounts.findLockedById(owner).orElseThrow();
@@ -104,6 +106,21 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 && binding.equals(p.getBinding()) && p.getRemaining()>0).orElseThrow(TaskConflict::new);
     }
 
+    private long revision(long owner, String ref, String binding, boolean preparing) {
+        if (!BuiltinTool.isDefault(ref)) return grant(owner,ref,binding).getRevision();
+        // 内置工具保留旧任务固定的修订号，预检只读，默认修订从零开始。
+        var existing = publications.findByOwnerIdAndRef(owner,ref);
+        if (existing.isPresent()) return existing.get().getRevision();
+        if (!preparing) return 0;
+        // 调用记录有账户和引用的组合外键，首次准备调用时在账户锁下建立关联，不发放额度。
+        var builtin = new GatewayPublicationEntity();
+        builtin.setOwnerId(owner);
+        builtin.setRef(ref);
+        builtin.setBinding(binding);
+        builtin.setEnabled(true);
+        return publications.saveAndFlush(builtin).getRevision();
+    }
+
     /** 校验当前实例和真实输入。已发布图沿用原有节点授权。 */
     @Transactional
     public long preflight(String ref, String binding, JsonNode input) {
@@ -111,7 +128,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         validate(candidate,input,"INPUT");
         if (Set.of("TEAM","WORKFLOW").contains(candidate.kind())) return 0;
         if (!Set.of("TOOL","PROVIDER","DEVICE").contains(candidate.kind())) throw new TaskConflict();
-        return grant(owners.currentId(),ref,binding).getRevision();
+        return revision(owners.currentId(),ref,binding,false);
     }
 
     /** 只从持久化运行读取授权和输入。重领、重启或轮询不能换键重发。 */
@@ -174,14 +191,14 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                     || !input.equals(JSON.readTree(old.getPayload()))) throw new TaskConflict();
             return view(old);
         }
-        var publication = grant(owner,ref,binding);
+        long revision = revision(owner,ref,binding,true);
         validate(target(ref,binding),input,"INPUT");
         var row = new GatewayCallEntity();
         row.setOwnerId(owner);
         row.setOperationKey(key);
         row.setRef(ref);
         row.setBinding(binding);
-        row.setRevision(publication.getRevision());
+        row.setRevision(revision);
         row.setPayload(input.toString());
         row.setDeadline(clock.instant().plusSeconds(600));
         row.setDigest(CapabilityBinding.digest(owner,key,ref,binding,row.getRevision(),input,row.getDeadline()));
@@ -211,12 +228,15 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 row.setStatus(row.getDecidedAt().isBefore(row.getDeadline()) ? "REJECTED" : "EXPIRED");
                 return null;
             }
-            var grant = grant(owner,row.getRef(),row.getBinding());
-            if (grant.getRevision()!=row.getRevision()) throw new TaskConflict();
             var c = target(row.getRef(),row.getBinding());
             var input = JSON.readTree(row.getPayload());
             validate(c,input,"INPUT");
-            grant.setRemaining(grant.getRemaining()-1);
+            // 只有显式发布的能力扣减额度，默认工具仍须通过上面的账户、指纹和输入校验。
+            if (!"DEFAULT".equals(c.publication())) {
+                var grant = grant(owner,row.getRef(),row.getBinding());
+                if (grant.getRevision()!=row.getRevision()) throw new TaskConflict();
+                grant.setRemaining(grant.getRemaining()-1);
+            }
             row.setDeadline(clock.instant().plusSeconds(c.policy().timeoutSeconds()));
             // 本地持久任务的回执与预算同事务落库。
             switch (c.kind()) {
@@ -324,7 +344,8 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         CapabilityCandidate candidate;
         try {
             candidate = target(row.getRef(),row.getBinding());
-            if (!active(row) || start && !clock.instant().isBefore(row.getDeadline())) throw new TaskConflict();
+            if (start && !clock.instant().isBefore(row.getDeadline())) throw new TaskConflict();
+            if (!"DEFAULT".equals(candidate.publication()) && !active(row)) throw new TaskConflict();
         } catch (NoSuchElementException | TaskConflict unavailable) {
             if (!start) return view(row);
             return store(row,new ProviderReceipt("UNAVAILABLE",null,null));

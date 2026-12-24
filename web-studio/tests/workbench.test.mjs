@@ -43,7 +43,8 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     ref,
     name: '格式' + ref,
     binding: 'binding' + ref,
-    publication: 'PUBLISHED',
+    kind: i ? 'PROVIDER' : 'TOOL',
+    publication: i ? 'PUBLISHED' : 'DEFAULT',
     status: 'AVAILABLE',
     policy: { risk: 'HIGH', resource: 'target-' + ref, effect: 'SIDE_EFFECT', permissions: ['write'] },
     inputSchema: {
@@ -209,6 +210,10 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     else {
       await page.getByLabel('count', { exact: true }).fill('7')
       await page.getByLabel('enabled', { exact: true }).selectOption('false')
+    }
+    if (ref === 'a') {
+      await expect(page.getByText(/默认可用 · 无需发布/).first()).toBeVisible()
+      await expect(button('发布能力 · 1 次额度')).toHaveCount(0)
     }
     await button('生成调用预览').click()
     await expect(page.getByText(/风险 HIGH/)).toBeVisible()
