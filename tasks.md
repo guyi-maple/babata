@@ -54,6 +54,8 @@ V1–V7 仅用于核验相应接入能力。G8 可选其他已获授权的能力
 
 ## 开发任务
 
+数据库以 [001-baseline](README.md#数据库初始化) 为起点。后续升级演练从该基线创建测试数据，不再依赖开发期旧迁移。
+
 每项完成后勾选并附可复现验证入口。阶段验收须同时核对成功和失败路径。涉及接口、迁移或部署时同步更新契约、使用说明和回退方法。真实调用、模拟、未执行及失败分别记录，不用模型自述代替执行证据。阶段按前后顺序验收，存量保护必须早于原入口下线。
 
 <a id="g0"></a>
@@ -96,7 +98,7 @@ V1–V7 仅用于核验相应接入能力。G8 可选其他已获授权的能力
 
 **验收记录**　[切换清单和回退](docs/g2-cutover.md) · [调用说明](README.md#从对话创建能力任务) · [运行控制契约](docs/run-control.openapi.yaml)
 
-- G2-01　`TaskMigrationTest` 在临时 PostgreSQL 17 上从旧版本升级并重复应用迁移，核对历史证据、审批状态、停用触发器及无关任务。未切换生产数据库。
+- G2-01　旧来源切换验证见 [G2 历史记录](docs/g2-cutover.md)。重建基线后，`TaskMigrationTest` 验证 PostgreSQL 17 空库建表、重复应用、调度锁与关键实体映射。
 - G2-02、G2-03　`SecurityIntegrationTest` 中的 `g2ArbitraryCapability`、`g2AsyncReceiptReusesOperation` 和 `babataIndependentServicesUseAuthenticatedSdk` 使用测试模型与随机命名提供方或内置工具，覆盖三种触发、缺项澄清、配置提示、重复确认、重复事件、异步查账、撤权和独立部署。实际配置发布权限仍按 G5 推进。
 - G2-04　执行 `mvn clean verify` 运行架构与生产边界检查，再用 `python3 scripts/check-core-package.py` 扫描产物。在 web-studio 运行 `node --experimental-strip-types --test tests/*.test.ts tests/recruitment.test.mjs` 验证隔离样本。
 

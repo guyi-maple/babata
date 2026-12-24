@@ -23,14 +23,9 @@ def check(jar, label):
                 if any(Path(path).name.startswith(m + '-') for m in modules):
                     check(BytesIO(archive.read(path)), label + '!' + path)
                 continue
-            resource = path.removeprefix('BOOT-INF/classes/')
-            if resource in {'db/changelog/db.changelog-master.yaml',
-                            'db/changelog/changes/017-devices.sql', 'db/changelog/changes/018-meetings.sql',
-                            'db/changelog/changes/030-recruitment.sql', 'db/changelog/changes/033-retired-sources.sql'}:
-                continue
             if any(name in path.lower() for name in blocked):
                 raise SystemExit(f'发现禁止打包的内容 {label}!{path}')
-            if path.endswith(('.class', '.json', '.yaml', '.properties', '.txt', '.md', '.xml')):
+            if path.endswith(('.class', '.json', '.yaml', '.properties', '.txt', '.md', '.xml', '.sql')):
                 data = archive.read(path)
                 if any(name.encode() in data for name in markers):
                     raise SystemExit(f'发现专用逻辑或测试数据 {label}!{path}')

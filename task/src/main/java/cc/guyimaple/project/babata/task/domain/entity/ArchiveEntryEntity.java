@@ -10,7 +10,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import java.util.Map;
 
-/** 从只读视图读取下线来源的历史证据，不具备执行能力。 */
+/** 按账户只读映射任务历史证据，归档不授予执行能力。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity

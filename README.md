@@ -29,7 +29,15 @@ java -jar task/target/task-1.0-SNAPSHOT-exec.jar --spring.config.location=file:.
 java -jar conversation/target/conversation-1.0-SNAPSHOT-exec.jar --spring.config.location=file:./application/src/main/resources/application.yml --server.port=8082
 ```
 
-独立进程仍共享 PostgreSQL 中的账户、模型和智能体数据，以及同一套 Liquibase 迁移。两个进程需使用一致的 OIDC 设置和模型密钥。交互运行和短期幂等缓存保存在进程内，多实例部署时需将同一交互运行的取消、重试请求路由到原实例。
+独立进程仍共享 PostgreSQL 中的账户、模型和智能体数据，以及同一套 Liquibase 基线。两个进程需使用一致的 OIDC 设置和模型密钥。交互运行和短期幂等缓存保存在进程内，多实例部署时需将同一交互运行的取消、重试请求路由到原实例。
+
+## 数据库初始化
+
+以 PostgreSQL 17 空库启动任一后端服务，Liquibase 通过 [主清单](common/src/main/resources/db/changelog/db.changelog-master.yaml) 一次执行 [001-baseline.sql](common/src/main/resources/db/changelog/changes/001-baseline.sql)。它创建 40 张应用表和对应的约束、索引、函数与触发器，只插入调度互斥行 `scheduler_gate.id = 1`。另有两张 Liquibase 管理表。重复启动保留已有数据。
+
+本次开发期重建以 `001-baseline` 为新起点，原 001–033 的库不能直接升级。请为新部署使用空库，勿只清除 Liquibase 历史。若需要保留旧数据，请将旧库和对应旧版本隔离，单独规划导入。切换前可用独立数据库验证，回退时恢复匹配版本的服务和数据库。初始化脚本不含清库操作。
+
+运行 `mvn clean verify` 验证空库建表、重复启动、实体映射及调度行为，再运行 `python3 scripts/check-core-package.py` 检查构建产物。后续变更从新基线追加，避免改动已使用的变更集。
 
 ## 本地基础设施
 
@@ -319,7 +327,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 |标准 UUID|由现有 AgentRuntime 取消活跃的调试或会话运行|
 |无前导零的正 Long 十进制字符串|按账户和主键读取 task_run。排队、等待和退避中的运行直接取消，执行中标记 CANCEL_REQUESTED，重复请求保留当前状态|
 
-204 表示请求已处理，不能据此推断外部操作已撤回。Liquibase 009 至 011 创建任务、执行记录、框架检查点和预算表。运行 `mvn -pl application -am verify`，集成测试会使用临时 PostgreSQL 验证空库、旧库升级、并发触发、跨实例重放、快照保护与账户隔离。
+204 表示请求已处理，不能据此推断外部操作已撤回。初始化基线创建任务、执行记录、框架检查点和预算表。运行 `mvn -pl application -am verify`，集成测试会使用临时 PostgreSQL 验证空库、重复初始化、并发触发、跨实例重放、快照保护与账户隔离。
 
 ## 设备与 Agent 工具
 
@@ -339,7 +347,7 @@ go run . -server http://127.0.0.1:8080 -headless
 
 ## 模型和工具 API
 
-[模型连接器](docs/Degsion.md#24-连接器)目前支持 OpenAI 兼容协议。Liquibase 023 按原模型 ID 创建实例及初始修订，保留草稿和已发布 Agent 的引用。原提供商表归档为 `legacy_model_provider`。升级时同步更新前后端，旧的提供商和模型配置接口已移除。仅有历史密钥别名的实例需补录 API Key 并重新发布 Agent。
+[模型连接器](docs/Degsion.md#24-连接器)目前支持 OpenAI 兼容协议。模型实例和修订分别存储在 `model_connector` 和 `model_connector_revision`，发布 Agent 时绑定具体修订。
 
 以下接口均以 `/api/v1` 开头，使用当前账户的 Bearer 访问令牌。首次启动由 Liquibase 在空库中建表。实体主键由 Yitter 生成，数据库使用 BIGINT，接口用十进制字符串传递 ID，以免浏览器丢失精度。调试和会话的 runId 保留 UUID，持久任务的 runId 使用十进制字符串。
 

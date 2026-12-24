@@ -25,14 +25,6 @@ class CoreBoundaryTest {
                 try (var files = Files.walk(root)) {
                     for (var file : files.filter(Files::isRegularFile).toList()) {
                         var relative = root.relativize(file).toString().replace('\\','/');
-                        // 保留旧库的增量迁移，禁止用新增资源目录绕过守卫。
-                        var resource = relative.startsWith("resources/") ? relative.substring(10) : relative;
-                        if (module.getFileName().toString().equals("common") && List.of(
-                                "db/changelog/db.changelog-master.yaml",
-                                "db/changelog/changes/017-devices.sql",
-                                "db/changelog/changes/018-meetings.sql",
-                                "db/changelog/changes/030-recruitment.sql",
-                                "db/changelog/changes/033-retired-sources.sql").contains(resource)) continue;
                         inspect(file,!relative.endsWith(".class") && !relative.endsWith(".png"));
                     }
                 }
