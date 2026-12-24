@@ -321,14 +321,21 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
         }
     }
 
+    private static boolean retryable(TaskRunEntity run, Map<?, ?> policy) {
+        // 仅单个 Agent 的只读运行可重试，未知或已下线的执行类型不能回退到普通任务。
+        return run.getState() == ExecutionState.FAILED && run.getGraphReady() == null
+                && "agent".equals(run.getVersionSnapshot().getOrDefault("kind", "agent"))
+                && !policy.containsKey("gatewayCall") && !policy.containsKey("publication")
+                && !policy.containsKey("acpDevice") && !policy.containsKey("target");
+    }
+
     /** 仅允许重试未执行写操作的失败任务，同一失败记录只生成一个后继。 */
     @Override
     public long retry(long runId) {
         var owner = owners.currentId();
         var old = runs.findByOwnerIdAndId(owner, runId).orElseThrow();
         var task = tasks.findLockedByOwnerIdAndId(owner, old.getTaskId()).orElseThrow();
-        if (task.getPolicySnapshot().containsKey("gatewayCall") || task.getPolicySnapshot().containsKey("publication") || "flowgram".equals(old.getVersionSnapshot().get("kind")) || task.getPolicySnapshot().containsKey("acpDevice") || old.getGraphReady() != null || old.getState() != ExecutionState.FAILED || task.getPolicySnapshot().containsKey("target"))
-            throw new TaskConflict();
+        if (!retryable(old, task.getPolicySnapshot())) throw new TaskConflict();
         var original = steps.findByOwnerIdAndRunIdAndPlanVersionAndLogicalStepId(
                 owner, runId, old.getPlanVersion(), "main").orElseThrow();
         return launch(task, "RETRY:" + runId, (String) original.getInput().get("text"), clock.instant(), false);
@@ -448,14 +455,13 @@ public class ManualTaskServiceImpl implements ManualTaskService, TaskMaintenance
                     .map(TaskStepEntity::getOutput).map(output -> (String) output.get("text")).orElse(null);
         }
         var snapshot = run.getVersionSnapshot();
-        boolean write = snapshot.get("policy") instanceof Map<?, ?> policy && policy.containsKey("target");
+        var policy = (Map<?, ?>) snapshot.getOrDefault("policy", Map.of());
         return new RunStatus(run.getId().toString(), run.getTaskId().toString(), run.getState(), text,
                 run.getTokenBudget(), run.getReservedTokens(), run.getUsedTokens(), run.getDeadline(),
                 run.getPlanVersion(), (String) snapshot.getOrDefault("kind", "agent"),
-                (String) snapshot.get("agentVersionId"), write,
-                run.getState() == ExecutionState.FAILED && !write
-                        && !"capability".equals(snapshot.get("kind")) && !((Map<?,?>) snapshot.getOrDefault("policy", Map.of())).containsKey("gatewayCall") && !((Map<?,?>) snapshot.getOrDefault("policy", Map.of())).containsKey("acpDevice") && !"device".equals(snapshot.get("kind")) && run.getGraphReady() == null);
+                (String) snapshot.get("agentVersionId"), policy.containsKey("target"), retryable(run, policy));
     }
+
     /** 在创建图的事务内固定版本、输入与重入策略，定时和事件入口不提前运行。 */
     public Long bind(long id, String version, cc.guyimaple.project.babata.task.domain.ProposalContent content) {
         var task = tasks.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();

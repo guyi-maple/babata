@@ -14,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class TaskRunServiceImpl implements TaskRunService {
     private final cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository waits;
-    private final java.util.List<cc.guyimaple.project.babata.task.service.ExternalApproval> channels;
     private final CheckpointRepository checkpoints;
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
@@ -32,7 +31,7 @@ public class TaskRunServiceImpl implements TaskRunService {
     public void cancelAll(long owner, java.util.List<Long> ids) {
         if (ids.isEmpty()) return;
         var waiting = waits.findLockedByOwnerIdAndRunIdInAndPhaseInOrderById(owner,ids,
-                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE", "FLOWGRAM"))
+                java.util.List.of("SUBSCRIBED", "PENDING", "APPROVED", "ACCEPTED", "RECONCILE", "DEVICE"))
                 .stream().collect(java.util.stream.Collectors.groupingBy(w -> w.getRunId()));
         var targets = runs.findLockedByOwnerIdAndIdInOrderById(owner,ids);
         if (targets.size()!=ids.size()) throw new java.util.NoSuchElementException();
@@ -56,9 +55,6 @@ public class TaskRunServiceImpl implements TaskRunService {
                 // 已派发的操作可能在取消后到达，只保留对账入口，禁止再次派发。
                 w.setPhase(java.util.Set.of("ACCEPTED","RECONCILE").contains(w.getPhase())
                         ? "CANCELLED_PENDING" : "CANCELLED");
-                if (w.getInvocationId() != null && w.getConsumedAt() == null) {
-                    channels.stream().filter(a -> a.supports(w.getKind())).forEach(a -> a.release(w));
-                }
             });
         }
         run.setState(next);

@@ -276,7 +276,7 @@ export function ChatView({
               </>
             ) : (
               <>
-                <p>{main ? unavailable || '描述目标或按编号管理已有任务。执行前可以核对提案。'
+                <p>{main ? unavailable || '告诉我你想完成什么，我会生成任务提案，等你确认后执行。也可以按编号查询已有任务。'
                   : '选择已发布的内置助手并设为 Babata，即可通过对话委派任务。'}</p>
                 {main && modelMissing && <Button onClick={() => go('models')}>模型已停用，检查模型连接器</Button>}
                 {main && unavailable && <Button onClick={() => go('agent-connectors')}>检查连接器授权</Button>}

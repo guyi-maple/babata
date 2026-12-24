@@ -22,7 +22,7 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                 SELECT s.owner_id, r.task_id, COALESCE(s.input #>> '{model,modelConnectorId}',
                         r.version_snapshot #>> '{model,modelConnectorId}') AS model
                 FROM task_step s JOIN task_run r ON r.id = s.run_id
-                WHERE (s.status IN ('RUNNING','CANCEL_REQUESTED') OR s.lease_owner = 'flowgram')
+                WHERE s.status IN ('RUNNING','CANCEL_REQUESTED')
                   AND s.lease_until > statement_timestamp()
             ), picked AS (
                 SELECT s.id FROM task_step s
@@ -129,12 +129,6 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
             """, nativeQuery = true)
     Optional<TaskStepEntity> nextRender(@Param("refs") java.util.Set<String> refs);
 
-    /** 在调度门锁内读取未过期的执行租约，用于核对全局及账户并发。 */
-    List<TaskStepEntity> findByLeaseUntilAfter(java.time.Instant now);
-
-    /** 按到期时间定位已批准的外部任务及待送达的取消命令，领取时再按运行加锁复核。 */
-    Optional<TaskStepEntity> findFirstByExecutorRefAndReasonInAndDueAtLessThanEqualOrderByDueAtAscIdAsc(
-            String executor, List<String> reasons, java.time.Instant now);
     /** 批量锁定同一授权的运行关联记录，按主键排序。 */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     java.util.List<TaskStepEntity> findLockedByOwnerIdAndRunIdInOrderById(Long owner, java.util.List<Long> ids);

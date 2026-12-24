@@ -1003,135 +1003,14 @@ class SecurityIntegrationTest {
                 .filter(s -> s.getExecutorRef().startsWith("agent:")).allMatch(s -> s.getStatus() == ExecutionState.CANCELLED));
     }
 
-    @Autowired cc.guyimaple.project.babata.task.service.FlowGramService flowGram;
     @Autowired org.springframework.context.ApplicationContext context;
 
     @Test
-    void flowGramApprovalAndRecovery() throws Exception {
-        var token = jwt("flow-approval", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
-        var other = jwt("flow-other", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
-        var json = JsonMapper.builder().build();
-        var path = publishPlan(token, "workflows", """
-                {"name":"approved-native","schemaVersion":2,"layout":"free","document":{
-                  "nodes":[{"id":"start","type":"start","meta":{"position":{"x":0,"y":0}},
-                            "data":{"outputs":{"type":"object","properties":{"n":{"type":"number"}}}}},
-                           {"id":"end","type":"end","meta":{"position":{"x":200,"y":0}},
-                            "data":{"inputs":{"type":"object","properties":{"n":{"type":"number"}}},
-                            "inputsValues":{"n":{"type":"ref","content":["start","n"]}}}}],
-                  "edges":[{"sourceNodeID":"start","targetNodeID":"end"}]}}
-                """, 201);
-        var owner = accounts.findByIssuerAndOidcSubject(ISSUER, "flow-approval").orElseThrow().getId();
-        var worker = context.getBean("flowGramWorker");
-        var calls = new java.util.concurrent.atomic.AtomicInteger();
-        var runtime = HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
-        runtime.createContext("/task/sync", exchange -> {
-            var request = json.readTree(exchange.getRequestBody());
-            boolean cancel = request.path("cancel").asBoolean(false);
-            boolean query = request.path("query").asBoolean(false);
-            var response = cancel ? "{\"status\":\"cancelled\"}" : !query ? "{\"status\":\"processing\"}" : """
-                    {"status":"succeeded","report":{"outputs":{"n":42},"workflowStatus":{"status":"succeeded"}}}
-                    """;
-            if (!cancel && !query) {
-                assertEquals(42, request.get("inputs").get("n").asInt());
-                calls.incrementAndGet();
-            }
-            byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (var out = exchange.getResponseBody()) { out.write(bytes); }
-        });
-        runtime.start();
-        var original = new java.util.HashMap<String, Object>();
-        try {
-            // 只为本次测试的数据库账户开放专属模拟执行器。
-            var config = java.util.Map.of("owner", owner.toString(), "token", "x".repeat(32),
-                    "url", "http://127.0.0.1:" + runtime.getAddress().getPort());
-            config.forEach((field, value) -> {
-                original.put(field, org.springframework.test.util.ReflectionTestUtils.getField(worker, field));
-                org.springframework.test.util.ReflectionTestUtils.setField(worker, field, value);
-            });
-            var start = "flowgram/" + path + "/versions/1/runs";
-            for (String mode : java.util.List.of("reject", "cancel", "revoke", "success")) {
-                var body = "{\"n\":42}";
-                var accepted = api(token, start, body, 202, mode);
-                var id = json.readTree(accepted).get("runId").asString();
-                assertEquals(accepted, api(token, start, body, 202, mode));
-                assertEquals(id, json.readTree(api(token, path + "/runs", body, 202, mode)).get("runId").asString());
-                api(token, start, "{}", 409, mode);
-                api(other, "flowgram/task/report?taskID=" + id, null, 404);
-                assertFalse(flowGram.poll());
-                var audit = json.readTree(api(token, "runs/" + id + "/audit", null, 200));
-                var decision = json.writeValueAsString(java.util.Map.of("approved", !mode.equals("reject"),
-                        "payloadHash", audit.get("payloadHash").asString()));
-                assertEquals(204, revisionRequest(token, "approvals/" + audit.get("id").asString() + "/decision",
-                        decision, audit.get("version").asLong()).statusCode());
-                if (mode.equals("reject")) {
-                    awaitTask(token, Long.parseLong(id), "FAILED");
-                    continue;
-                }
-                deliverPending();
-                assertTrue(waits.resume());
-                long grant = Long.parseLong(audit.get("grantId").asString());
-                assertEquals(1, grants.findById(grant).orElseThrow().getUsedCalls());
-                assertEquals(1, invocations.findByGrantId(grant).size());
-                if (mode.equals("revoke")) changeGrant(grant, g -> g.setRevokedAt(Instant.now()));
-                if (mode.equals("cancel")) api(token, "runs/" + id + "/cancel", "{}", 204);
-                assertTrue(flowGram.poll());
-                assertFalse(flowGram.poll());
-                if (mode.equals("success")) {
-                    // 模拟下一轮调度从数据库恢复，已接收的任务只能查询，不能再次提交。
-                    var pending = steps.findByOwnerIdAndRunIdOrderById(owner, Long.valueOf(id)).getFirst();
-                    assertEquals(ExecutionState.WAITING_EVENT, pending.getStatus());
-                    assertEquals("flowgram", pending.getLeaseOwner());
-                    assertNotNull(pending.getLeaseUntil());
-                    pending.setDueAt(Instant.now().minusSeconds(1));
-                    steps.saveAndFlush(pending);
-                    assertTrue(flowGram.poll());
-                    assertNull(steps.findById(pending.getId()).orElseThrow().getLeaseUntil());
-                }
-                awaitTask(token, Long.parseLong(id), switch (mode) {
-                    case "cancel" -> "CANCELLED";
-                    case "revoke" -> "FAILED";
-                    default -> "SUCCEEDED";
-                });
-                if (mode.equals("success")) {
-                    assertEquals(42, json.readTree(api(token, "flowgram/task/result?taskID=" + id, null, 200))
-                            .get("n").asInt());
-                }
-            }
-            assertEquals(1, calls.get());
-        } finally {
-            runtime.stop(0);
-            original.forEach((field, value) -> org.springframework.test.util.ReflectionTestUtils.setField(worker, field, value));
-        }
-    }
-
-    @Test
-    void flowGramDocuments() throws Exception {
-        var token = jwt("flowgram", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
-        var other = jwt("other-flowgram", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
-        var json = JsonMapper.builder().build();
-        var definition = """
-                {"name":"native","schemaVersion":2,"layout":"free","editor":{"zoom":2},
-                 "document":{"nodes":[{"id":"loop-1","type":"loop","meta":{"position":{"x":1,"y":2}},
-                 "blocks":[{"id":"1","type":42,"data":{"plugin":[true,null,3]}},{"id":"b","type":"custom"}],
-                 "edges":[{"sourceNodeID":"1","targetNodeID":"b","sourcePortID":0,"targetPortID":"in",
-                 "data":{"label":"branch"}}]}],"edges":[]}}
-                """;
-        var path = publishPlan(token, "workflows", definition, 201);
-        var snapshot = json.readTree(api(token, path + "/versions/1", null, 200)).get("body");
-        assertEquals(json.readTree(definition).get("document"), snapshot.get("document"));
-        assertEquals(2, snapshot.get("editor").get("zoom").asInt());
-        api(other, path + "/versions/1", null, 404);
-        api(token, path + "/runs", "{}", 403, "no-dag");
-        api(token, "flowgram/" + path + "/versions/1/runs", "{}", 403, "disabled");
-        publishPlan(token, "workflows", definition.replace("native", "broken")
-                .replace("targetNodeID\":\"b", "targetNodeID\":\"missing"), 400);
-        publishPlan(token, "teams", definition, 400);
-        var fixed = publishPlan(token, "workflows", """
-                {"name":"fixed","schemaVersion":2,"layout":"fixed",
-                 "document":{"nodes":[{"id":"root","type":"start","blocks":[{"id":"child"}]}]}}
-                """, 201);
-        assertEquals("fixed", json.readTree(api(token, fixed, null, 200)).get("body").get("layout").asString());
+    void rejectsUnsupportedPlanSchema() throws Exception {
+        var token = jwt("unsupported-plan", ISSUER, AUD, Instant.now().plusSeconds(300), signingKey);
+        api(token, "workflows", """
+                {"name":"unsupported","schemaVersion":2,"document":{"nodes":[]}}
+                """, 400);
     }
 
     @Test
@@ -1145,7 +1024,6 @@ class SecurityIntegrationTest {
         publishPlan(token, "workflows", simple, 404);
         int index = 0;
         for (var invalid : java.util.List.of(
-                simple.replace("Version\":1", "Version\":2"),
                 simple.replace("\"entry\":\"a\"", "\"entry\":\"b\""),
                 simple.replace("[]", "[{\"from\":\"a\",\"to\":\"a\"}]"),
                 simple.replace("input.text", "steps.a.output"),
@@ -3763,12 +3641,12 @@ class SecurityIntegrationTest {
         approveStep(owner,run);
         assertEquals(count+2,mapping.writes.get());
         assertEquals("{\"next\":5}",gatewayJson.readTree(api(owner,"runs/"+run,null,200)).path("text").asString());
-        var canvas = """
-                {"name":"canvas","schemaVersion":2,"layout":"free","entry":"x","policy":{},
-                "document":{"nodes":[{"id":"x","type":"CALL","data":{"ref":"%s","input":{"seed":9}}}],"edges":[]}}
+        var singleCall = """
+                {"name":"single-call","schemaVersion":1,"entry":"x","policy":{},
+                 "nodes":[{"id":"x","type":"CALL","ref":"%s","input":{"seed":9}}],"edges":[]}
                 """.formatted(ref);
-        publishPlan(owner,"workflows",canvas.replace("canvas","badcanvas").replace("seed","wrong"),400);
-        var path = publishPlan(owner,"workflows",canvas,201);
+        publishPlan(owner,"workflows",singleCall.replace("single-call","invalid-call").replace("seed","wrong"),400);
+        var path = publishPlan(owner,"workflows",singleCall,201);
         long second = invokePlan(owner,path+"/runs","{}");
         assertTrue(graphs.advance());
         approveStep(owner,second);

@@ -16,7 +16,6 @@ import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
 import cc.guyimaple.project.babata.common.exception.TaskConflict;
 import cc.guyimaple.project.babata.common.pagination.OffsetPage;
 import cc.guyimaple.project.babata.orchestration.planner.DynamicPlan;
-import cc.guyimaple.project.babata.orchestration.planner.FlowGramDocument;
 import cc.guyimaple.project.babata.orchestration.planner.OrchestrationProvider;
 import cc.guyimaple.project.babata.orchestration.planner.PlanAdapter;
 import cc.guyimaple.project.babata.orchestration.planner.PlanBindings;
@@ -62,7 +61,6 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     private final List<PlanAdapter> adapters;
     private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final OwnerContext owners;
-    private final FlowGramSubmission flowGram;
     private final PlanDefinitionRepository definitions;
     private final PlanVersionRepository versions;
     private final TaskRepository tasks;
@@ -87,7 +85,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         if (owner != owners.currentId()) throw new NoSuchElementException();
         var version = versions.findByOwnerIdAndId(owner, Long.parseLong(ref)).orElseThrow();
         var definition = definitions.findById(version.getDefinitionId()).orElseThrow();
-        var plan = resolve(owner, definition.getId(), definition.getKind(), FlowGramDocument.plan(version.getBody()), null);
+        var plan = resolve(owner, definition.getId(), definition.getKind(), version.getBody(), null);
         return plan.stream().map(n -> new PlanNode((String) n.get("id"),
                 (String) n.getOrDefault("ref", n.get("type")), List.copyOf(object(n.get("parents")).keySet()))).toList();
     }
@@ -97,6 +95,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     public Map<String, Object> create(String kind, String name, Map<String, Object> body) {
         if (name.isBlank() || name.length() > 100) throw new IllegalArgumentException();
         var owner = owners.currentId();
+        requireSupportedSchema(body);
         var task = createTask(kind, name, owner);
         var def = new PlanDefinitionEntity();
         def.setOwnerId(owner);
@@ -105,6 +104,11 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         def.setKind(kind);
         def.setBody(body);
         return view(definitions.saveAndFlush(def));
+    }
+
+    private static void requireSupportedSchema(Map<String, Object> body) {
+        // 草稿可以缺少节点，但不能保存执行器无法识别的文档版本。
+        if (!Integer.valueOf(1).equals(body.get("schemaVersion"))) throw new IllegalArgumentException();
     }
 
     private TaskEntity createTask(String kind, String name, Long owner) {
@@ -127,6 +131,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     @Override
     public Map<String, Object> save(String kind, long id, long version, Map<String, Object> body) {
         var def = locked(kind, id, version);
+        requireSupportedSchema(body);
         def.setBody(body);
         return view(definitions.saveAndFlush(def));
     }
@@ -137,15 +142,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var def = locked(kind, id, version);
         if (tasks.findByOwnerIdAndId(def.getOwnerId(), def.getTaskId()).orElseThrow()
                 .getPolicySnapshot().containsKey("boundVersion")) validateText(def.getBody());
-        // 保留编辑文档原貌，声明式画布与自动生成的图共用编译器。
-        List<Map<String, Object>> nodes;
-        if ("workflows".equals(kind) && Integer.valueOf(2).equals(def.getBody().get("schemaVersion"))) {
-            FlowGramDocument.validate(def.getBody());
-            var executable = FlowGramDocument.plan(def.getBody());
-            nodes = executable==def.getBody() ? List.of() : resolve(def.getOwnerId(),id,kind,executable,null);
-        } else {
-            nodes = resolve(def.getOwnerId(), id, kind, def.getBody(), null);
-        }
+        var nodes = resolve(def.getOwnerId(), id, kind, def.getBody(), null);
         var row = new PlanVersionEntity();
         row.setOwnerId(def.getOwnerId());
         row.setDefinitionId(id);
@@ -197,23 +194,20 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         var def = definitions.findLockedByOwnerIdAndKindAndId(owner, kind, id).orElseThrow();
         revisionLog.lockTimer(owner,def.getTaskId());
         var task = tasks.findLockedByOwnerIdAndId(owner, def.getTaskId()).orElseThrow();
-        // 已确认的任务只能用绑定的输入和版本运行，画布发布不改变持续授权。
+        // 已确认的任务只能用绑定的输入和版本运行，发布新版本不改变持续授权。
         if (task.getPolicySnapshot().containsKey("boundVersion")) {
             if (!Map.of("text", task.getPolicySnapshot().get("input")).equals(input)) throw new TaskConflict();
             return launchBound(task, "PLAN:" + key, Instant.now(), false);
         }
         var previous = runs.findByOwnerIdAndTaskIdAndTriggerKey(owner, task.getId(), "PLAN:" + key);
         // 先按幂等键定位首次提交的修订号，重新发布不能改变同一请求的执行图。
-        if (previous.isPresent() && !"flowgram".equals(previous.get().getVersionSnapshot().get("kind"))) {
+        if (previous.isPresent()) {
             if (!digest(input).equals(previous.get().getRequestHash())) throw new TaskConflict();
             return previous.get().getId();
         }
-        var revision = previous.map(r -> Math.toIntExact(r.getPlanVersion())).orElse(def.getPublished());
+        var revision = def.getPublished();
         if (revision == 0) throw new TaskConflict();
         var version = versions.findByOwnerIdAndDefinitionIdAndRevision(owner, id, revision).orElseThrow();
-        if ("workflows".equals(kind) && Integer.valueOf(2).equals(FlowGramDocument.plan(version.getBody()).get("schemaVersion"))) {
-            return flowGram.submit(task, version, key, input, previous).getId();
-        }
         return enqueue(task, version, "PLAN:" + key, input, Instant.now(), false, false);
     }
 
@@ -255,7 +249,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
             throw new TaskConflict();
         boolean team = "teams".equals(kind);
         if (team && (!input.keySet().equals(Set.of("text")) || !(input.get("text") instanceof String))) throw new IllegalArgumentException();
-        var executable = FlowGramDocument.plan(version.getBody());
+        var executable = version.getBody();
         var plan = resolve(owner, id, kind, executable, team ? (String) input.get("text") : null);
         checkInput(plan,input);
         var policy = new HashMap<>(object(executable.get("policy")));
@@ -499,12 +493,4 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         return cc.guyimaple.project.babata.capability.provider.CapabilityBinding.digest(
                 JSON.valueToTree(pins));
     }
-
-    /** 从画布提取执行语义，验证布局、引用、权限与本次实参。 */
-    @Override
-    public void validateGraph(Map<String,Object> body,Map<String,Object> input) {
-        if (Integer.valueOf(2).equals(body.get("schemaVersion"))) FlowGramDocument.validate(body);
-        checkInput(resolve(owners.currentId(),0,"workflows",FlowGramDocument.plan(body),null),input);
-    }
-
 }

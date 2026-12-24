@@ -73,7 +73,7 @@ pnpm dev
 
 ### 任务与审批工作台
 
-- 在「任务中心」选择已发布的 Agent，创建手动或定时任务。定时任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、已用与预留 Token、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
+- 在「任务中心 → 对话创建任务」向 Babata 描述目标。主助手会澄清需求、生成任务提案，确认后由后台执行。需要指定单个 Agent 时也可以选择「新建任务」。定时任务配置六字段 Cron 和 IANA 时区，任务详情显示下次触发时间。暂停只影响后续触发。选择历史运行可查看固定计划、分支、等待原因、已用与预留 Token、部分输出及对账结果。运行中可取消，符合条件的失败任务可创建后继运行。
 - 审批中心按运行展示已登记的目标、摘要和状态。原有模拟写入入口仅用于集成测试。
 - 当前标签页按登录主体记住任务或运行标识和 SSE 序号，刷新、重登或断线后从服务器恢复。会话存储不保存令牌、输入正文或审批内容。通过编排接口创建的运行也可在任务中心查看。
 
@@ -162,7 +162,7 @@ mvn test -Dtest=StudioE2eIT
 
 以下请求均需登录，路径前缀为 `/api/v1/capabilities`。默认只读工具 `current.time@1`、`web.search@1` 标为 `DEFAULT`，所有 Agent 均可使用，无需发布或扣减发布额度。仍需使用当前账户返回的绑定指纹，其他账户不能读取任务和回执。默认工具跳过第 2 步。接口定义见 [OpenAPI](docs/run-control.openapi.yaml)。
 
-1. 从 `GET /search` 原样复制 `ref` 和 `binding`。前者标识来源实例与接口版本，后者固定账户、实际目标、模式、策略及连接代次。来源状态 `AVAILABLE` 仅表示本地检查通过。`OFFLINE`、`DISABLED`、`MISSING_PERMISSION`、`MISSING_CREDENTIAL`、`TOOL_MISSING` 分别表示离线、停用、缺权限、缺凭据、绑定工具已撤下。撤下的独立实例不再返回。模型只作依赖，原生画布 v2 在此标为 `UNSUPPORTED_SCHEMA`，继续使用原执行器。
+1. 从 `GET /search` 原样复制 `ref` 和 `binding`。前者标识来源实例与接口版本，后者固定账户、实际目标、模式、策略及连接代次。来源状态 `AVAILABLE` 仅表示本地检查通过。`OFFLINE`、`DISABLED`、`MISSING_PERMISSION`、`MISSING_CREDENTIAL`、`TOOL_MISSING` 分别表示离线、停用、缺权限、缺凭据、绑定工具已撤下。撤下的独立实例不再返回。模型只作依赖。
 2. 对需要发布的能力，`GET /publications` 查看本人发布记录。首次 `POST /publications` 提交 `{"ref":"<扩展完整引用>","binding":"<指纹>","revision":0,"enabled":true,"quota":3}`。此后修改须使用最新 revision，停用传 enabled=false。每次变更废止旧审批并请求取消旧版本的本地运行。quota 为本次发布允许的调用次数，范围 1–10000，覆盖原额度。来源另行授权，原分类接口保留各自的权限规则。
 3. `POST /calls` 带 `Idempotency-Key` 和 `{"ref":"current.time@1","binding":"<指纹>","input":{"timezone":"UTC"}}`。用户核对输入、目标与风险后，在十分钟内向 `POST /calls/{id}/decision` 发送 `{"approved":true,"digest":"<原摘要>"}`。拒绝传 false。显式发布的能力审批通过后预留一次额度，含结果不明的尝试。同键同参重放已有记录，改参、额度耗尽或授权失效返回 409。参数不符返回 400，无本人记录返回 404。
 4. `GET /calls/{id}` 查询结果。异步受理返回 externalId 或 runId。支持取消时用 `POST /calls/{id}/cancel`，以实际回执为准。投递中断进入 `UNKNOWN_EFFECT`，只按原操作键或外部号对账。来源不支持查询或授权已失效时人工核对，不能直接换键重试。未报告费用标为 UNKNOWN。
@@ -176,7 +176,6 @@ mvn test -Dtest=StudioE2eIT
 1. 配置 Babata 和已发布的内置文本助手。发送“每天上海时间九点，先让整理助手整理以下测试数据，再让摘要助手汇总”，附上测试文本。核对任务卡中的执行顺序、输入、预算、时区和触发策略，确认后可关闭网页。
 2. 定时任务等待首个到期点。任务中心显示下次执行时间、运行历史和每轮成果。每轮使用确认时的输入，后续节点读取上一步输出。文本流程不会自动从外部站点拉取新数据。
 3. 在另一会话按任务编号、目标关键词或状态询问历史，或要求“改为每天下午三点”“暂停”“恢复”“取消指定运行”“结束”。同名时补充编号。变更需确认，旧版本冲突时重新核对。暂停保留在途工作，恢复按 SKIP 跳过或 ONCE 最多补一轮。结束会关闭触发并请求取消所有在途运行，未决操作仍须对账。
-4. 在工作流工作室打开带提案编号的定义，可用 FlowGram 编辑并发布。发布后在 Babata 对话中要求该任务采用最新流程，核对图和预算后确认。原有运行保留原版本。
 
 |入口|行为|
 |---|---|
@@ -205,7 +204,7 @@ mvn test -Dtest=StudioE2eIT
 |---|---|
 |SKILL|`text` 为最多 15000 字符的纯文本。发布后返回 `release`，可由 Agent 引用，不安装依赖或执行代码|
 |AGENT|`instructions` 最多 16000 字符、`model` 为 `model:连接器编号@修订编号`，可附 `skill` 引用。绑定时固定模型和技能文本，不授予其他工具权限|
-|WORKFLOW|`steps` 为 1–20 个 `agent-connector:编号@1` 内置文本助手，`tokenBudget` 为 1–131072。复杂图仍使用工作流编辑器|
+|WORKFLOW|`steps` 为 1–20 个 `agent-connector:编号@1` 内置文本助手，`tokenBudget` 为 1–131072。多步骤需求可直接在对话中描述|
 |CONNECTOR|`implementation` 仅支持 builtin 和 local-acp，`source` 引用本人已启用的原始 Agent 连接器。派生不替换设备、工具或版本。模型凭据和设备配对继续使用专用入口|
 
 **用户直接配置**　带用户令牌和不同的 `Idempotency-Key` 向 `POST /api/v1/configurations` 提交下列 JSON，每次提交一行。新建时 `expected` 为 0，其余操作使用最新事件的 `revision`。同键同内容重放原回执，同键不同内容返回 409。版本不匹配时返回 `status=CONFLICT` 和差异，不修改状态。
@@ -283,6 +282,8 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
 
 ### 工作流与团队
+
+日常任务通过[对话自动编排](#按目标自动编排)。服务端保留版本管理和执行接口，接受 `schemaVersion: 1` 的计划。升级前请先处理旧版 v2 在途任务和待审批操作。历史数据保留供查询，旧版执行器下线后不会继续派发。
 
 以下[编排接口](docs/run-control.openapi.yaml)均使用 `/api/v1` 前缀。
 
@@ -431,11 +432,9 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 
 - 通过 `GET /api/v1/capabilities/search` 读取完整引用、Schema 和权限。除默认工具外，先发布需要的能力并配置调用额度。图的发布不代替能力发布。
 - 固定图的 `CALL` 节点使用目录引用。每个输入字段可填 JSON 常量、`${input.start}`、`${steps.a.output}` 或 `${steps.a.output.next}`，直接传值，保留类型。引用必须占整个字段。图入口使用实际参数复核，前驱值在投递前复核。资产字段按媒体类型、件数和单件大小校验。
-- 声明式画布使用 `schemaVersion: 2`，顶层含 `entry` 与 `policy`。节点 `id`、`type` 放在节点顶层，`ref` 与 `input` 放在 `data`。边使用 `sourceNodeID` 和 `targetNodeID`。自由布局读取 `document`，固定布局读取 `execution`。声明式节点复用持久图执行器。原生插件文档保留独立的运行审批。
 - 查看 `GET /api/v1/runs/{runId}/steps`。图内非只读操作以 `APPROVE_调用编号` 标出。用该编号读取 `GET /api/v1/capabilities/calls/{id}`，核对引用、输入和摘要后向对应的 `/decision` 提交 `approved` 和原始 `digest`。重复确认只返回原回执。异步调用释放租约，按原键查账。
 - 操作以同次运行、版本引用和规范化实参识别。修订不重置预算。未知结果、授权变化或预算耗尽时暂停，查看步骤原因并人工核账，必要时取消该轮。只有明确的 `USER_INPUT` 订阅可通过信号确认。不要用新键重发结果未知的操作。
 
-FlowGram 原生画布的保存、审批和持久运行见[后端接入说明](docs/flowgram.md)。
 
 ### 文件队列扩展的隔离测试
 
@@ -453,10 +452,7 @@ export P5_PYTHON=/tmp/babata-creative/bin/python
 
 在后端启动环境中设置相同的目录与清单。清单属于可选扩展，未配置时平台不注册这些模板。旧文件队列的下载也需要保留对应注册表和私有目录。演示模式用提示词生成测试色卡，视频和模型均由本地工具实际制作。
 
-1. 打开“工作流工作室”，输入新名称。默认图将 `concept` 的图片资产传入 `clip`。点击“校验并发布”，输入一段文字后点击“运行已发布版本”。
-2. 在任务中心检查等待和完成状态，分别下载 PNG、3 秒 MP4 和质检报告。API 使用 `GET /api/v1/steps/{stepId}/attachments/asset` 和 `/qa`，仅已完成步骤的所属账户可下载。
-3. 重开草稿，选中 clip，将能力切换到“浮雕 · Blender”。在高级 JSON 中可给该节点增加 `"targetHeightMm":160`，范围 1–500。应用并发布新版本。下载 GLB 和报告，检查实际高度、体积、法线、连通组件、非流形边、UV 和纹理。此模板制作带纹理的图片浮雕，未做打印认证。
-4. 如需单独重做视频，创建单节点工作流，使用 `video.compose@1` 并将 `artifactId` 映射到 `${input.text}`。运行时传入已成功图片步骤的十进制 ID，即可复用原图。
+通过[编排接口](docs/run-control.openapi.yaml)注册文件作业模板并发布。可参考 `SecurityIntegrationTest.creativeScenario`，由 `comfy.image@1` 生成图片，将输出的 `artifactId` 传给 `video.compose@1`。在对话中指定已发布的任务和输入，核对提案后执行。在任务中心检查等待和完成状态，下载生成的资产和质检报告。API 使用 `GET /api/v1/steps/{stepId}/attachments/asset` 和 `/qa`，仅已完成步骤的所属账户可下载。
 
 真实 ComfyUI 使用同机 `127.0.0.1:8188`。将审核过的 API 格式工作流对象放在模板 JSON 的 `prompt` 字段，`positive` 和 `output` 分别填写正向文本节点和 SaveImage 节点的字符串 ID。用 `--template /绝对路径/模板.json` 替换 `--demo`。Worker 只替换正向节点的 `inputs.text`。首次投递保存 prompt ID，重启继续查 history。提交超时且未拿到 ID 时先在 ComfyUI 核对，避免重复提交。当前版本一个目录仅运行一个 Worker。
 

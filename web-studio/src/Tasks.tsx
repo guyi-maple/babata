@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, CalendarClock, ChevronRight, CircleCheck, ListChecks, Play, Plus, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, CalendarClock, ChevronRight, CircleCheck, ListChecks, Play, Plus, MessageCircle, ShieldCheck } from 'lucide-react'
 import { api, ApiError, cache, refresh, useList, type AgentConnector } from './api'
 import { CopyText, Fail, Header, time, useAction } from './ui'
 import { useUpdates } from './useUpdates'
@@ -63,11 +63,12 @@ function TaskList({ go }: { go: Go }) {
   const rows = tasks.data?.filter(t => (!filter || t.state === filter) &&
     (t.id===query || t.objective.toLowerCase().includes(query.trim().toLowerCase()))).reverse()
   return <>
-    <Header title="任务中心" sub="手动运行或按计划执行，离开工作台后任务仍会继续。">
+    <Header title="任务中心" sub="向 Babata 描述目标，确认任务提案后在这里查看进度和结果。">
       <div className="row" style={{flexWrap:'wrap'}}>
         <Button onClick={()=>go('tasks','config')}>配置提案</Button>
         <Button onClick={()=>go('tasks','catalog')}>按能力执行</Button>
-        <Button type="primary" icon={<Plus size={16}/>} onClick={() => setCreating(true)}>新建任务</Button>
+        <Button icon={<Plus size={16}/>} onClick={() => setCreating(true)}>新建任务</Button>
+        <Button type="primary" icon={<MessageCircle size={16}/>} onClick={() => go('chat')}>对话创建任务</Button>
       </div>
     </Header>
     <Input.Search aria-label="查找任务" placeholder="按任务编号或目标查找" onChange={e=>search(e.target.value)} allowClear/>
@@ -217,7 +218,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
       const status = await api<Run>(path, { signal })
       const [steps, tree] = await Promise.all([
         api<Step[]>(path + '/steps', { signal }),
-        ['teams','workflows','flowgram'].includes(status.kind) ? api<Node[]>(path + '/tree', { signal }) : undefined,
+        ['teams','workflows'].includes(status.kind) ? api<Node[]>(path + '/tree', { signal }) : undefined,
       ])
       const audit = status.write && (!tree || tree.some(n => n.type === 'APPROVAL' && n.state !== 'BLOCKED'))
       const receipt = audit ? await api<Approval>(path + '/audit', { signal }).catch(error => {

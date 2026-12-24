@@ -49,7 +49,7 @@ print(f'已检查 {jar.name} 及其打包资源')
 # 明确限定默认输入，不读取本机凭据、数据库卷和选装扩展。
 patterns = ('web-studio/src/**/*', 'web-studio/public/**/*', 'web-studio/index.html',
             'web-studio/browser-*.mjs', 'clients/android-worker/src/main/**/*',
-            'clients/desktop-worker/*.go', 'deploy/compose/*.*', 'deploy/flowgram/*.mjs',
+            'clients/desktop-worker/*.go', 'deploy/compose/*.*',
             'Dockerfile*', 'deploy/*/Dockerfile*', 'deploy/*/Containerfile*')
 for pattern in patterns:
     for path in root.glob(pattern):

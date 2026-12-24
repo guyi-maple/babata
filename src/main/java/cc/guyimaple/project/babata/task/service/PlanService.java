@@ -37,8 +37,4 @@ public interface PlanService {
 
     /** 只校验自动生成的流程和参数，返回确认时须保持一致的绑定摘要。 */
     String preview(Map<String,Object> body,Map<String,Object> input);
-
-    /** 在画布预览时复用发布和运行的校验，不投递步骤。 */
-    void validateGraph(Map<String,Object> body,Map<String,Object> input);
-
 }

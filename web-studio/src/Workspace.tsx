@@ -19,7 +19,6 @@ import { Brand } from './Brand'
 import { Fail, CopyText } from './ui'
 
 import { ChatView } from './Chat'
-const Workflow = lazy(() => import('./Workflow'))
 const Devices = lazy(() => import('./Devices').then(m => ({ default: m.Devices })))
 const Tasks = lazy(() => import('./Tasks').then((m) => ({ default: m.Tasks })))
 const Approvals = lazy(() => import('./Tasks').then((m) => ({ default: m.Approvals })))
@@ -30,7 +29,6 @@ const Agents = lazy(() => import('./Agents').then((m) => ({ default: m.Agents })
 const nav = [
   ['chat', '对话', MessagesSquare],
   ['tasks', '任务中心', ListChecks],
-  ['workflow', '工作流工作室', Boxes],
   ['approvals', '审批中心', ShieldCheck],
   ['devices', '设备连接器', Monitor],
   ['agents', 'Agent 工作室', Bot],
@@ -175,8 +173,6 @@ export default function Workspace() {
               <div className="content" key={seq}>
                 {page === 'tasks' ? (
                   <Tasks route={id} go={go} />
-                ) : page === 'workflow' ? (
-                  <Workflow go={go} />
                 ) : page === 'approvals' ? (
                   <Approvals go={go} route={id} />
                 ) : page === 'devices' ? (

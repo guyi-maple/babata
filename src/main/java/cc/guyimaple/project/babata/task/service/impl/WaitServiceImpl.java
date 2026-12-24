@@ -11,7 +11,6 @@ import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskWaitEntity;
 import cc.guyimaple.project.babata.common.exception.TaskConflict;
 import cc.guyimaple.project.babata.common.pagination.OffsetPage;
-import cc.guyimaple.project.babata.security.domain.repository.PermissionGrantRepository;
 import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
 import cc.guyimaple.project.babata.task.domain.repository.InboxRepository;
 import cc.guyimaple.project.babata.task.domain.repository.OutboxRepository;
@@ -19,7 +18,6 @@ import cc.guyimaple.project.babata.task.domain.repository.TaskRunRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskStepRepository;
 import cc.guyimaple.project.babata.task.domain.repository.TaskWaitRepository;
 import cc.guyimaple.project.babata.security.service.OwnerContext;
-import cc.guyimaple.project.babata.task.service.ExternalApproval;
 import cc.guyimaple.project.babata.task.service.RunControl;
 import cc.guyimaple.project.babata.task.service.WaitService;
 import lombok.RequiredArgsConstructor;
@@ -42,11 +40,6 @@ import static cc.guyimaple.project.babata.task.domain.enums.ExecutionState.*;
 public class WaitServiceImpl implements WaitService, RunControl {
     private final Clock clock;
     private final List<cc.guyimaple.project.babata.task.service.LocalApproval> local;
-    private final List<ExternalApproval> external;
-
-    private Optional<ExternalApproval> channel(TaskWaitEntity wait) {
-        return external.stream().filter(a -> a.supports(wait.getKind())).findFirst();
-    }
     private final OwnerContext owners;
     private final OutboxRepository outbox;
     private final InboxRepository inbox;
@@ -54,7 +47,6 @@ public class WaitServiceImpl implements WaitService, RunControl {
     private final TaskRunRepository runs;
     private final TaskStepRepository steps;
     private final CheckpointRepository checkpoints;
-    private final PermissionGrantRepository grants;
 
     private Optional<LocalApprovalReceipt> localReceipt(TaskWaitEntity wait) {
         return local.stream().filter(handler -> handler.ref().equals(wait.getKind()))
@@ -81,9 +73,6 @@ public class WaitServiceImpl implements WaitService, RunControl {
             wait.setCorrelation((String) policy.get("target"));
             wait.setPhase("PENDING");
             wait.setRisk("EXTERNAL_WRITE");
-            if (channel(wait).isPresent()) {
-                wait.setGrantId(Long.valueOf((String) policy.get("grantId")));
-            }
             if (!authorized(run, wait)) throw new TaskConflict();
             wait.setPayloadHash(hash(wait, step, policy));
         } else {
@@ -98,11 +87,6 @@ public class WaitServiceImpl implements WaitService, RunControl {
 
     private boolean authorized(TaskRunEntity run, TaskWaitEntity wait) {
         var policy = (Map<?, ?>) run.getVersionSnapshot().get("policy");
-        var adapter = channel(wait);
-        if (adapter.isPresent()) {
-            return wait.getInvocationId().equals(run.getId()) && wait.getCorrelation().equals(policy.get("target"))
-                    && wait.getGrantId().toString().equals(policy.get("grantId")) && adapter.get().permitted(wait);
-        }
         return local.stream().anyMatch(a -> a.ref().equals(wait.getKind())) && wait.getInvocationId().equals(run.getId())
                 && wait.getCorrelation().equals(policy.get("target"));
     }
@@ -224,8 +208,6 @@ public class WaitServiceImpl implements WaitService, RunControl {
             move(wait, run, step, FAILED, "DENIED");
             return;
         }
-        // 外部适配器须锁定独立凭据，本地处理器必须明确注册。
-        var grant = channel(wait).isEmpty() ? null : grants.findLockedByOwnerIdAndId(run.getOwnerId(), wait.getGrantId()).orElseThrow();
         var policy = (Map<?, ?>) run.getVersionSnapshot().get("policy");
         if (run.getState() != WAITING_USER || wait.getConsumedAt() != null || !authorized(run, wait)
                 || !"APPROVED".equals(wait.getDecision()) || !run.getOwnerId().equals(wait.getActorId())
@@ -234,20 +216,12 @@ public class WaitServiceImpl implements WaitService, RunControl {
             return;
         }
         var now = clock.instant();
-        if (!now.isBefore(wait.getExpiresAt()) || grant != null && !now.isBefore(grant.getExpiresAt())) {
+        if (!now.isBefore(wait.getExpiresAt())) {
             move(wait, run, step, FAILED, "EXPIRED");
             return;
         }
         // 只有通过全部检查后才能消费本次审批。
-        if (grant != null) grant.setUsedCalls(grant.getUsedCalls() + 1);
         wait.setConsumedAt(now);
-        var adapter = channel(wait);
-        if (adapter.isPresent()) {
-            // 外部写入先入队，等待原始回执。
-            adapter.get().enqueue(wait);
-            move(wait, run, step, WAITING_EVENT, adapter.get().pendingPhase());
-            return;
-        }
         var handler = local.stream().filter(a -> a.ref().equals(wait.getKind())).findFirst().orElseThrow();
         var phase = handler.submit(wait, handler.mode((String)policy.get("mode")));
         switch (phase) {
@@ -266,7 +240,6 @@ public class WaitServiceImpl implements WaitService, RunControl {
 
     private void move(TaskWaitEntity wait, TaskRunEntity run, TaskStepEntity step, ExecutionState state, String phase) {
         wait.setPhase(phase);
-        if (state == FAILED && wait.getInvocationId() != null) channel(wait).ifPresent(a -> a.release(wait));
         if (run.getGraphReady() != null && state == QUEUED) run.setGraphReady(true);
         run.setState(state);
         step.setStatus(state);
@@ -336,7 +309,6 @@ public class WaitServiceImpl implements WaitService, RunControl {
         var receipt = localReceipt(wait);
         result.put("calls", receipt.isPresent() ? 1 : 0);
         result.put("result", receipt.map(LocalApprovalReceipt::result).orElse(null));
-        channel(wait).ifPresent(a -> result.putAll(a.receipt(wait)));
         result.put("history", outbox.findByOwnerIdAndCorrelationAndKindStartingWithOrderById(owner,
                 Long.toString(run), "WAIT_").stream().map(OutboxEntity::getKind).toList());
         return result;

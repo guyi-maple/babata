@@ -360,75 +360,6 @@ paths:
         - {name: revision, in: path, required: true, schema: {type: integer, minimum: 1}}
       responses:
         '200': {description: 不可变发布版本}
-  /flowgram/info:
-    get:
-      summary: 当前账户的原生运行时及可执行节点类型
-      responses:
-        '200': {description: 未启用时仅返回 enabled=false}
-  /flowgram/workflows/{id}/validate:
-    post:
-      summary: 校验可执行画布草稿或指定版本及输入
-      parameters:
-        - {$ref: '#/components/parameters/Id'}
-        - {name: revision, in: query, schema: {type: integer, minimum: 1}}
-      requestBody: {$ref: '#/components/requestBodies/FlowInputs'}
-      responses:
-        '200': {description: 返回 valid 和可选的 errors 字符串数组}
-        '403': {description: 账户未获运行权限}
-  /flowgram/workflows/{id}/versions/{revision}/runs:
-    post:
-      summary: 提交指定画布快照到持久任务和审批中心
-      parameters:
-        - {$ref: '#/components/parameters/Id'}
-        - {name: revision, in: path, required: true, schema: {type: integer, minimum: 1}}
-        - {$ref: '#/components/parameters/PlanKey'}
-      requestBody: {$ref: '#/components/requestBodies/FlowInputs'}
-      responses:
-        '202':
-          description: 已登记运行，taskID 与 runId 相同
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [taskID, runId, statusUrl]
-                properties:
-                  taskID: {$ref: '#/components/schemas/Id'}
-                  runId: {$ref: '#/components/schemas/Id'}
-                  statusUrl: {type: string}
-        '400': {description: 画布或输入不合法}
-        '403': {description: 账户未获运行权限}
-        '404': {description: 版本不可见}
-        '409': {description: 同键异参、任务暂停或已有活跃运行}
-  /flowgram/task/report:
-    get:
-      summary: 查询节点状态、输入输出和调试消息
-      parameters:
-        - {$ref: '#/components/parameters/FlowTask'}
-      responses:
-        '200': {description: 平台 state、reason 以及已有的原生节点报告}
-        '404': {description: 任务不存在或不可见}
-  /flowgram/task/result:
-    get:
-      summary: 读取结束节点输出
-      parameters:
-        - {$ref: '#/components/parameters/FlowTask'}
-      responses:
-        '200': {description: 结构化输出对象}
-        '404': {description: 运行未成功或不可见}
-  /flowgram/task/cancel:
-    put:
-      summary: 通过平台状态机取消原生工作流
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [taskID]
-              properties:
-                taskID: {type: string}
-      responses:
-        '200': {description: 返回 success 布尔值}
   /workflows/{id}/runs:
     post:
       summary: 按当前发布版本启动工作流
@@ -1041,33 +972,6 @@ components:
         deviceConnectorId: {type: string, nullable: true}
         toolId: {type: string, nullable: true}
     PlanBody:
-      oneOf:
-        - {$ref: '#/components/schemas/LegacyPlan'}
-        - {$ref: '#/components/schemas/FlowGramBody'}
-    FlowGramBody:
-      type: object
-      description: 仅用于 workflows。声明式图使用 entry 和 policy，节点 data 包含 ref 和 input，边使用 sourceNodeID 和 targetNodeID。自由布局读取 document，固定布局读取 execution。
-      required: [schemaVersion, layout, document]
-      properties:
-        schemaVersion: {type: integer, enum: [2]}
-        entry: {type: string}
-        policy: {$ref: '#/components/schemas/LegacyPlan/properties/policy'}
-        layout: {type: string, enum: [free, fixed]}
-        editor: {description: 编辑器视口和插件状态}
-        execution:
-          type: object
-          description: 固定布局可附加执行图，使用自由布局运行时格式
-          required: [nodes, edges]
-          properties:
-            nodes: {type: array, items: {type: object}}
-            edges: {type: array, items: {type: object}}
-        document:
-          type: object
-          required: [nodes]
-          properties:
-            nodes: {type: array, items: {type: object}}
-            edges: {type: array, items: {type: object}}
-    LegacyPlan:
       type: object
       description: 草稿发布时校验。固定图使用 entry、nodes、edges，动态计划使用 planner、evaluator、candidates，团队使用 members。动态计划必须提供 tokenBudget 和 timeoutSeconds。
       required: [schemaVersion, policy]
@@ -1125,14 +1029,7 @@ components:
       type: string
       description: 规范十进制正整数，最大值为 9223372036854775807
       pattern: '^[1-9][0-9]{0,18}$'
-  requestBodies:
-    FlowInputs:
-      required: true
-      content:
-        application/json:
-          schema: {type: object, additionalProperties: true}
   parameters:
-    FlowTask: {name: taskID, in: query, required: true, schema: {type: string}}
     Kind: {name: kind, in: path, required: true, schema: {type: string, enum: [workflows, teams]}}
     PlanKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
     Revision: {name: If-Match, in: header, required: true, schema: {type: string}}

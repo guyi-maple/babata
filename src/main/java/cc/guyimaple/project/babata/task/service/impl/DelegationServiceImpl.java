@@ -264,7 +264,7 @@ public class DelegationServiceImpl implements DelegationService {
             if (!available.containsAll(List.of(content.constraints().get("steps").split(",")))) throw new TaskConflict();
             var graph = body(content);
             plans.validateText(graph);
-            // 任务允许同名，画布定义名在账户内必须唯一。
+            // 任务允许同名，计划定义名在账户内必须唯一。
             var title = content.objective();
             var def = plans.create("workflows", title.substring(0, title.offsetByCodePoints(0,
                     Math.min(38, title.codePointCount(0, title.length())))) + " #" + id, graph);
