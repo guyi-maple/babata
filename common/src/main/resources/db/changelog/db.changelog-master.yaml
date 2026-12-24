@@ -13,3 +13,11 @@ databaseChangeLog:
             path: changes/001-baseline.sql
             relativeToChangelogFile: true
             splitStatements: false
+  - changeSet:
+      id: 002-configuration
+      author: babata
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: changes/002-configuration.sql
+            relativeToChangelogFile: true

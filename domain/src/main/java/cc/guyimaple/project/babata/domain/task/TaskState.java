@@ -7,7 +7,8 @@ public enum TaskState {
     /** 启用或暂停未来触发，结束的任务仅允许归档。 */
     public TaskState transitionTo(TaskState next) {
         boolean allowed = switch (this) {
-            case DRAFT, PAUSED -> next == ACTIVE || next == CANCELLED;
+            case PAUSED -> next == ACTIVE || next == COMPLETED || next == CANCELLED;
+            case DRAFT -> next == ACTIVE || next == CANCELLED;
             case ACTIVE -> next == PAUSED || next == COMPLETED || next == CANCELLED;
             case COMPLETED, CANCELLED -> next == ARCHIVED;
             case ARCHIVED -> false;

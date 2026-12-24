@@ -67,7 +67,12 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
         if ("builtin".equals(input.implementation()) && input.agentVersionId() != null
                 && input.deviceConnectorId() == null && input.toolId() == null) {
             var version = versions.findById(input.agentVersionId()).filter(v -> owner.equals(v.getOwnerId())).orElseThrow();
-            return view(instances.save(AgentConnectorEntity.builtin(version, name, false)), true);
+            // 旧版创建入口与配置工具共享原版的启停边界。
+            var origin = instances.findLockedByOwnerIdAndAgentVersionIdAndAutomaticTrue(owner,version.getId())
+                    .filter(AgentConnectorEntity::isEnabled).orElseThrow();
+            var row = AgentConnectorEntity.builtin(version, name, false);
+            row.setSourceId(origin.getId());
+            return view(instances.save(row), true);
         }
         if (!"local-acp".equals(input.implementation()) || input.agentVersionId() != null
                 || input.deviceConnectorId() == null || input.toolId() == null) throw new IllegalArgumentException();
@@ -85,8 +90,14 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
     @Override
     @Transactional
     public AgentConnectorView enable(Long id, boolean enabled) {
-        var row = instances.findByOwnerIdAndId(owners.currentId(), id).orElseThrow();
+        var row = instances.findLockedByOwnerIdAndId(owners.currentId(), id).orElseThrow();
+        if (enabled && (row.isRetired() || row.getSourceId()!=null && instances
+                .findByOwnerIdAndId(row.getOwnerId(),row.getSourceId()).filter(AgentConnectorEntity::isEnabled).isEmpty())) {
+            // 已退役版本和来源失效的副本均不可由旧入口恢复。
+            throw new cc.guyimaple.project.agent.registry.AgentConflict();
+        }
         row.setEnabled(enabled);
+        if (!enabled) instances.findByOwnerIdAndSourceId(row.getOwnerId(),id).forEach(c -> c.setEnabled(false));
         return view(row, row.getDeviceConnectorId() == null || supports(tools(), row.getDeviceConnectorId(), row.getToolId()));
     }
 
@@ -154,5 +165,29 @@ public class AgentConnectorServiceImpl implements AgentConnectorService {
                 return runtime.resume(handle, run, input, context);
             }
         };
+    }
+
+    /** 在来源锁内复用创建校验，派生实例不会获得不同的工具或模型版本。 */
+    @Transactional
+    public AgentConnectorView derive(Long sourceId, String name) {
+        var owner = owners.currentId();
+        var source = instances.findLockedByOwnerIdAndId(owner,sourceId)
+                .filter(c -> c.isEnabled() && c.getSourceId() == null).orElseThrow();
+        var result = create(new AgentConnectorInput(name,source.getImplementation(),source.getAgentVersionId(),
+                source.getDeviceConnectorId(),source.getToolId()));
+        instances.findByOwnerIdAndId(owner,result.id()).orElseThrow().setSourceId(sourceId);
+        return result;
+    }
+
+    /** 与派生操作共用行锁，永久退役当前版本并同步关闭派生副本。 */
+    @Transactional
+    public void retire(Long id) {
+        var row = instances.findLockedByOwnerIdAndId(owners.currentId(),id).orElseThrow();
+        row.setRetired(true);
+        row.setEnabled(false);
+        instances.findByOwnerIdAndSourceId(row.getOwnerId(),id).forEach(child -> {
+            child.setEnabled(false);
+            child.setRetired(true);
+        });
     }
 }

@@ -20,6 +20,8 @@ public class AgentConnectorEntity extends SuperEntity {
     private String implementation;
     private boolean automatic;
     private boolean enabled = true;
+    private boolean retired;
+    private Long sourceId;
     private Long agentId;
     private Long agentVersionId;
     private Long deviceConnectorId;

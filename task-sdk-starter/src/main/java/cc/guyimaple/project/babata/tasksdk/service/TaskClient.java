@@ -25,4 +25,7 @@ public interface TaskClient {
     /** 在当前账户检索目标相关的能力描述与可用状态，不授予执行权。 */
     tools.jackson.databind.JsonNode discover(DiscoveryRequest request);
 
+
+    /** 通过可信会话提交配置建议，不允许模型自行签发许可。 */
+    String configure(ConfigurationTurn turn);
 }

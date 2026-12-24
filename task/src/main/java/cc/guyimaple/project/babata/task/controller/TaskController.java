@@ -48,8 +48,26 @@ public class TaskController {
     /** 查询已确认的偏好、进度与指定业务键的回执。 */
     @GetMapping("/tasks/{id}/progress")
     public Map<String,Object> progress(@PathVariable("id") String task,
+                                        @RequestParam(value = "namespace", required = false) String namespace,
                                         @RequestParam(value = "key", required = false) String key) {
-        return progress.read(id(task), key);
+        return namespace == null ? progress.read(id(task), key) : progress.read(id(task), namespace, key);
+    }
+
+    /** 以二进制附件交付已核验的小型资产，禁止共享缓存。 */
+    @GetMapping(value = "/tasks/{id}/progress/asset", produces = "application/octet-stream")
+    public ResponseEntity<byte[]> asset(@PathVariable("id") String task, @RequestParam("namespace") String namespace,
+                                         @RequestParam("key") String key) {
+        return ResponseEntity.ok().header("Cache-Control","private, no-store")
+                .header("Content-Disposition","attachment")
+                .body(progress.asset(id(task),namespace,key));
+    }
+
+    /** 删除本人已过保留期的资产引用，保留操作回执。 */
+    @DeleteMapping("/tasks/{id}/progress/result")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void purge(@PathVariable("id") String task, @RequestParam("namespace") String namespace,
+                      @RequestParam("key") String key) {
+        progress.purge(id(task),namespace,key);
     }
 
     /** 绑定当前账户内的已发布智能体，返回启用的手动任务标识。 */

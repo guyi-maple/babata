@@ -26,4 +26,10 @@ public interface AgentConnectorService {
 
     /** 向当前账户的设备或内置运行转发取消请求。 */
     void cancel(java.util.UUID id);
+
+    /** 仅从本人已启用的原始实例派生，保持实现与设备工具不变。 */
+    AgentConnectorView derive(Long sourceId, String name);
+
+    /** 永久关闭本次配置生成的绑定，后续执行必须获得新许可。 */
+    void retire(Long id);
 }

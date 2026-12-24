@@ -8,4 +8,8 @@ import java.util.Optional;
 public interface TaskProgressRepository extends JpaRepository<TaskProgressEntity, Long> {
     /** 查询既有授权、游标或回执，禁止按运行号重复记账。 */
     Optional<TaskProgressEntity> findByOwnerIdAndTaskIdAndBusinessKey(Long owner, Long task, String key);
+
+    /** 在选定命名空间按最近活动查回执，避免加载内联资产内容。 */
+    java.util.List<TaskProgressEntity> findTop10ByOwnerIdAndTaskIdAndBusinessKeyStartingWithOrderByUpdateAtDescIdDesc(
+            Long owner, Long task, String prefix);
 }

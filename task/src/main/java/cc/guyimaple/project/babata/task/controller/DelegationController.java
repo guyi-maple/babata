@@ -58,4 +58,12 @@ public class DelegationController {
         return tasks.discover(request);
     }
 
+
+    /** 先验证服务身份，配置工具不暴露用户许可签发操作。 */
+    @PostMapping("/configure")
+    public String configure(@RequestHeader(value = "X-Babata-Service", defaultValue = "") String key,
+                            @RequestBody ConfigurationTurn turn) {
+        verify(key);
+        return tasks.configure(turn);
+    }
 }

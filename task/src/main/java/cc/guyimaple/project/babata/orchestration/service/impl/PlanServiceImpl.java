@@ -40,6 +40,7 @@ import static cc.guyimaple.project.babata.orchestration.PlanCompiler.*;
 public class PlanServiceImpl implements PlanService, OrchestrationProvider {
     private final cc.guyimaple.project.babata.capability.service.CapabilitySearch catalog;
     private final GatewayPublicationRepository publications;
+    private final cc.guyimaple.project.babata.task.service.TaskRevisions revisionLog;
     private final List<PlanAdapter> adapters;
     private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final OwnerContext owners;
@@ -176,6 +177,7 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         if (key.isBlank() || key.length() > 128) throw new IllegalArgumentException();
         var owner = owners.currentId();
         var def = definitions.findLockedByOwnerIdAndKindAndId(owner, kind, id).orElseThrow();
+        revisionLog.lockTimer(owner,def.getTaskId());
         var task = tasks.findLockedByOwnerIdAndId(owner, def.getTaskId()).orElseThrow();
         // 已确认的任务只能用绑定的输入和版本运行，画布发布不改变持续授权。
         if (task.getPolicySnapshot().containsKey("boundVersion")) {
@@ -216,7 +218,10 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
         if (prior.isPresent()) return prior.get().getId();
         var policy = task.getPolicySnapshot();
         var version = versions.findByOwnerIdAndId(owner, Long.valueOf((String) policy.get("boundVersion"))).orElseThrow();
-        return enqueue(task, version, key, Map.of("text", policy.get("input")), now, overlap, true);
+        var text = revisionLog.text(task);
+        var run = enqueue(task, version, key, Map.of("text", text), now, overlap, true);
+        revisionLog.finishIfDue(task);
+        return run;
     }
 
     private long enqueue(TaskEntity task, PlanVersionEntity version, String triggerKey, Map<String,Object> input,
@@ -266,7 +271,8 @@ public class PlanServiceImpl implements PlanService, OrchestrationProvider {
             // 只传递本次授权范围，不从随后发布的定义继承新权限。
             policy.put("textOnly", true);
             snapshot.put("triggerVersion", task.getTriggerVersion());
-            snapshot.put("trigger", task.getPolicySnapshot());
+            snapshot.put("trigger", new HashMap<>(task.getPolicySnapshot()));
+            snapshot.put("spec", revisionLog.snapshot(task));
         }
         run.setVersionSnapshot(snapshot);
         runs.save(run);

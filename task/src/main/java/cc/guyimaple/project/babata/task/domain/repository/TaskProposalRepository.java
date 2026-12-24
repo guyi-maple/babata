@@ -20,4 +20,7 @@ public interface TaskProposalRepository extends JpaRepository<TaskProposalEntity
     /** 锁定当前提案，保证版本检查与写入原子完成。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<TaskProposalEntity> findLockedByOwnerIdAndId(Long owner, Long id);
+
+    /** 按任务汇集不同会话已确认的操作，保留提案编号。 */
+    java.util.List<TaskProposalEntity> findTop10ByOwnerIdAndTaskIdOrderBySubmittedAtDesc(Long owner, Long task);
 }

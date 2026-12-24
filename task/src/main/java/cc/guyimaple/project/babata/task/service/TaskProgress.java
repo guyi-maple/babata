@@ -20,4 +20,17 @@ public interface TaskProgress {
 
     /** 记录已验证的外部回执、结果引用和新游标，同键不得覆盖。 */
     void settle(long task, TaskEffect effect, String receipt, String result, String cursor);
+
+    /** 按授权命名空间查询历史游标和结果，不允许跨账户读取。 */
+    Map<String,Object> read(long task, String namespace, String key);
+
+    /** 只清理已过保留期的结果引用，保留去重凭证。 */
+    void purge(long task, String namespace, String key);
+
+    /** 适配器核对来源步骤和摘要后随回执原子登记小型资产。 */
+    void settleAsset(long task, TaskEffect effect, String receipt, String result, String cursor,
+                     long stepId, byte[] content, String sha256);
+
+    /** 仅向所属账户返回通过完整性校验的资产内容。 */
+    byte[] asset(long task, String namespace, String key);
 }

@@ -47,4 +47,7 @@ public interface TaskWaitRepository extends JpaRepository<TaskWaitEntity, Long> 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     java.util.List<TaskWaitEntity> findLockedByOwnerIdAndRunIdInAndPhaseInOrderById(Long owner, java.util.List<Long> ids, java.util.List<String> phases);
 
+
+    /** 批量核对近期运行中的待审批和未决对账项。 */
+    List<TaskWaitEntity> findByOwnerIdAndRunIdInAndPhaseIn(Long owner, List<Long> runs, List<String> phases);
 }

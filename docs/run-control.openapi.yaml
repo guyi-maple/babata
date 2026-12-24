@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Babata 运行控制
-  version: 1.9.0
+  version: 1.11.0
 servers:
   - url: /api/v1
 security:
@@ -27,6 +27,97 @@ paths:
                     id: {$ref: '#/components/schemas/Id'}
                     data: {type: object}
         '404': {description: 未找到本人任务}
+  /configurations:
+    get:
+      summary: 返回本人每项配置的当前修订、草稿、发布内容和绑定
+      responses:
+        '200':
+          description: 当前账户配置，未绑定时 ref 为空
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ConfigurationReceipt'}}
+    post:
+      summary: 本人操作配置或对指定修订签发一次助手许可
+      parameters:
+        - {$ref: '#/components/parameters/PlanKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfigurationCommand'}
+      responses:
+        '200':
+          description: 操作回执、预检或复用结果。CONFLICT 返回当前修订和请求差异，BLOCKED 说明未满足的依赖
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConfigurationReceipt'}
+        '400': {description: 配置字段、预算或引用格式非法}
+        '403': {description: 无用户权限}
+        '409': {description: 幂等键冲突、执行绑定失效或授权不适用}
+  /configurations/{kind}/{name}/history:
+    get:
+      summary: 按修订倒序查询本人配置事件及操作来源
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 本人历史版本，下一页见 X-Next-Cursor
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ConfigurationReceipt'}}
+  /delegations/configure:
+    post:
+      summary: 受信会话工具。仅允许目录、预检、草拟和执行预授权的单项操作
+      parameters:
+        - {name: X-Babata-Service, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId, messageId, command]
+              properties:
+                conversationId: {type: integer, format: int64}
+                messageId: {type: integer, format: int64}
+                command:
+                  oneOf:
+                    - {$ref: '#/components/schemas/ConfigurationCommand'}
+                    - type: object
+                      required: [operation]
+                      properties:
+                        operation: {type: string, enum: [LIST]}
+      responses:
+        '200': {description: 文本结果，缺少单次许可返回 NEEDS_PERMISSION，禁止自授权}
+        '404': {description: 未通过服务身份校验}
+  /delegations/manage:
+    post:
+      summary: 受信会话查询当前账户任务或生成绑定当前版本的待确认操作
+      parameters:
+        - {name: X-Babata-Service, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId, messageId, task, operation]
+              properties:
+                conversationId: {type: integer, format: int64}
+                messageId: {type: integer, format: int64}
+                task: {type: string, description: 编号、目标片段或状态}
+                operation: {type: string, enum: [HISTORY, REVISE, RESCHEDULE, REBIND, PAUSE, RESUME, CANCEL_RUN, STOP]}
+                cron: {type: string}
+                timezone: {type: string}
+                runId: {type: string}
+                patch: {$ref: '#/components/schemas/TaskRequirements'}
+                cursorMode: {type: string, enum: [KEEP, RESET], default: KEEP}
+      responses:
+        '200': {description: text 为查询结果或澄清提示，变更通过 proposalId 进入决定接口}
+        '409': {description: 任务状态或绑定失效}
   /delegations/preview:
     post:
       summary: 受信会话服务按本轮来源和版本化能力引用生成待确认提案
@@ -45,6 +136,7 @@ paths:
                 executorRef: {type: string}
                 objective: {type: string}
                 input: {type: string, description: 结构化参数使用 JSON 序列化，文本助手保留原文}
+                requirements: {$ref: '#/components/schemas/TaskRequirements'}
                 steps: {type: array, items: {type: string}}
                 tokenBudget: {type: integer}
                 misfire: {type: string, enum: [SKIP, ONCE]}
@@ -652,7 +744,77 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/Id'}
       responses:
-        '200': {description: 任务详情，ETag 为修订号}
+        '200':
+          description: 任务详情，ETag 为乐观锁版本，已绑定的持续任务包含 spec
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  spec: {$ref: '#/components/schemas/TaskSpec'}
+  /tasks/{id}/authorization:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {$ref: '#/components/parameters/Revision'}
+    put:
+      summary: 确认当前任务唯一生效的精确授权和偏好
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [preferences, operation, target, payload, quota, expiresAt]
+              properties:
+                namespace: {type: string, pattern: '^[a-zA-Z0-9_-]{1,64}$', default: default}
+                preferences: {type: object, additionalProperties: {type: string}}
+                operation: {type: string}
+                target: {type: string}
+                payload: {type: string}
+                quota: {type: integer, minimum: 1}
+                expiresAt: {type: string, format: date-time}
+      responses:
+        '204': {description: 已授权}
+        '409': {description: 任务状态或版本冲突}
+    delete:
+      summary: 撤销当前授权，保留对账凭证
+      responses:
+        '204': {description: 已撤销}
+  /tasks/{id}/progress:
+    get:
+      summary: 查看指定命名空间的偏好、授权、游标与可选业务键回执
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: namespace, in: query, schema: {type: string}}
+        - {name: key, in: query, schema: {type: string}}
+      responses:
+        '200': {description: 返回 namespace、config、bound、position、effect 和近期回执 recent}
+        '409': {description: 结果引用摘要不匹配}
+  /tasks/{id}/progress/asset:
+    get:
+      summary: 下载本人任务的已校验资产
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: namespace, in: query, required: true, schema: {type: string}}
+        - {name: key, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 最多 1 MiB 的附件
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '404': {description: 不存在、无权访问或已清理}
+        '409': {description: 内容校验失败}
+  /tasks/{id}/progress/result:
+    delete:
+      summary: 清理保留满 30 天的结果引用和附件，保留摘要和去重记录
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: namespace, in: query, required: true, schema: {type: string}}
+        - {name: key, in: query, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 已清理}
+        '409': {description: 尚未确认或未到清理时间}
   /tasks/{id}/activate:
     post:
       summary: 恢复未来触发
@@ -766,6 +928,101 @@ components:
               retryable: {type: boolean}
               usage: {type: object}
   schemas:
+    ConfigurationCommand:
+      type: object
+      required: [kind, name, operation, expected]
+      properties:
+        kind: {type: string, enum: [AGENT, SKILL, CONNECTOR, WORKFLOW]}
+        name: {type: string, minLength: 1, maxLength: 64}
+        expected: {type: integer, format: int64, minimum: 0, description: 首次创建传 0，其余操作使用当前事件修订}
+        operation: {type: string, enum: [DRAFT, CHECK, TRIAL, PUBLISH, BIND, DISABLE, ROLLBACK, AUTHORIZE, REVOKE]}
+        permit: {type: string, enum: [PUBLISH, BIND, DISABLE, ROLLBACK], description: 仅本人 AUTHORIZE 使用}
+        rollbackTo: {type: integer, format: int64, description: 回退及其许可必须指向同一历史发布修订}
+        body:
+          description: 仅 DRAFT 提交完整正文，不接受凭据或可执行插件
+          oneOf:
+            - type: object
+              required: [text]
+              additionalProperties: false
+              properties:
+                text: {type: string, maxLength: 15000}
+            - type: object
+              required: [instructions]
+              additionalProperties: false
+              properties:
+                instructions: {type: string, maxLength: 16000}
+                model: {type: string, description: 已有模型版本引用，缺失时仅保存草稿}
+                skill: {type: string, description: 已发布文本技能的 release}
+            - type: object
+              required: [implementation]
+              additionalProperties: false
+              properties:
+                implementation: {type: string, description: builtin 或 local-acp，未知实现仅保存草稿}
+                source: {type: string, description: 本人已启用的原始连接器引用}
+            - type: object
+              required: [steps, tokenBudget]
+              additionalProperties: false
+              properties:
+                steps: {type: array, minItems: 1, maxItems: 20, items: {type: string}}
+                tokenBudget: {type: integer, minimum: 1, maximum: 131072}
+    ConfigurationReceipt:
+      type: object
+      properties:
+        id: {type: string}
+        kind: {type: string}
+        name: {type: string}
+        revision: {type: integer, format: int64}
+        operation: {type: string}
+        source: {type: string}
+        createdAt: {type: string, format: date-time}
+        enabled: {type: boolean}
+        release: {type: string}
+        ref: {type: string}
+        state: {type: object, additionalProperties: true}
+        status: {type: string, enum: [READY, BLOCKED, REUSE, CONFLICT, NEEDS_PERMISSION]}
+        impact: {type: object}
+        trial: {type: object}
+        before: {type: object}
+        after: {type: object}
+    TaskSpec:
+      type: object
+      required: [schemaVersion, objective, executor, input, failurePolicy, requirements]
+      properties:
+        schemaVersion: {type: integer, enum: [1]}
+        objective: {type: string}
+        executor: {type: string}
+        input: {type: string}
+        requirements: {$ref: '#/components/schemas/TaskRequirements'}
+        preferences: {type: object, additionalProperties: {type: string}}
+        namespace: {type: string}
+        cursorEpoch: {type: string}
+        boundVersion: {type: string}
+        binding: {type: string}
+        publication: {type: string}
+        grantRevision: {type: string}
+        type: {type: string, enum: [CRON, EVENT, MANUAL, IMMEDIATE]}
+        cron: {type: string}
+        timezone: {type: string}
+        misfire: {type: string, enum: [ONCE, SKIP]}
+        event: {type: string}
+        allowOverlap: {type: boolean}
+        tokenBudget: {type: integer}
+        timeoutSeconds: {type: integer}
+        failurePolicy: {type: string}
+    TaskRequirements:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: 版本 1，合并后最多 8192 字节。约束和交付按字段合并，null 删除字段。停止与验收整组替换。
+      properties:
+        constraints: {type: object, additionalProperties: true}
+        delivery: {type: object, additionalProperties: true}
+        acceptance: {type: array, minItems: 1, items: {type: string, minLength: 1}}
+        stop:
+          type: object
+          additionalProperties: false
+          properties:
+            maxRuns: {type: integer, minimum: 1, maximum: 100000, description: 任务累计启动上限，空对象解除限制}
     Publication:
       type: object
       required: [ref, binding, revision, enabled]

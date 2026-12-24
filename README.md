@@ -33,7 +33,7 @@ java -jar conversation/target/conversation-1.0-SNAPSHOT-exec.jar --spring.config
 
 ## 数据库初始化
 
-以 PostgreSQL 17 空库启动任一后端服务，Liquibase 通过 [主清单](common/src/main/resources/db/changelog/db.changelog-master.yaml) 一次执行 [001-baseline.sql](common/src/main/resources/db/changelog/changes/001-baseline.sql)。它创建 40 张应用表和对应的约束、索引、函数与触发器，只插入调度互斥行 `scheduler_gate.id = 1`。另有两张 Liquibase 管理表。重复启动保留已有数据。
+以 PostgreSQL 17 空库启动任一后端服务，Liquibase 通过 [主清单](common/src/main/resources/db/changelog/db.changelog-master.yaml) 先执行 [001-baseline.sql](common/src/main/resources/db/changelog/changes/001-baseline.sql)。它创建 40 张应用表和对应的约束、索引、函数与触发器，只插入调度互斥行 `scheduler_gate.id = 1`。随后执行 002-configuration，应用表总数为 41。另有两张 Liquibase 管理表。重复启动保留已有数据。
 
 本次开发期重建以 `001-baseline` 为新起点，原 001–033 的库不能直接升级。请为新部署使用空库，勿只清除 Liquibase 历史。若需要保留旧数据，请将旧库和对应旧版本隔离，单独规划导入。切换前可用独立数据库验证，回退时恢复匹配版本的服务和数据库。初始化脚本不含清库操作。
 
@@ -188,22 +188,67 @@ mvn -pl application -am test '-Dtest=SecurityIntegrationTest#planning*+babata*,T
 
 1. 配置 Babata 和已发布的内置文本助手。发送“每天上海时间九点，先让整理助手整理以下测试数据，再让摘要助手汇总”，附上测试文本。核对任务卡中的执行顺序、输入、预算、时区和触发策略，确认后可关闭网页。
 2. 定时任务等待首个到期点。任务中心显示下次执行时间、运行历史和每轮成果。每轮使用确认时的输入，后续节点读取上一步输出。文本流程不会自动从外部站点拉取新数据。
-3. 在另一会话按任务编号或准确名称询问历史，或要求“改为每天下午三点”“暂停”“恢复”“取消指定运行”“结束”。同名时补充编号。变更需确认，旧版本冲突时重新核对。结束只关闭未来入口，取消进行中的运行需指定运行编号。
+3. 在另一会话按任务编号、目标关键词或状态询问历史，或要求“改为每天下午三点”“暂停”“恢复”“取消指定运行”“结束”。同名时补充编号。变更需确认，旧版本冲突时重新核对。暂停保留在途工作，恢复按 SKIP 跳过或 ONCE 最多补一轮。结束会关闭触发并请求取消所有在途运行，未决操作仍须对账。
 4. 在工作流工作室打开带提案编号的定义，可用 FlowGram 编辑并发布。发布后在 Babata 对话中要求该任务采用最新流程，核对图和预算后确认。原有运行保留原版本。
 
 |入口|行为|
 |---|---|
-|`POST /api/v1/delegations/manage`|受信会话 SDK 调用。HISTORY 查询最近十次修订和运行。PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
+|`POST /api/v1/delegations/manage`|受信会话 SDK 调用。HISTORY 查询最近十次修订和运行。REVISE、PAUSE、RESUME、STOP、RESCHEDULE、REBIND、CANCEL_RUN 生成变更提案，沿用决定接口|
 |`POST /api/v1/tasks/{id}/events`|使用账户令牌、`Idempotency-Key` 消息编号和 `{"event":"ready"}`，仅匹配已绑定事件名的任务。重复投递返回同一运行。唤醒等待步骤仍使用 `POST /api/v1/signals`|
-|`PUT /api/v1/tasks/{id}/authorization`|用 If-Match 任务版本确认 preferences 字符串映射、operation、target、payload、quota 和 expiresAt（UTC 时间）。同一任务同时保留一项生效范围，更新替换原授权|
+|`PUT /api/v1/tasks/{id}/authorization`|用 If-Match 任务版本确认可选 namespace（默认 default）、preferences 字符串映射、operation、target、payload、quota 和 expiresAt（UTC 时间）。同一任务同时保留一项生效范围，更新替换原授权|
 |`DELETE /api/v1/tasks/{id}/authorization`|用 If-Match 撤销当前授权|
 |`GET /api/v1/tasks/{id}/progress?key=业务键`|查询偏好、余额、游标和回执。外部调用预占和对账仅供任务模块内部适配器使用|
+
+持续文本流程和直接能力委派的详情包含 `spec`。例如在另一会话提出“把摘要改成表格，最多运行三次，保留进度”。对话服务用 `REVISE` 生成提案，用户核对新旧要求并确认。示例增量如下。
+
+```json
+{"patch":{"constraints":{"language":"zh"},"delivery":{"format":"表格"},"acceptance":["列出来源"],"stop":{"maxRuns":3}},"cursorMode":"KEEP"}
+```
+
+- 创建时使用 `requirements`。约束和交付按字段合并，用 null 删除字段。验收数组和停止条件整组替换，空停止对象解除上限。累计次数含已启动的失败和取消轮次，达到上限后任务自动完成，最后一轮继续交付。文本要求交给文本执行器，结构化能力保留原授权输入，交付描述不会创建外发权限。
+- 修订仅影响未来运行，原有外部写入授权失效。KEEP 沿用当前进度，RESET 切换任务游标世代，不删除回执。修改对象键语义时另行确认新命名空间的授权。旧请求只按原空间和原键对账。
+- 内部适配器可通过 `TaskProgress.settleAsset` 登记来源步骤、SHA-256 和最多 1 MiB 的内容。用 `GET /api/v1/tasks/{id}/progress/asset?namespace=default&key=业务键` 下载。确认满 30 天后可用同参数向 `/progress/result` 发 DELETE 清理内容和引用，保留审计摘要和去重凭证。
+- 升级复用基线 JSONB 和业务键，无 DDL。回退前暂停带新规格的活动任务，备份任务、进度和回执，等待在途运行并核对未决操作。会话和任务服务一起回退。旧版不能识别停止上限、命名空间或新游标，保持这些任务暂停，禁止用旧版重新派发。
 
 执行专项回归需要 JDK 21、Docker 和 PostgreSQL 17 测试镜像。
 
 ```bash
-mvn -pl application -am test '-Dtest=SecurityIntegrationTest#b2*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
+mvn -pl application -am test '-Dtest=SecurityIntegrationTest#g4*+b2*+babata*,TaskMigrationTest,ArchitectureTest,SourceLayoutTest' -Dsurefire.failIfNoSpecifiedTests=false
 ```
+
+## 按需配置与授权
+
+用户通过 `/api/v1/configurations` 操作，Babata 通过会话 SDK 的 `configuration` 动作建议配置。两者使用相同的预检、版本和绑定规则。优先复用现有发布版本，单次组合继续走任务提案。需要长期复用时才保存配置。
+
+|类型|草稿 body 和边界|
+|---|---|
+|SKILL|`text` 为最多 15000 字符的纯文本。发布后返回 `release`，可由 Agent 引用，不安装依赖或执行代码|
+|AGENT|`instructions` 最多 16000 字符、`model` 为 `model:连接器编号@修订编号`，可附 `skill` 引用。绑定时固定模型和技能文本，不授予其他工具权限|
+|WORKFLOW|`steps` 为 1–20 个 `agent-connector:编号@1` 内置文本助手，`tokenBudget` 为 1–131072。复杂图仍使用工作流编辑器|
+|CONNECTOR|`implementation` 仅支持 builtin 和 local-acp，`source` 引用本人已启用的原始 Agent 连接器。派生不替换设备、工具或版本。模型凭据和设备配对继续使用专用入口|
+
+**用户直接配置**　带用户令牌和不同的 `Idempotency-Key` 向 `POST /api/v1/configurations` 提交下列 JSON，每次提交一行。新建时 `expected` 为 0，其余操作使用最新事件的 `revision`。同键同内容重放原回执，同键不同内容返回 409。版本不匹配时返回 `status=CONFLICT` 和差异，不修改状态。
+
+```json
+{"kind":"SKILL","name":"引用格式","operation":"DRAFT","expected":0,"body":{"text":"标注引用来源。"}}
+{"kind":"SKILL","name":"引用格式","operation":"CHECK","expected":1}
+{"kind":"SKILL","name":"引用格式","operation":"TRIAL","expected":1}
+{"kind":"SKILL","name":"引用格式","operation":"PUBLISH","expected":1}
+```
+
+- `DRAFT` 提交完整正文。已有相同发布内容和依赖时返回 `REUSE`。合法草稿缺实现、凭据或可用依赖时返回 `state.check.status=BLOCKED`，接入后重新草拟。不要把密钥放入指令或对话。
+- `CHECK` 返回前后内容及受影响的配置、任务或工作流。只读检查不推进修订。`TRIAL` 采用相同预检，在本地模拟文本传递或检查固定引用，不请求模型、联网派发或产生真实计费结果。
+- `PUBLISH` 生成不可变配置引用，替换时关闭原执行绑定。对可执行配置另行提交 `BIND`，通过原有服务生成具体实例并从账户目录重新解析 `ref`。配置操作不会启动运行，使用新版本仍走原委派确认及外部操作审批。
+- `DISABLE` 停用发布内容并关闭绑定。`REVOKE` 撤销单次许可和当前执行绑定。停用工作流沿用结束任务语义，停用连接器会阻止后续调用。已经复制到 Agent 快照中的技能文本不被改写。`ROLLBACK` 附历史发布修订号 `rollbackTo`，重检旧正文并追加新发布版本，不恢复执行绑定或许可。
+- `GET /api/v1/configurations` 查询当前状态，`GET /api/v1/configurations/{kind}/{name}/history` 按修订倒序查看来源、时间和历史内容。权限以当前账户和实际目录状态为准，历史引用只用于核对。
+
+**Babata 代配置**　助手可查询 `LIST`、保存草稿、检查和试运行。用户核对草稿后，可在本人配置入口提交以下命令，授权助手发布指定修订。该例中许可事件把修订推进至 2，助手以 `expected=2` 提交 PUBLISH。绑定、停用、回退分别签发一次许可，回退许可还要固定 `rollbackTo`。任何后续变更都会消耗或清除原许可。助手不能自批，也不能通过任务线程签发许可。
+
+```json
+{"kind":"SKILL","name":"引用格式","operation":"AUTHORIZE","expected":1,"permit":"PUBLISH"}
+```
+
+**升级和回退**　备份数据库并同步升级任务服务和会话 SDK。Liquibase 在基线后追加 [002-configuration.sql](common/src/main/resources/db/changelog/changes/002-configuration.sql)，新增配置事件表和连接器来源、退役标志。回退前停止配置写入与派发，核对新建实例、撤权记录和在途运行，保留新库备份。旧版不识别退役标志，应恢复升级前数据库与匹配服务，在恢复派发前重新核对并落实升级后发生的撤权。勿单独删除变更记录。
 
 ## 指定电脑
 

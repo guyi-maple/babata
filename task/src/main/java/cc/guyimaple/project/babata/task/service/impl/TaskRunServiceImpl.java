@@ -51,7 +51,9 @@ public class TaskRunServiceImpl implements TaskRunService {
         if (run.getState() == cc.guyimaple.project.babata.domain.task.ExecutionState.WAITING_USER
                 || run.getState() == cc.guyimaple.project.babata.domain.task.ExecutionState.WAITING_EVENT) {
             waiting.forEach(w -> {
-                w.setPhase("CANCELLED");
+                // 已派发的操作可能在取消后到达，只保留对账入口，禁止再次派发。
+                w.setPhase(java.util.Set.of("ACCEPTED","RECONCILE").contains(w.getPhase())
+                        ? "CANCELLED_PENDING" : "CANCELLED");
                 if (w.getInvocationId() != null && w.getConsumedAt() == null) {
                     channels.stream().filter(a -> a.supports(w.getKind())).forEach(a -> a.release(w));
                 }

@@ -36,4 +36,7 @@ public interface TaskRunRepository extends JpaRepository<TaskRunEntity, Long> {
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     java.util.List<TaskRunEntity> findLockedByOwnerIdAndIdInOrderById(Long owner, java.util.List<Long> ids);
 
+
+    /** 一次加载需要协作取消的全部非终态运行。 */
+    java.util.List<TaskRunEntity> findByOwnerIdAndTaskIdAndStateNotIn(Long owner, Long task, Set<ExecutionState> terminal);
 }

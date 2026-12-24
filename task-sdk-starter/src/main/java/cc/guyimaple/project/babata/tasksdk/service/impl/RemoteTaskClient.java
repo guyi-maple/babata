@@ -45,4 +45,9 @@ public class RemoteTaskClient implements TaskClient {
         return http.post().uri("/discover").body(request).retrieve().body(tools.jackson.databind.JsonNode.class);
     }
 
+
+    /** 将配置建议和消息来源交给远端任务服务复核。 */
+    public String configure(ConfigurationTurn turn) {
+        return http.post().uri("/configure").body(turn).retrieve().body(String.class);
+    }
 }

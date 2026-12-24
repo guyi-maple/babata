@@ -171,6 +171,17 @@ class SecurityIntegrationTest {
                         yield Map.of("action","acp","deviceId",office.get("deviceId").asString(),
                                 "ref",office.get("ref").asString(),"objective","修复加法","input",ENGINEERING_REQUEST);
                     }
+                    case "漏掉补一次" -> Map.of("action","delegate","objective","测试汇总","ref",ref,
+                            "input","stream-case data","trigger",Map.of("type","CRON","cron","0 0 10 * * *","timezone","Asia/Shanghai"),
+                            "misfire","ONCE");
+                    case "重置进度" -> Map.of("action","manage","task","测试汇总","operation","REVISE",
+                            "patch",Map.of("constraints",Map.of("range","new")),"cursorMode","RESET");
+                    case "分两轮生成摘要" -> Map.of("action","delegate","objective","跨会话摘要","ref",ref,
+                            "input","stream-case data","trigger",Map.of("type","CRON","cron","0 0 10 * * *","timezone","Asia/Shanghai"),
+                            "requirements",Map.of("delivery",Map.of("format","初稿"),"stop",Map.of("maxRuns",2)));
+                    case "最近摘要的结果" -> Map.of("action","manage","task","摘要","operation","HISTORY");
+                    case "摘要改用表格" -> Map.of("action","manage","task","摘要","operation","REVISE",
+                            "patch",Map.of("delivery",Map.of("format","表格"),"constraints",Map.of("limit",3)));
                     case "每天九点汇总测试数据", "事件汇总" -> Map.of("action","delegate","objective","测试汇总",
                             "input","stream-case data","ref",ref,"steps",List.of(ref,ref),
                             "trigger", text.startsWith("每天") ? Map.of("type","CRON","cron","0 0 9 * * *","timezone","Asia/Shanghai")
@@ -315,7 +326,9 @@ class SecurityIntegrationTest {
     }
 
     @AfterAll
-    static void close() {
+    static void close(@Autowired org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler scheduler) {
+        // 先停止周期任务，避免关闭临时数据库后仍有轮询线程申请连接。
+        scheduler.shutdown();
         if (keys != null) keys.stop(0);
         DB.close();
     }
@@ -1653,6 +1666,269 @@ class SecurityIntegrationTest {
         }
         assertEquals("[]", api(owner, "workflows", null, 200));
         assertEquals("[]", api(owner, "tasks", null, 200));
+    }
+
+    private tools.jackson.databind.JsonNode config(String owner, String kind, String name, String operation,
+                                                   int expected, Map<String,Object> extra) throws Exception {
+        var json = JsonMapper.builder().build();
+        var request = new java.util.HashMap<String,Object>(extra);
+        request.put("kind",kind);
+        request.put("name",name);
+        request.put("operation",operation);
+        request.put("expected",expected);
+        var key = UUID.randomUUID().toString();
+        var body = json.writeValueAsString(request);
+        var result = json.readTree(api(owner,"configurations",body,200,key));
+        assertEquals(result,json.readTree(api(owner,"configurations",body,200,key)));
+        return result;
+    }
+
+    private tools.jackson.databind.JsonNode suggested(String owner, String chat, String operation,
+                                                       int expected, Map<String,Object> extra) throws Exception {
+        var json = JsonMapper.builder().build();
+        var command = new java.util.HashMap<String,Object>(extra);
+        command.put("kind","WORKFLOW");
+        command.put("name","managed");
+        command.put("operation",operation);
+        command.put("expected",expected);
+        var text = "执行已选流程 " + json.writeValueAsString(Map.of("action","configuration","command",command));
+        return json.readTree(turn(owner,chat,text,UUID.randomUUID().toString()));
+    }
+
+    /** 用户直接配置文本技能和助手，关联现有模型并检查派生实例撤权。 */
+    @Test
+    void g5OwnerLifecycle() throws Exception {
+        var owner = jwt("g5-owner",ISSUER,AUD,Instant.now().plusSeconds(600),signingKey);
+        var other = jwt("g5-other",ISSUER,AUD,Instant.now().plusSeconds(600),signingKey);
+        var json = JsonMapper.builder().build();
+        publishTaskAgent(owner,"base");
+        var model = json.readTree(api(owner,"connectors/models",null,200)).get(0);
+        var ref = "model:"+model.get("id").asString()+"@"+model.get("revisionId").asString();
+        var skill = Map.<String,Object>of("body",Map.of("text","保留来源"));
+        config(owner,"SKILL","format","DRAFT",0,skill);
+        var release = config(owner,"SKILL","format","PUBLISH",1,Map.of()).get("release").asString();
+        assertEquals("REUSE",config(owner,"SKILL","copy","DRAFT",0,skill).get("status").asString());
+        var agent = Map.<String,Object>of("body",Map.of("model",ref,"instructions","整理","skill",release));
+        var draft = config(owner,"AGENT","writer","DRAFT",0,agent);
+        assertEquals("READY",draft.at("/state/check/status").asString(),draft.toString());
+        var before = modelRequests.get();
+        assertEquals(0,config(owner,"AGENT","writer","TRIAL",1,Map.of()).at("/trial/externalCalls").asInt());
+        assertEquals(before,modelRequests.get());
+        assertEquals("CONFLICT",config(owner,"AGENT","writer","PUBLISH",0,Map.of()).get("status").asString());
+        assertEquals("",config(owner,"AGENT","writer","PUBLISH",1,Map.of()).get("ref").asString());
+        assertEquals(1,json.readTree(api(owner,"connectors/agents",null,200)).size());
+        var target = config(owner,"AGENT","writer","BIND",2,Map.of()).get("ref").asString();
+        assertTrue(target.startsWith("agent-connector:"));
+        var binding = Map.<String,Object>of("body",Map.of("implementation","builtin","source",target));
+        config(owner,"CONNECTOR","alias","DRAFT",0,binding);
+        config(owner,"CONNECTOR","alias","PUBLISH",1,Map.of());
+        var alias = config(owner,"CONNECTOR","alias","BIND",2,Map.of()).get("ref").asString();
+        assertNotEquals(target,alias);
+        assertTrue(config(owner,"AGENT","writer","CHECK",3,Map.of()).at("/impact/configurations").toString().contains("alias"));
+        config(owner,"AGENT","writer","REVOKE",3,Map.of());
+        var list = json.readTree(api(owner,"connectors/agents",null,200));
+        assertEquals(3,list.size());
+        assertEquals(1,list.values().stream().filter(c -> c.get("enabled").asBoolean()).count());
+        // 即便知道已撤销版本的编号，旧创建接口也不能恢复执行权。
+        var oldVersion = list.values().stream().filter(c -> c.get("automatic").asBoolean() && !c.get("enabled").asBoolean())
+                .findFirst().orElseThrow().get("agentVersionId").asString();
+        api(owner,"connectors/agents",json.writeValueAsString(Map.of("name","bypass","implementation","builtin",
+                "agentVersionId",oldVersion)),404);
+        var blocked = config(owner,"CONNECTOR","copy","DRAFT",0,binding);
+        assertEquals("BLOCKED",blocked.at("/state/check/status").asString());
+        config(owner,"AGENT","writer","DISABLE",4,Map.of());
+        var rollback = config(owner,"AGENT","writer","ROLLBACK",5,Map.of("rollbackTo",2));
+        assertEquals("AGENT:writer@6",rollback.get("release").asString());
+        assertEquals("",rollback.get("ref").asString());
+        assertEquals(3,json.readTree(api(owner,"connectors/agents",null,200)).size());
+        assertEquals("[]",api(other,"configurations",null,200));
+        assertEquals("[]",api(other,"configurations/AGENT/writer/history",null,200));
+        assertEquals(6,json.readTree(api(owner,"configurations/AGENT/writer/history",null,200)).size());
+        var noModel = config(other,"AGENT","writer","DRAFT",0,
+                Map.of("body",Map.of("model",ref,"instructions","整理")));
+        assertEquals("BLOCKED",noModel.at("/state/check/status").asString());
+        assertEquals("BLOCKED",config(other,"AGENT","writer","PUBLISH",1,Map.of()).get("status").asString());
+        var missing = config(owner,"CONNECTOR","external","DRAFT",0,Map.of("body",Map.of("implementation","unknown")));
+        assertEquals("BLOCKED",missing.at("/state/check/status").asString());
+        api(owner,"configurations","""
+                {"kind":"SKILL","name":"illegal","operation":"DRAFT","expected":0,"body":{"text":"x","script":"x"}}
+                """,400,"script");
+    }
+
+    /** 配置助手只消费本人限定的单次操作，不可自批、执行或通过回退继承旧权限。 */
+    @Test
+    void g5AssistantLifecycle() throws Exception {
+        var owner = jwt("g5-chat",ISSUER,AUD,Instant.now().plusSeconds(600),signingKey);
+        publishTaskAgent(owner,"base");
+        var chat = bindBabata(owner);
+        var json = JsonMapper.builder().build();
+        var ref = "agent-connector:"+json.readTree(api(owner,"connectors/agents",null,200)).at("/0/id").asString()+"@1";
+        var draft = Map.<String,Object>of("body",Map.of("steps",List.of(ref,ref),"tokenBudget",2048));
+        assertEquals(1,suggested(owner,chat,"DRAFT",0,draft).get("revision").asInt());
+        assertEquals("NEEDS_PERMISSION",suggested(owner,chat,"PUBLISH",1,Map.of()).get("status").asString());
+        var trial = suggested(owner,chat,"TRIAL",1,Map.of());
+        assertEquals(2,trial.at("/trial/trace").size());
+        var invalid = "执行已选流程 " + json.writeValueAsString(Map.of("action","configuration","command",
+                Map.of("kind","WORKFLOW","name","managed","operation","AUTHORIZE","permit","PUBLISH","expected",1)));
+        assertTrue(turn(owner,chat,invalid,"self").contains("不能授予"));
+        config(owner,"WORKFLOW","managed","AUTHORIZE",1,Map.of("permit","PUBLISH"));
+        assertEquals("WORKFLOW:managed@3",suggested(owner,chat,"PUBLISH",2,Map.of()).get("release").asString());
+        assertEquals("REUSE",suggested(owner,chat,"DRAFT",3,draft).get("status").asString());
+        assertEquals("NEEDS_PERMISSION",suggested(owner,chat,"BIND",3,Map.of()).get("status").asString());
+        assertEquals("[]",api(owner,"tasks",null,200));
+        config(owner,"WORKFLOW","managed","AUTHORIZE",3,Map.of("permit","BIND"));
+        var active = suggested(owner,chat,"BIND",4,Map.of());
+        var workflow = active.get("ref").asString();
+        assertTrue(workflow.startsWith("workflow:"),active.toString());
+        var task = active.at("/state/runtime/taskId").asString();
+        assertEquals("[]",api(owner,"tasks/"+task+"/runs",null,200));
+        assertEquals(1,json.readTree(api(owner,"workflows",null,200)).size());
+        // 配置绑定不会自动执行，普通委派再次从目录解析刚发布的版本。
+        var proposal = "执行已选流程 " + json.writeValueAsString(Map.of("action","propose","ref",workflow,
+                "objective","验证已绑定的流程","input",Map.of("text","stream-case data")));
+        assertEquals(task,confirmTurn(owner,chat,proposal));
+        assertEquals(1,json.readTree(api(owner,"tasks/"+task+"/runs",null,200)).size());
+        config(owner,"WORKFLOW","managed","AUTHORIZE",5,Map.of("permit","DISABLE"));
+        suggested(owner,chat,"DISABLE",6,Map.of());
+        assertEquals("CANCELLED",json.readTree(api(owner,"tasks/"+task,null,200)).get("state").asString());
+        config(owner,"WORKFLOW","managed","AUTHORIZE",7,Map.of("permit","ROLLBACK","rollbackTo",3));
+        assertEquals("NEEDS_PERMISSION",suggested(owner,chat,"ROLLBACK",8,Map.of("rollbackTo",2)).get("status").asString());
+        var restored = suggested(owner,chat,"ROLLBACK",8,Map.of("rollbackTo",3));
+        assertEquals("WORKFLOW:managed@9",restored.get("release").asString());
+        assertEquals("",restored.get("ref").asString());
+        assertTrue(restored.get("source").asString().startsWith("BABATA:"));
+        assertEquals("NEEDS_PERMISSION",suggested(owner,chat,"BIND",9,Map.of()).get("status").asString());
+    }
+
+    /** 模拟两次会话委派和修订，独立工作进程从数据库恢复原始要求。 */
+    @Test
+    void g4PersistentSpec() throws Exception {
+        var token = jwt("g4-spec", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(token, "g4-agent");
+        var first = bindBabata(token);
+        var id = confirmTurn(token, first, "分两轮生成摘要");
+        var path = "tasks/" + id;
+        var json = JsonMapper.builder().build();
+        var due = Instant.parse(json.readTree(api(token,path,null,200)).get("nextFireAt").asString());
+        try (var app = workerApp(false)) {
+            app.getBean(cc.guyimaple.project.babata.task.service.TaskMaintenance.class).fire(due);
+            assertTrue(app.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class).advance());
+            assertTrue(app.getBean(cc.guyimaple.project.babata.task.StepWorker.class).poll());
+            assertTrue(app.getBean(cc.guyimaple.project.babata.orchestration.service.GraphService.class).advance());
+        }
+        var second = bindBabata(token);
+        var report = turn(token,second,"最近摘要的结果","g4-history");
+        assertTrue(report.contains("hello world") && report.contains("初稿"),report);
+        // 对同一版本生成两张卡，后确认的旧卡不能覆盖已经提交的要求。
+        turn(token,first,"摘要改用表格","older");
+        var stale = lastProposal(token,first);
+        assertEquals(id, confirmTurn(token,second,"摘要改用表格"));
+        api(token, stale + "/decision", decision(token, stale, true), 409);
+        timers.fire(due.plusSeconds(86400));
+        timers.fire(due.plusSeconds(172800));
+        var history = json.readTree(api(token,path+"/runs",null,200));
+        assertEquals(2,history.size());
+        var old = runs.findById(history.at("/1/runId").asLong()).orElseThrow().getVersionSnapshot();
+        var changed = runs.findById(history.at("/0/runId").asLong()).orElseThrow().getVersionSnapshot();
+        assertEquals(1,old.get("triggerVersion"));
+        assertEquals(2,changed.get("triggerVersion"));
+        assertTrue(old.get("input").toString().contains("初稿"));
+        assertFalse(old.get("spec").toString().contains("表格"));
+        assertTrue(changed.get("input").toString().contains("表格"));
+        assertEquals(TaskState.COMPLETED,tasks.findById(Long.valueOf(id)).orElseThrow().getState());
+        assertTrue(graphs.advance());
+        assertTrue(context.getBean(cc.guyimaple.project.babata.task.StepWorker.class).poll());
+        assertTrue(graphs.advance());
+    }
+
+    /** 模拟暂停期间错过多轮，恢复后由持久计时器只补一次。 */
+    @Test
+    void g4ResumeOnce() throws Exception {
+        var token = jwt("g4-once", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(token,"g4-once");
+        var chat = bindBabata(token);
+        var id = confirmTurn(token,chat,"漏掉补一次");
+        var task = tasks.findById(Long.valueOf(id)).orElseThrow();
+        var triggers = context.getBean(cc.guyimaple.project.babata.task.domain.repository.TaskTriggerRepository.class);
+        assertEquals(id,confirmTurn(token,chat,"暂停"));
+        var timer = triggers.findByOwnerIdAndTaskIdAndType(task.getOwnerId(),task.getId(),"CRON").orElseThrow();
+        timer.setNextFireAt(Instant.now().minusSeconds(259200));
+        triggers.saveAndFlush(timer);
+        timers.fire(Instant.now());
+        assertEquals("[]",api(token,"tasks/"+id+"/runs",null,200));
+        assertEquals(id,confirmTurn(token,chat,"恢复"));
+        timers.fire(Instant.now());
+        timers.fire(Instant.now());
+        assertEquals(1,JsonMapper.builder().build().readTree(api(token,"tasks/"+id+"/runs",null,200)).size());
+        assertEquals(id,confirmTurn(token,chat,"结束"));
+    }
+
+    /** 不同授权命名空间允许同键独立记账，结束后迟到的结果仍可核对。 */
+    @Test
+    void g4LateReceipt() throws Exception {
+        var token = jwt("g4-progress", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey);
+        publishTaskAgent(token,"g4-progress");
+        var chat = bindBabata(token);
+        long id = Long.parseLong(confirmTurn(token,chat,"事件汇总"));
+        var service = context.getBean(TaskProgress.class);
+        var effect = new TaskEffect("same","send","room","data","alpha");
+        var beta = new TaskEffect("same","send","room","data","beta");
+        try {
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(token),List.of()));
+            service.approve(id,tasks.findById(id).orElseThrow().getVersion(),
+                    new TaskApproval(Map.of("lang","zh"),"send","room","data",1,Instant.now().plusSeconds(600),"alpha"));
+            assertThrows(TaskConflict.class,() -> service.reserve(id,beta));
+            assertEquals("SEND",service.reserve(id,effect));
+            service.approve(id,tasks.findById(id).orElseThrow().getVersion(),
+                    new TaskApproval(Map.of(),"send","room","data",1,Instant.now().plusSeconds(600),"beta"));
+            assertEquals("SEND",service.reserve(id,beta));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        var run = JsonMapper.builder().build().readTree(api(token,"tasks/"+id+"/events","{\"event\":\"ready\"}",202,"once"));
+        assertTrue(graphs.advance());
+        var runId = run.get("runId").asLong();
+        var owner = tasks.findById(id).orElseThrow().getOwnerId();
+        var step = steps.findByOwnerIdAndRunIdOrderById(owner,runId).getFirst();
+        assertEquals(Long.toString(id),confirmTurn(token,chat,"重置进度"));
+        assertEquals(Long.toString(id),confirmTurn(token,chat,"结束"));
+        assertTrue(graphs.advance());
+        assertEquals("CANCELLED",runs.findById(runId).orElseThrow().getState().name());
+        api(token,"tasks/"+id+"/events","{\"event\":\"ready\"}",409,"new");
+        try {
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(decoder.decode(token),List.of()));
+            var bytes = "content".getBytes(StandardCharsets.UTF_8);
+            var hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+            assertThrows(IllegalArgumentException.class,() ->
+                    service.settleAsset(id,effect,"receipt","asset","old",step.getId(),bytes,"incorrect"));
+            service.settleAsset(id,effect,"receipt","asset","old",step.getId(),bytes,hash);
+            assertArrayEquals(bytes,service.asset(id,"alpha","same"));
+            assertEquals(Map.of(),service.read(id,"alpha","same").get("position"));
+            var url = "tasks/"+id+"/progress/asset?namespace=alpha&key=same";
+            assertEquals("content",api(token,url,null,200));
+            api(jwt("g4-other", ISSUER, AUD, Instant.now().plusSeconds(600), signingKey),url,null,404);
+            assertTrue(service.read(id,"alpha","same").toString().contains("resultHash"));
+            var current = service.read(id,"same");
+            assertEquals("beta",current.get("namespace"));
+            var pending = (Map<?,?>) current.get("effect");
+            assertEquals("RECONCILE",pending.get("state"));
+            assertFalse(pending.containsKey("asset"));
+            assertFalse(pending.containsKey("result"));
+            assertFalse(current.get("recent").toString().contains(hash));
+            assertEquals("RECONCILE",service.reserve(id,beta));
+            assertThrows(TaskConflict.class,() -> service.purge(id,"alpha","same"));
+            assertThrows(TaskConflict.class,() -> service.settle(id,effect,"receipt","changed","old"));
+            // 只将测试回执的保留时间移至过去，验证清理不解除去重。
+            var progress = context.getBean(cc.guyimaple.project.babata.task.domain.repository.TaskProgressRepository.class);
+            var row = progress.findByOwnerIdAndTaskIdAndBusinessKey(owner,id,"ns:alpha:effect:same").orElseThrow();
+            row.getData().put("retainUntil",Instant.EPOCH.toString());
+            progress.saveAndFlush(row);
+            service.purge(id,"alpha","same");
+            assertThrows(java.util.NoSuchElementException.class,() -> service.asset(id,"alpha","same"));
+            assertEquals("CONFIRMED",service.reserve(id,effect));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
