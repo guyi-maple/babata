@@ -4,6 +4,7 @@ import { Monitor, Plus } from 'lucide-react'
 import { api, refresh, request, useList } from './api'
 import { CopyText, Fail, Header, time, useAction } from './ui'
 import { labels } from './taskState'
+import { emptyCapabilityMessage } from './deviceState'
 import './devices.css'
 
 const path = 'connectors/devices'
@@ -139,7 +140,9 @@ export function Devices() {
               <p>
                 {d.tag} · ID {d.id} · 最近连接 · {d.lastSeen ? time(d.lastSeen) : '等待客户端连接'}
               </p>
-              {!d.capabilities.length && <p>等待客户端上报能力</p>}
+              {!d.capabilities.length && d.state !== 'REVOKED' && (
+                <p>{emptyCapabilityMessage(d.state, d.lastSeen)}</p>
+              )}
               {d.state !== 'REVOKED' && d.capabilities.map(({ scope }) => (
                 <div className="row" key={scope}>
                   <span className="grow">{scope}</span>

@@ -60,7 +60,9 @@ go run . -server http://127.0.0.1:8080 -acp-only -acp /absolute/path/to/tools.js
 
 ## 网站规则与同步
 
-安装工作台依赖与 Playwright Chromium 后，在仓库根目录执行以下命令。首次运行默认允许所有 HTTP 和 HTTPS 网站。如果设备已保存平台配置，会沿用该配置。
+浏览器工具是可选能力。每次连接时，桌面客户端默认尝试启动有窗口的浏览器。如果缺少 Node.js、Playwright、Chromium 或图形显示环境，客户端仍会连接平台，只上报可用的 ACP 工具。未配置 ACP 时上报空列表。浏览器适配器进程退出后，客户端撤下浏览器能力，保持平台连接，下次重连时重新探测。指定 `-acp-only` 可跳过探测。
+
+如需无窗口运行浏览器，在安装工作台依赖与 Playwright Chromium 后，从仓库根目录执行以下命令。`-headless` 仍会保留锁屏检查。首次运行默认允许所有 HTTP 和 HTTPS 网站。如果设备已保存平台配置，会沿用该配置。
 
 ```bash
 cd clients/desktop-worker
@@ -78,7 +80,7 @@ go run . -server http://127.0.0.1:8080 -headless \
 
 两种模式使用同一规则格式，最多 32 条，每条最多 256 字节。匹配任意一条即可访问。匹配对象为浏览器规范化后的站点源，包含协议、主机和非默认端口，不包含路径、查询或片段。普通地址按完整站点源匹配。正则以 `re:` 或 `^` 开头，完整匹配站点源，建议使用字符组、分组、分支和简单量词，避免反向引用和环视。设备会校验正则并使用 V8 线性正则引擎。网站依赖其他源的脚本或数据时，也需加入对应站点源。
 
-客户端按平台地址和设备编号在用户配置目录的 `babata` 子目录保存列表。每次 HELLO 上报 `allowedSites` 和 `sitesLocked`。平台通过 `POST /api/v1/devices/{id}/sites` 接收 `{"allowedSites":["https://example.org"]}`，用 SET_SITES 下发更新编号和完整列表。客户端保存并切换成功回复 APPLIED，失败回复 REJECTED 并保留原规则。平台区分当前列表和待确认列表，忽略过期回执。手机和旧版客户端未上报这两个字段时不显示编辑入口。
+客户端按平台地址和设备编号在用户配置目录的 `babata` 子目录保存列表。仅在浏览器就绪时通过 HELLO 上报 `allowedSites` 和 `sitesLocked`。平台通过 `POST /api/v1/devices/{id}/sites` 接收 `{"allowedSites":["https://example.org"]}`，用 SET_SITES 下发更新编号和完整列表。客户端保存并切换成功回复 APPLIED，失败回复 REJECTED 并保留原规则。平台区分当前列表和待确认列表，忽略过期回执。客户端未上报这两个字段时不显示编辑入口。
 
 ## 浏览器操作
 

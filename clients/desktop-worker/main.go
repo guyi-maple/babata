@@ -1,4 +1,4 @@
-// desktop-worker 提供隔离浏览器及设备网站规则同步。
+// desktop-worker 连接平台，按本机可用性声明 ACP 和浏览器工具。
 package main
 
 import (
@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"regexp"
 	"strings"
@@ -117,23 +116,6 @@ func main() {
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.Fragment != "" || u.RawQuery != "" || (!local && w.test) || (u.Scheme != "https" && !(local && u.Scheme == "http")) {
 		panic(invalid)
 	}
-	if w.acpOnly {
-		fmt.Fprintln(os.Stderr, "仅启用本地 ACP 工具，不开放浏览器")
-	} else if w.locked {
-		fmt.Fprintln(os.Stderr, "强安全模式，平台不能修改本机网站列表", w.sites)
-	} else {
-		fmt.Fprintln(os.Stderr, "平台可管理网站列表，未设置规则时允许访问全部 HTTP/HTTPS 网站")
-	}
-	// 先检查桌面依赖，避免消耗一次性配对票据后才发现无法启动浏览器。
-	if !w.test && !w.acpOnly {
-		check := exec.Command("node", "--enable-experimental-regexp-engine", w.script, w.siteArgument(), "--check-browser")
-		check.Env = w.browserEnv()
-		check.Stderr = os.Stderr
-		if err := check.Run(); err != nil {
-			fmt.Fprintln(os.Stderr, "浏览器环境检查失败，请检查 Node.js、适配器路径和浏览器安装。", err)
-			os.Exit(1)
-		}
-	}
 	if !*pair && !w.test {
 		w.creds.Refresh, e = keyring.Get("babata-desktop", w.server)
 		if e != nil && !errors.Is(e, keyring.ErrNotFound) {
@@ -188,15 +170,37 @@ func main() {
 	}
 }
 
+// 只有本次连接真正启动的适配器才能声明浏览器能力。空列表也要编码为 []。
+func (w *worker) capabilities(browser *adapter) []string {
+	caps := []string{}
+	if browser != nil {
+		caps = append(caps, browserScopes...)
+	}
+	for scope := range w.acp {
+		caps = append(caps, scope)
+	}
+	return caps
+}
+
 func (w *worker) connect(parent context.Context) {
-	ws, _, err := websocket.DefaultDialer.DialContext(parent, "ws"+strings.TrimPrefix(w.server, "http")+"/api/v1/device-ws", nil)
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	// 在 WebSocket 握手前探测，避免浏览器启动耗尽平台首帧时限。
+	browser := w.optionalBrowser(ctx)
+	defer func() {
+		if browser != nil {
+			browser.close()
+		}
+	}()
+	ws, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(w.server, "http")+"/api/v1/device-ws", nil)
 	if err != nil {
+		if ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "无法建立平台连接，将自动重试")
+		}
 		return
 	}
 	defer ws.Close()
 	ws.SetReadLimit(65536)
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
 	go func() { <-ctx.Done(); ws.Close() }()
 	var mu sync.Mutex
 	deviceID := w.creds.DeviceID
@@ -209,54 +213,37 @@ func (w *worker) connect(parent context.Context) {
 			cancel()
 		}
 	}
-	browserCapabilities := func() []string {
-		if w.acpOnly {
-			return nil
-		}
-		if _, e := os.Stat(w.script); e != nil {
-			return []string{}
-		}
-		if _, e := exec.LookPath("node"); e != nil {
-			return []string{}
-		}
-		return browserScopes
-	}
-	capabilities := func() []string {
-		caps := append([]string{}, browserCapabilities()...)
-		for scope := range w.acp {
-			caps = append(caps, scope)
-		}
-		return caps
-	}
 	var slot acpSlot
-	if err := w.loadSites(); err != nil {
-		fmt.Fprintln(os.Stderr, "无法读取本地网站列表，停止本次连接")
-		return
-	}
-	var browser *adapter
-	if !w.acpOnly {
-		browser, err = w.openBrowser(ctx)
-		if err != nil {
-			return
-		}
-		defer browser.close()
-	}
-	caps := capabilities()
-	helloData := data{"access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1", "allowedSites": w.sites, "sitesLocked": w.locked}
-	if w.acpOnly {
-		delete(helloData, "allowedSites")
-		delete(helloData, "sitesLocked")
+	caps := w.capabilities(browser)
+	helloData := data{"access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
+	if browser != nil {
+		helloData["allowedSites"] = w.sites
+		helloData["sitesLocked"] = w.locked
 	}
 	send("HELLO", helloData)
 	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var hello frame
+	defer func() {
+		if parent.Err() != nil {
+			return
+		}
+		if session == "" {
+			fmt.Fprintln(os.Stderr, "未收到有效的平台握手确认，将自动重试")
+		} else {
+			fmt.Fprintln(os.Stderr, "平台连接已断开，将自动重连")
+		}
+	}()
 	if ws.ReadJSON(&hello) != nil || hello.Type != "WELCOME" || hello.ProtocolVersion != 1 || hello.DeviceID != w.creds.DeviceID || hello.ConnectionID == "" {
 		return
 	}
-	session = hello.ConnectionID
 	seconds, ok := hello.Payload["heartbeat"].(float64)
 	if !ok || seconds < 1 || seconds > 3600 {
 		return
+	}
+	session = hello.ConnectionID
+	fmt.Fprintf(os.Stderr, "已连接平台，已上报 %d 项能力\n", len(caps))
+	if len(caps) == 0 {
+		fmt.Fprintln(os.Stderr, "当前没有可供 Agent 调用的工具，可通过 -acp 指定本地工具配置文件")
 	}
 	interval := time.Duration(seconds) * time.Second
 	go func() {
@@ -267,21 +254,51 @@ func (w *worker) connect(parent context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				next := capabilities()
-				if len(next) != len(caps) {
-					caps = next
-					send("CAPABILITIES_UPDATED", data{"tag": w.tag, "capabilities": caps})
-				}
 				send("PING", data{})
 			}
 		}
 	}()
+	// 读循环与工具调度分离，适配器退出时不必等待下一条平台指令。
+	frames := make(chan frame)
+	go func() {
+		defer close(frames)
+		defer cancel()
+		for {
+			ws.SetReadDeadline(time.Now().Add(3*interval + 5*time.Second))
+			var f frame
+			if ws.ReadJSON(&f) != nil {
+				return
+			}
+			select {
+			case frames <- f:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	withdraw := func() {
+		browser.close()
+		browser = nil
+		send("CAPABILITIES_UPDATED", data{"tag": w.tag, "capabilities": w.capabilities(nil)})
+		fmt.Fprintln(os.Stderr, "浏览器适配器已退出，已撤下浏览器工具，其他能力保持连接")
+	}
 	seen := map[string]bool{}
 	for {
-		ws.SetReadDeadline(time.Now().Add(3*interval + 5*time.Second))
+		var exited <-chan struct{}
+		if browser != nil {
+			exited = browser.done
+		}
 		var f frame
-		if ws.ReadJSON(&f) != nil || f.ProtocolVersion != 1 || f.DeviceID != w.creds.DeviceID || f.ConnectionID != session || f.MsgID == "" {
+		select {
+		case <-ctx.Done():
 			return
+		case <-exited:
+			withdraw()
+			continue
+		case f, ok = <-frames:
+			if !ok || f.ProtocolVersion != 1 || f.DeviceID != w.creds.DeviceID || f.ConnectionID != session || f.MsgID == "" {
+				return
+			}
 		}
 		if seen[f.MsgID] {
 			continue
@@ -306,7 +323,11 @@ func (w *worker) connect(parent context.Context) {
 			status := w.applySites(ctx, browser, f.Payload)
 			send("SITES_RESULT", data{"updateId": id, "status": status, "allowedSites": w.sites})
 		case "TOOL_CALL":
-			if browser == nil || !w.invokeBrowser(ctx, browser, f.Payload, send) {
+			if browser == nil {
+				send("TOOL_RESULT", data{"callId": f.Payload["callId"], "status": "FAILED", "output": data{"error": "BROWSER_UNAVAILABLE"}})
+				continue
+			}
+			if !w.invokeBrowser(ctx, browser, f.Payload, send) {
 				return
 			}
 		default:

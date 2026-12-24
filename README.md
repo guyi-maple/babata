@@ -378,17 +378,18 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 设备配对后通过 WebSocket 上报能力。平台为当前用户的内置 Agent 装配已启用且在线的设备连接器提供的普通工具。业务步骤由 Agent 按用户指令组织。详见[设备协议和能力](docs/device/README.md)。
 
-桌面客户端需要 Go 1.22.2 以上、Node 24、工作台依赖和 Playwright Chromium。Linux 需要已解锁的活动会话、systemd-logind 和 Secret Service。首次启动无需指定站点，默认允许全部 HTTP 和 HTTPS 网站。
+从源码运行桌面客户端需要 Go 1.22.2 以上。Linux 使用 Secret Service 保存配对凭据。客户端无需安装 Node.js 或 Playwright 即可连接平台，即使没有可用工具也能上线。
 
 ```bash
-(cd web-studio && pnpm exec playwright install chromium)
 cd clients/desktop-worker
-go run . -server http://127.0.0.1:8080 -headless
+go run . -server http://127.0.0.1:8080
 ```
+
+如需浏览器工具，请安装 Node 24 和工作台依赖，在 `web-studio` 目录运行 `pnpm exec playwright install chromium`。Linux 上调用浏览器工具需要 systemd-logind 和已解锁的活动会话。
 
 在「设备连接器」可以编辑网站列表，留空允许全部网站。启动时指定 `-site` 进入强安全模式，例如 `-site 're:https://(www|top)[.]baidu[.]com'`。此时平台只能查看。详见[网站规则与同步](docs/device/README.md#网站规则与同步)。
 
-在设备连接器生成配对码，在终端依次输入设备名、配对码和 YES。回到工作台核对能力并启用设备连接器。上线后可用导航、无障碍树、按钮点击和文本输入。运行 `BABATA_BROWSER_TEST=1 go test ./...` 可在本地测试页验证连续操作。手机端见 [Android 语音输入](clients/android-worker/README.md)。
+在设备连接器生成配对码，在终端依次输入设备名、配对码和 YES。回到工作台核对能力并启用设备连接器。浏览器就绪后可用导航、无障碍树、按钮点击和文本输入。运行 `BABATA_BROWSER_TEST=1 go test ./...` 可在本地测试页验证连续操作。手机端见 [Android 语音输入](clients/android-worker/README.md)。
 
 ## 模型和工具 API
 

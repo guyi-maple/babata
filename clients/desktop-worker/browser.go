@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -26,36 +27,80 @@ func (w *worker) siteArgument() string {
 type adapter struct {
 	cmd    *exec.Cmd
 	input  io.WriteCloser
+	stdout io.ReadCloser
 	output *json.Decoder
 	seen   map[string]bool
+	done   chan struct{}
+}
+
+func (w *worker) optionalBrowser(ctx context.Context) *adapter {
+	if w.acpOnly {
+		return nil
+	}
+	// 规则损坏时只关闭浏览器，绝不使用空规则放行。
+	if err := w.loadSites(); err != nil {
+		fmt.Fprintln(os.Stderr, "无法读取本地网站列表，跳过浏览器工具，继续连接平台")
+		return nil
+	}
+	browser, err := w.openBrowser(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "浏览器不可用，跳过浏览器工具，继续连接平台（可检查 Node.js、Playwright、Chromium 和显示环境）")
+		return nil
+	}
+	if w.locked {
+		fmt.Fprintln(os.Stderr, "强安全模式，平台不能修改本机网站列表", w.sites)
+	} else {
+		fmt.Fprintln(os.Stderr, "平台可管理网站列表，未设置规则时允许访问全部 HTTP/HTTPS 网站")
+	}
+	return browser
 }
 
 func (w *worker) openBrowser(ctx context.Context) (*adapter, error) {
 	cmd := exec.CommandContext(ctx, "node", "--enable-experimental-regexp-engine", w.script, w.siteArgument())
 	cmd.Env = w.browserEnv()
+	// 自行持有输出管道，避免后台 Wait 在最后一条工具结果读完前关闭读端。
+	out, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdout = writer
 	in, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	writer.Close()
 	if err != nil {
+		out.Close()
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		return nil, err
-	}
-	a := &adapter{cmd, in, json.NewDecoder(out), map[string]bool{}}
+	a := &adapter{cmd: cmd, input: in, stdout: out, output: json.NewDecoder(out), seen: map[string]bool{}, done: make(chan struct{})}
+	// 启动握手必须有界，不能让无响应的可选依赖阻塞设备上线。
+	timer := time.AfterFunc(10*time.Second, func() { out.Close() })
 	var ready bool
-	if a.output.Decode(&ready) != nil || !ready {
-		a.close()
+	err = a.output.Decode(&ready)
+	if !timer.Stop() || err != nil || !ready {
+		in.Close()
+		out.Close()
+		cmd.Process.Kill()
+		cmd.Wait()
 		return nil, invalid
 	}
+	go func() {
+		cmd.Wait()
+		close(a.done)
+	}()
 	return a, nil
 }
 
 func (a *adapter) close() {
 	a.input.Close()
-	a.cmd.Wait()
+	defer a.stdout.Close()
+	select {
+	case <-a.done:
+	case <-time.After(2 * time.Second):
+		a.cmd.Process.Kill()
+		<-a.done
+	}
 }
 
 // GNOME 终端进程可能属于用户服务而没有自己的 logind 会话。
@@ -115,8 +160,10 @@ func (w *worker) invokeBrowser(ctx context.Context, a *adapter, p data, send fun
 	if reason != "" {
 		result = data{"status": "FAILED", "output": data{"error": reason}}
 	} else {
-		if json.NewEncoder(a.input).Encode(p) != nil || a.output.Decode(&result) != nil {
-			return false
+		if json.NewEncoder(a.input).Encode(p) != nil || a.output.Decode(&result) != nil || result == nil {
+			// 请求可能已经执行，先报告未知结果，主循环收到进程退出后再撤下能力。
+			result = data{"status": "UNKNOWN_EFFECT", "output": data{"error": "BROWSER_DISCONNECTED"}}
+			a.cmd.Process.Kill()
 		}
 	}
 	result["callId"] = id
