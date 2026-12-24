@@ -1,6 +1,6 @@
 # Babata
 
-个人智能助手平台。参见[系统设计](docs/design.md)、[任务与运行接口](docs/run-control.openapi.yaml)和[设备接入指南](docs/device/README.md)。
+面向私有部署的资源自动化编排系统。客户端当前仅提供桌面 Worker。参见[系统设计](docs/design.md)、[任务与运行接口](docs/run-control.openapi.yaml)和[设备接入指南](docs/device/README.md)。
 
 ## 构建
 
@@ -65,7 +65,6 @@ pnpm dev
 
 ### 通用任务与交付
 
-- 从 Babata 对话或「任务中心 → 配置提案」核对已发布内容与草稿。先查看影响和隔离试运行，再决定是否发布。发布会停用旧绑定，新版本需要另行授权执行绑定。
 - 在任一 Babata 会话按任务编号提出修订，核对原要求、生效范围和待补项。在任务详情选择「在新对话中管理」可预填任务编号，由用户编辑后发送。在任务中心按编号或目标查找任务，查看规格、历史、进度和最近十条回执。运行详情提供审批、调用与交付入口。
 - 「任务中心 → 按能力执行」按本人目录搜索版本。默认工具可直接预览，其他能力发布后持续有效，停用或目标变化会使授权失效。输入按 Schema 生成，复杂字段填写 JSON。预览后核对目标、风险、权限、参数和截止时间，再确认本次调用。记下调用编号，后续可在同一入口查回执。仅收到受理编号时不要重复提交。
 - 结果按字段或表格展示，未知格式保留为文本。只有绝对 HTTPS 链接可主动打开。任务进度附件通过固定的同源接口下载，提供大小或 SHA-256 时会核验后保存。部署时先升级任务服务再更新工作台。回退时先恢复旧工作台，再回退服务。
@@ -134,14 +133,14 @@ mvn test -Dtest=StudioE2eIT
 - GET `/api/v1/connectors/agents` 分页返回实例。新建会话时从 `available=true` 的实例中选择。历史自动实例仍可用于原会话。
 - POST `/api/v1/connectors/agents` 接受 `{"name":"会议助手","implementation":"builtin","agentVersionId":"202"}` 或 `{"name":"本机助手","implementation":"local-acp","deviceConnectorId":"301","toolId":"coding"}`。
 - PUT `/api/v1/connectors/agents/401` 提交 `{"enabled":false}` 停止接受新调用。更换目标需新建实例。
-- 会话和手动任务使用 `agentConnectorId`，工作流和团队使用 `agent-connector:401@1`。新建任务可通过 `options.modelConnectorId` 指定平台模型，或通过 `options.acpModelId` 选择外部模型。
+- 会话和手动任务使用 `agentConnectorId`，工作流使用 `agent-connector:401@1`。新建任务可通过 `options.modelConnectorId` 指定平台模型，或通过 `options.acpModelId` 选择外部模型。
 - 本地 ACP 需要服务进程接入设备网关。本地工具没有可核验的模型 Token 用量。
 
-## 通过 Babata 委派一次文本任务
+## 通过 Babata 委派后台文本任务
 
 1. 在模型连接器配置可用模型，发布至少一个内部 Agent。填写能说明其用途的名称与简介，例如“会议摘要助手”。
 2. 开始新对话，默认进入 Babata。可在输入框下方切换模型。
-3. 发送“请让摘要助手整理会议纪要”，补充原文，核对提案中的助手和完整输入。点击「确认执行」创建一个任务与首轮运行，也可以拒绝。
+3. 发送“请让摘要助手在后台整理会议纪要，关闭对话后继续运行”，补充原文，核对提案中的助手和完整输入。点击「确认执行」创建一个任务与首轮运行，也可以拒绝。
 4. 在原对话查看结果，或进入「查看运行与成果」。刷新后按登录主体恢复当前会话。询问“最近委派的任务进度如何”可查询最近十个委派的首轮状态。
 
 |已登录接口|行为|
@@ -157,14 +156,14 @@ mvn test -Dtest=StudioE2eIT
 
 |请求|行为|
 |---|---|
-|`GET /api/v1/capabilities/search?q=codex&limit=10`|在本人候选的名称、用途、类型、引用、设备名和工具标识中匹配关键词，忽略大小写。q 可省略，最多 128 字符；limit 默认 10，允许 1–50。优先返回可用项，再按名称精确匹配与稳定引用排序|
+|`GET /api/v1/capabilities/search?q=coding&limit=10`|在本人候选的名称、用途、类型、引用、设备名和工具标识中匹配关键词，忽略大小写。q 可省略，最多 128 字符；limit 默认 10，允许 1–50。优先返回可用项，再按名称精确匹配与稳定引用排序|
 |`GET /api/v1/task-proposals/{id}`|查询本人的当前提案修订、来源、正文、摘要与可选回执。无权访问或不存在返回 404|
 
-目录按认证账户汇总内置工具、扩展 Provider、模型依赖、已发布 Agent、设备工具、本地 ACP、团队和工作流。自动 Agent 连接器只展示当前发布版本，手动绑定可保留指定历史版本。客户端可调用 `POST /api/v1/delegations/discover`，以 `{"goal":"本轮目标"}` 获取最多 20 个候选。返回的说明与模式仅供规划，不能用于确认调用。
+目录按认证账户汇总内置工具、扩展 Provider、模型依赖、已发布 Agent、设备工具、本地 ACP、工作流。自动 Agent 连接器只展示当前发布版本，手动绑定可保留指定历史版本。客户端可调用 `POST /api/v1/delegations/discover`，以 `{"goal":"本轮目标"}` 获取最多 20 个候选。返回的说明与模式仅供规划，不能用于确认调用。
 
 #### 通过能力网关调用
 
-以下请求均需登录，路径前缀为 `/api/v1/capabilities`。默认只读工具 `current.time@1`、`web.search@1` 标为 `DEFAULT`，无需发布，普通 Agent 按已选引用使用。仍需使用当前账户返回的绑定指纹，其他账户不能读取任务和回执。默认工具跳过第 2 步。接口定义见 [OpenAPI](docs/run-control.openapi.yaml)。
+以下请求均需登录，路径前缀为 `/api/v1/capabilities`。默认只读工具 `current.time@1` 标为 `DEFAULT`，无需发布，普通 Agent 按已选引用使用。仍需使用当前账户返回的绑定指纹，其他账户不能读取任务和回执。默认工具跳过第 2 步。接口定义见 [OpenAPI](docs/run-control.openapi.yaml)。
 
 1. 从 `GET /search` 原样复制 `ref` 和 `binding`。前者标识来源实例与接口版本，后者固定账户、实际目标、模式、策略及连接代次。来源状态 `AVAILABLE` 仅表示本地检查通过。`OFFLINE`、`DISABLED`、`MISSING_PERMISSION`、`MISSING_CREDENTIAL`、`TOOL_MISSING` 分别表示离线、停用、缺权限、缺凭据、绑定工具已撤下。撤下的独立实例不再返回。模型只作依赖。
 2. 对需要发布的能力，`GET /publications` 查看本人发布记录。首次 `POST /publications` 提交 `{"ref":"<扩展完整引用>","binding":"<指纹>","revision":0,"enabled":true}`。此后修改须使用最新 revision，停用传 enabled=false。每次变更废止旧审批并请求取消旧版本的本地运行。来源另行授权，原分类接口保留各自的权限规则。
@@ -199,41 +198,9 @@ mvn test -Dtest=StudioE2eIT
 - 修订仅影响未来运行，原有外部写入授权失效。KEEP 沿用当前进度，RESET 切换任务游标世代，不删除回执。修改对象键语义时另行确认新命名空间的授权。旧请求只按原空间和原键对账。
 - 内部适配器可通过 `TaskProgress.settleAsset` 登记来源步骤、SHA-256 和最多 1 MiB 的内容。用 `GET /api/v1/tasks/{id}/progress/asset?namespace=default&key=业务键` 下载。确认满 30 天后可用同参数向 `/progress/result` 发 DELETE 清理内容和引用，保留审计摘要和去重凭证。
 
-## 按需配置与授权
-
-用户通过 `/api/v1/configurations` 操作，Babata 通过会话内的 `configuration` 动作建议配置。两者使用相同的预检、版本和绑定规则。优先复用现有发布版本，单次组合继续走任务提案。需要长期复用时才保存配置。
-
-|类型|草稿 body 和边界|
-|---|---|
-|SKILL|`text` 为最多 15000 字符的纯文本。发布后返回 `release`，可由 Agent 引用，不安装依赖或执行代码|
-|AGENT|`instructions` 最多 16000 字符，可附 `skill` 引用。绑定时固定技能文本，不授予其他工具权限|
-|WORKFLOW|`steps` 为 1–20 个 `agent-connector:编号@1` 内置文本助手。多步骤需求可直接在对话中描述|
-|CONNECTOR|`implementation` 仅支持 builtin 和 local-acp，`source` 引用本人已启用的原始 Agent 连接器。派生不替换设备、工具或版本。模型凭据和设备配对继续使用专用入口|
-
-**用户直接配置**　带用户令牌和不同的 `Idempotency-Key` 向 `POST /api/v1/configurations` 提交下列 JSON，每次提交一行。新建时 `expected` 为 0，其余操作使用最新事件的 `revision`。同键同内容重放原回执，同键不同内容返回 409。版本不匹配时返回 `status=CONFLICT` 和差异，不修改状态。
-
-```json
-{"kind":"SKILL","name":"引用格式","operation":"DRAFT","expected":0,"body":{"text":"标注引用来源。"}}
-{"kind":"SKILL","name":"引用格式","operation":"CHECK","expected":1}
-{"kind":"SKILL","name":"引用格式","operation":"TRIAL","expected":1}
-{"kind":"SKILL","name":"引用格式","operation":"PUBLISH","expected":1}
-```
-
-- `DRAFT` 提交完整正文。已有相同发布内容和依赖时返回 `REUSE`。合法草稿缺实现、凭据或可用依赖时返回 `state.check.status=BLOCKED`，接入后重新草拟。不要把密钥放入指令或对话。
-- `CHECK` 返回前后内容及受影响的配置、任务或工作流。只读检查不推进修订。`TRIAL` 采用相同预检，在本地模拟文本传递或检查固定引用，不请求模型、联网派发或产生真实计费结果。
-- `PUBLISH` 生成不可变配置引用，替换时关闭原执行绑定。对可执行配置另行提交 `BIND`，通过原有服务生成具体实例并从账户目录重新解析 `ref`。配置操作不会启动运行，使用新版本仍走原委派确认及外部操作审批。
-- `DISABLE` 停用发布内容并关闭绑定。`REVOKE` 撤销单次许可和当前执行绑定。停用工作流沿用结束任务语义，停用连接器会阻止后续调用。已经复制到 Agent 快照中的技能文本不被改写。`ROLLBACK` 附历史发布修订号 `rollbackTo`，重检旧正文并追加新发布版本，不恢复执行绑定或许可。
-- `GET /api/v1/configurations` 查询当前状态，`GET /api/v1/configurations/{kind}/{name}/history` 按修订倒序查看来源、时间和历史内容。权限以当前账户和实际目录状态为准，历史引用只用于核对。
-
-**Babata 代配置**　助手可查询 `LIST`、保存草稿、检查和试运行。用户核对草稿后，可在本人配置入口提交以下命令，授权助手发布指定修订。该例中许可事件把修订推进至 2，助手以 `expected=2` 提交 PUBLISH。绑定、停用、回退分别签发一次许可，回退许可还要固定 `rollbackTo`。任何后续变更都会消耗或清除原许可。助手不能自批，也不能通过任务线程签发许可。
-
-```json
-{"kind":"SKILL","name":"引用格式","operation":"AUTHORIZE","expected":1,"permit":"PUBLISH"}
-```
-
 ## 指定电脑
 
-**工程委派**　桌面 Worker 需选装 `-tags engineering`，再按[设备接入指南](docs/device/README.md#codex-单文件工程委派)配置工具和本地许可，再让 Babata 将指定文件的修改和验收交给指定电脑。提案显示设备名、编号、工具和连接器。确认后仅投递一次，Codex 提供候选文件，本机验收通过后才替换。通用 ACP 不能由能力名推断写权限。无本地许可时 Codex 只分析，断线使用原设备的 `-reconcile` 核对。
+在桌面 Worker 配置 ACP，完成配对并创建本地 ACP 连接器。发布对应能力后，可以让 Babata 即时咨询指定电脑上的助手。核对审批卡上的设备、工具和文本后，结果返回当前对话。需要独立后台运行时另行确认任务提案。详见[设备接入指南](docs/device/README.md)。
 
 ## 从对话创建能力任务
 
@@ -241,7 +208,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 - 普通问答、即时工具查询、助手分析、配置建议、澄清与未确认提案均不创建活动任务。需要后台执行时，通过 task_request 原生工具提交提案。模型不能确认提案。确认或拒绝绑定具体修订与摘要，重复决定返回原回执。
 - `propose` 使用候选 ref、objective、符合输入 Schema 的 input 和 trigger。确认后立即启动的后台任务只提交一次，重复触发只允许只读能力。支持 AT（executeAt 指定一次性执行时间）、MANUAL、CRON（六字段及明确的 IANA 时区）、EVENT（明确事件名）。每个事件携带稳定的 Idempotency-Key，同键重放只返回原运行号。
-- 已发布团队与工作流支持单次提案，沿用各自的节点权限和审批。文本助手仍支持顺序组合，设备操作须明确目标，平台确认不能替代设备本机许可。
+- 已发布工作流支持单次提案，沿用各自的节点权限和审批。文本助手仍支持顺序组合，设备操作须明确目标，平台确认不能替代设备本机许可。
 - 对话可以按名称或编号查询与变更任务。
 
 ## 持久任务与运行控制
@@ -262,7 +229,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 ### 后台执行
 
-后台轮询器串行处理单步 Agent 任务。默认每轮结束后等待 1000 毫秒（`babata.tasks.poll-ms`），租期 60 秒（`babata.tasks.lease-seconds`），每隔租期的三分之一续租。从 PostgreSQL 按优先级降序、到期时间和步骤 ID 升序领取，跳过已锁定的行。启动不依赖浏览器连接或用户令牌。模型策略或提供方版本变化时，执行会失败。
+后台轮询器串行处理单步 Agent 任务。默认每轮结束后等待 1000 毫秒（`babata.tasks.poll-ms`），租期 60 秒（`babata.tasks.lease-seconds`），每隔租期的三分之一续租。从 PostgreSQL 按到期时间和步骤 ID 升序领取，跳过已锁定的行。启动不依赖浏览器连接或用户令牌。模型策略或提供方版本变化时，执行会失败。
 
 领取事务提交后才调用 AgentRuntime。成功后可用 statusUrl 查询最终文本，步骤记录包含模型报告的 Token 用量。失败时仅记录脱敏原因。轮询期间可观察到 QUEUED、RUNNING 和终态，较快的任务可能直接返回终态。
 
@@ -270,7 +237,7 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 
 ### 重试、取消和用量
 
-- 网络错误、超时、限流默认最多尝试 3 次（含首次）。退避上限从 1 秒开始逐次翻倍，最高 60 秒，实际等待时间在上限的 50% 到 100% 之间随机选取。重试保留原截止时间。权限、配置错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
+- 网络错误、超时、限流默认最多尝试 3 次（含首次）。仅对可安全重放的步骤间隔 1 秒重试。重试保留原截止时间。权限、配置错误直接结束。未知副作用进入 `WAITING_EVENT`，原因是 `RECONCILE`，当前不会自动重发。
 - 执行中取消由 Worker 定期检查并中断模型流。取消或失败后，可在步骤的 `partialText` 查看最近保存的未确认文本，最多 32000 个 Java 字符。运行的 `text` 只包含已确认结果。
 - 运行详情的 usedTokens 汇总模型实际返回的用量。单次输出仍由模型配置决定。
 - 仅按任务自身的 maxParallel 限制有效租约数。手动启动禁止重入，定时触发可显式允许多个运行排队。
@@ -279,21 +246,20 @@ Babata 先按目标检索当前账户目录。缺少条件时澄清，配置建�
 |---|---:|---|
 |`babata.tasks.max-attempts`|3|单步最多尝试次数，允许 1 到 20|
 
-### 工作流与团队
+### 工作流
 
 日常任务通过[对话自动编排](#按目标自动编排)。服务端接受 `schemaVersion: 1` 的计划。
 
 以下[编排接口](docs/run-control.openapi.yaml)均使用 `/api/v1` 前缀。
 
-1. POST `/workflows` 提交工作流定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。团队使用同样的 `/teams` 路径。
-2. POST `/workflows/{id}/publish` 携带 If-Match，验证通过后追加不可变版本。GET `/workflows/{id}/versions/{revision}` 按发布序号查询。GET `/workflows` 与 GET `/teams` 支持游标分页。
+1. POST `/workflows` 提交工作流定义。GET `/workflows/{id}` 返回草稿 body、修订号 version、已发布序号 published 和对应 taskId。修改时 PUT 原地址，仅提交 body，以 If-Match 携带 version。
+2. POST `/workflows/{id}/publish` 携带 If-Match，验证通过后追加不可变版本。GET `/workflows/{id}/versions/{revision}` 按发布序号查询。GET `/workflows` 支持游标分页。
 3. POST `/workflows/{id}/runs` 携带 Idempotency-Key 和工作流输入，返回 202 和 runId。
 4. GET `/tasks/{taskId}/runs?limit=20&cursor=0` 分页读取当前账户的运行历史，按创建时间倒序返回。GET `/runs/{runId}/tree` 查看固定计划、各节点父节点、状态与尝试数。步骤和取消沿用任务接口。图中只重试可恢复的失败分支，禁止整图人工重试。
 
 - 分支最终失败后停止派发，保留已完成的输出。
 - `WAIT_EVENT` 使用 ref 指定 USER_INPUT 或 TASK_COMPLETED，input.correlation 取字符串路径。等待与审批放在分支外。人工复核使用末尾的 `APPROVAL` 节点，通过 `input.draft` 引用待确认内容，并在 `policy.target` 指定审批目标。批准后交付已确认的文本。
 - `CONDITION` 以 input.value 和 equals 做字符串比较，出边 when 分别为字符串 true、false。`PARALLEL` 可同时派发多个分支。分叉必须成对汇入 `JOIN`，输出为以直接前驱节点 ID 为键的 JSON 文本。未选路径标记为 CANCELLED，原因为 NOT_SELECTED。
-- 团队草稿示例为 `{"name":"法务","schemaVersion":1,"members":[{"ref":"agent-connector:401@1","keyword":"合同"}],"policy":{"allow":[],"maxDepth":1,"maxParallel":1}}`。发布后 POST `/capabilities/teams/{id}/invoke`，携带 Idempotency-Key 和 `{"text":"审阅合同"}`。Supervisor 按候选顺序选择关键词命中的成员，各自仅接收 text，不共享会话。只允许一层委派。
 
 ### 等待、审批和定时触发
 
@@ -338,7 +304,7 @@ go run . -server http://127.0.0.1:8080
 
 在「设备连接器」可以编辑网站列表，留空允许全部网站。启动时指定 `-site` 进入强安全模式，例如 `-site 're:https://(www|top)[.]baidu[.]com'`。此时平台只能查看。详见[网站规则与同步](docs/device/README.md#网站规则与同步)。
 
-在设备连接器生成配对码，在终端依次输入设备名、配对码和 YES。回到工作台核对能力并启用设备连接器。浏览器就绪后可用导航、无障碍树、按钮点击和文本输入。运行 `BABATA_BROWSER_TEST=1 go test ./...` 可在本地测试页验证连续操作。手机端见 [Android 语音输入](clients/android-worker/README.md)。
+在设备连接器生成配对码，在终端依次输入设备名、配对码和 YES。回到工作台核对能力并启用设备连接器。浏览器就绪后可用导航、无障碍树、按钮点击和文本输入。运行 `BABATA_BROWSER_TEST=1 go test ./...` 可在本地测试页验证连续操作。
 
 ## 模型和工具 API
 
@@ -350,15 +316,12 @@ go run . -server http://127.0.0.1:8080
 2. `POST /connectors/models` 提交 `{"implementation":"openai-compatible","name":"assistant","baseUrl":"https://api.openai.com/v1","apiKey":"<API Key>","modelKey":"模型名称","timeoutSeconds":30}`。可选参数包括 temperature、maxTokens 和 enabled。默认允许 OpenAI 和 DeepSeek，可用 BABATA_MODEL_BASE_URLS 配置完整地址白名单。仅回环地址允许 HTTP。
 3. `GET /connectors/models` 分页列出实例。`PUT /connectors/models/{id}` 提交完整配置，地址不变时可留空 apiKey。每次保存产生新 revisionId。后续对话自动使用新修订，已经创建的任务保留原修订。停用实例可阻止所有版本发起新调用。
 4. `POST /connectors/models/{id}/test` 会向已配置模型发送一次简短提示，可能产生费用。成功返回 `{"ok":true}`，失败返回统一的 502 错误，不回传模型内容或上游错误。
-5. `GET /capabilities` 返回内置工具。普通 Agent 在 capabilityRefs 中指定允许使用的工具，模型需支持工具调用。
+5. `GET /capabilities` 返回内置工具。外部搜索需自行接入可信 MCP 或 HTTP 服务并显式授权。普通 Agent 在 capabilityRefs 中指定允许使用的工具，模型需支持工具调用。
 6. 使用上一步返回的工具 ID 调用 `POST /capabilities/{id}/invoke`，携带请求头 `Idempotency-Key: tool-001`。请求仍需登录。输入输出按账户保存，同键同参数重放已存结果，换参数返回 409。并发首次查询可能访问上游多次，只保存首个提交的结果。查询最新信息需换新键。
 
 |工具|模型函数名|请求示例|行为|
 |---|---|---|---|
 |当前时间 `current.time@1`|`current_time`|`{"timezone":"Asia/Shanghai"}`|返回带时区偏移的日期时间、星期、时区及毫秒时间戳。传 `{}` 使用服务器时区。|
-|网络搜索 `web.search@1`|`web_search`|`{"query":"上海博物馆 官网","limit":5}`|返回标题、来源链接和摘要，默认 5 条，可设 1 到 10 条。关键词最多 256 个字符。|
-
-网络搜索使用必应公开搜索页面，无需密钥。服务器须可通过 HTTPS 访问 www.bing.com 和区域站点 cn.bing.com。仅向搜索服务发送关键词，不抓取结果链接。不要在查询中包含凭据或私人数据。搜索结果属于外部不可信内容。网络异常、验证页或页面结构变化可能导致接口返回 502。
 
 ## Agent 草稿、发布和调试
 
@@ -366,9 +329,9 @@ go run . -server http://127.0.0.1:8080
 
 | 操作 | 请求 | 请求体或条件 |
 |---|---|---|
-| 创建 | POST /agents | `{"name":"查询助手","kind":"CHAT_CLIENT","description":"时间与搜索演示"}` |
+| 创建 | POST /agents | `{"name":"查询助手","kind":"CHAT_CLIENT","description":"时间查询演示"}` |
 | 列表与详情 | GET /agents、GET /agents/{id} | 列表支持 cursor 和 limit，详情返回当前修订号 version、currentVersionId、hasDraft |
-| 保存草稿 | PUT /agents/{id}/draft | `{"instructions":"使用工具查询时间和公开资料，搜索时附上来源","capabilityRefs":["current.time@1","web.search@1"]}` |
+| 保存草稿 | PUT /agents/{id}/draft | `{"instructions":"使用工具查询当前时间","capabilityRefs":["current.time@1"]}` |
 | 查看草稿 | GET /agents/{id}/draft | 草稿不存在时返回 404 |
 | 发布 | POST /agents/{id}/publish | 无请求体。返回不可变版本，清除已发布草稿 |
 | 查看版本 | GET /agents/{id}/versions、GET /agents/{id}/versions/{versionId} | 列表按发布序号倒序，支持 cursor 和 limit |
@@ -430,42 +393,14 @@ curl -N "http://127.0.0.1:8080/api/v1/conversations/$CONVERSATION_ID/messages/st
 
 ## 按目标自动编排
 
-向 Babata 描述目标和输入。单个能力或已有流程足够时，助手可直接引用目录版本。需要组合时，助手生成固定图，或者在需要中间证据时提出动态计划。生成计划当前使用即时触发，确认后才在同一事务内发布和启动。定时与事件能力的范围见[持续任务](#对话创建持续任务)。
+向 Babata 描述目标和输入。单个能力或已有流程足够时，助手可直接引用目录版本。需要自主判断时使用助手的工具循环，有固定依赖时使用工作流。生成计划当前使用即时触发，确认后才在同一事务内发布和启动。定时与事件能力的范围见[持续任务](#对话创建持续任务)。
 
 ### 参数与授权
 
 - 通过 `GET /api/v1/capabilities/search` 读取完整引用、Schema 和权限。除默认工具外，先发布需要的能力。图的发布不代替能力发布。
 - 固定图的 `CALL` 节点使用目录引用。每个输入字段可填 JSON 常量、`${input.start}`、`${steps.a.output}` 或 `${steps.a.output.next}`，直接传值，保留类型。引用必须占整个字段。图入口使用实际参数复核，前驱值在投递前复核。资产字段按媒体类型、件数和单件大小校验。
-- 查看 `GET /api/v1/runs/{runId}/steps`。图内非只读操作以 `APPROVE_调用编号` 标出。用该编号读取 `GET /api/v1/capabilities/calls/{id}`，核对引用、输入和摘要后向对应的 `/decision` 提交 `approved` 和原始 `digest`。重复确认只返回原回执。异步调用释放租约，按原键查账。
+- 查看 `GET /api/v1/runs/{runId}/steps`。固定任务及图内需审批的操作以 `APPROVE_调用编号` 标出。用该编号读取 `GET /api/v1/capabilities/calls/{id}`，核对引用、输入和摘要后向对应的 `/decision` 提交 `approved` 和原始 `digest`。重复确认只返回原回执。异步调用释放租约，按原键查账。
 - 操作以同次运行、版本引用和规范化实参识别。未知结果、授权变化时暂停，查看步骤原因并人工核账，必要时取消该轮。只有明确的 `USER_INPUT` 订阅可通过信号确认。不要用新键重发结果未知的操作。
-
-### 动态计划和团队
-
-下面的请求路径相对 `/api/v1`。把 Agent 引用换成本账户已发布的定义和版本 ID。向 `POST /workflows` 提交以下草稿，使用创建响应中的 version 作为 If-Match 调用 `POST /workflows/{id}/publish`，再携带 Idempotency-Key 向 `POST /workflows/{id}/runs` 发送 `{"text":"根据给定材料整理结论并复核"}`。
-
-```json
-{
-  "name": "证据复核",
-  "schemaVersion": 1,
-  "planner": "agent-connector:101@1",
-  "evaluator": "agent-connector:102@1",
-  "candidates": ["agent-connector:103@1"],
-  "policy": {"timeoutSeconds": 900, "maxSteps": 20, "maxParallel": 2}
-}
-```
-
-Planner 仅能引用候选池中的版本。助手输入为文本，网关能力输入为字段映射。同轮依赖使用本轮的 stepId，可乱序声明。历史成功输出以完整步骤编号引用，例如 `${steps.v1_work_collect.output.items}`。以下是使用单个文本助手的示例。
-
-```json
-{"steps":[
-  {"stepId":"check","ref":"agent-connector:103@1","input":"复核依据","dependsOn":["collect"],"deliverable":"复核结果"},
-  {"stepId":"collect","ref":"agent-connector:103@1","input":"整理材料","dependsOn":[],"deliverable":"结论和依据"}
-]}
-```
-
-Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多三次，每次递增运行计划版本并保留之前的步骤。USER_INPUT 等待用户在任务中心确认本轮结果，也可将运行树中的 confirmation 作为 correlation 提交给 `POST /signals`。FAIL 终止运行。总步骤限制包含规划、评估、等待和最终汇总。动态计划必须配置总时限。
-
-嵌套团队沿用 `/teams` 的草稿和发布接口。将成员 ref 设为 `team:子团队定义ID@子团队发布版本ID`，取自发布响应的 definitionId 和 id。父团队示例策略为 `{"maxDepth":2,"maxParallel":1}`。示例允许一次子团队委派和一次叶子 Agent 调用。各层关键词都须命中，最多四层，父层深度须大于子层，父层的并发和时限不能超过子层上限。每层使用各自的版本授权。
 
 ### 回归验证
 
@@ -473,7 +408,7 @@ Evaluator 输出如 `{"decision":"PASS","reason":"已交付"}`。REPLAN 最多�
 
 ```bash
 (cd web-studio && npm run build)
-mvn test '-Dtest=SecurityIntegrationTest#dynamicReplan+plannerConfirmation+nestedTeam'
+mvn test '-Dtest=SecurityIntegrationTest#immediateAcpSurvivesLargeCatalog+deviceToolsFollowReportedCapabilities+milestoneThreeBranches'
 ```
 
 浏览器回归使用 StudioE2eIT。
@@ -481,5 +416,3 @@ mvn test '-Dtest=SecurityIntegrationTest#dynamicReplan+plannerConfirmation+neste
 ## 从对话运行已发布的工作流
 
 先在账户中发布工作流，在对话中说明目标和输入。Babata 可从目录选择适用版本，无需固定命令或工作流编号。核对提案中的版本与输入后确认。若定义重新发布，旧提案不可执行。重复确认已提交的卡片只返回原回执。
-
-动态计划的 `policy.allow` 需留空。模型只使用本次冻结的助手和已授权能力。同一能力可用于多个不同的获准操作。三次重规划之后仍需修订或下一轮放不下时，前往任务中心查看各轮成果，选择确认或取消。

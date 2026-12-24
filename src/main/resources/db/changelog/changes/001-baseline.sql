@@ -97,7 +97,6 @@ CREATE TABLE device_capability (
     device_id BIGINT NOT NULL,
     declared BOOLEAN NOT NULL,
     contract TEXT,
-    grant_id BIGINT,
     scope TEXT NOT NULL,
     generation BIGINT DEFAULT 0 NOT NULL,
     CONSTRAINT device_capability_device_id_scope_key UNIQUE (device_id, scope),
@@ -291,30 +290,11 @@ CREATE TABLE capability (
     CONSTRAINT capability_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
 );
 
-CREATE TABLE permission_grant (
-    id BIGINT PRIMARY KEY,
-    owner_id BIGINT NOT NULL,
-    scope TEXT NOT NULL,
-    resource_id BIGINT NOT NULL,
-    origin TEXT NOT NULL,
-    data_scope TEXT NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    approval_mode TEXT DEFAULT 'REQUIRED' NOT NULL,
-    revoked_at TIMESTAMPTZ,
-    create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    update_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL,
-    version BIGINT DEFAULT 0 NOT NULL,
-    CONSTRAINT permission_grant_approval_mode_check CHECK (approval_mode IN ('REQUIRED', 'READ_ONLY')),
-    CONSTRAINT permission_grant_owner_id_id_key UNIQUE (owner_id, id),
-    CONSTRAINT permission_grant_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
-);
-CREATE INDEX permission_grant_owner_idx ON permission_grant (owner_id, resource_id);
 
 CREATE TABLE capability_invocation (
     id BIGINT PRIMARY KEY,
     owner_id BIGINT NOT NULL,
     capability_id BIGINT NOT NULL,
-    grant_id BIGINT,
     idempotency_key VARCHAR(128) NOT NULL,
     input JSONB NOT NULL,
     output JSONB,
@@ -322,8 +302,7 @@ CREATE TABLE capability_invocation (
     update_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT capability_invocation_owner_id_idempotency_key_key UNIQUE (owner_id, idempotency_key),
     CONSTRAINT capability_invocation_owner_id_capability_id_fkey FOREIGN KEY (owner_id, capability_id) REFERENCES capability(owner_id, id),
-    CONSTRAINT capability_invocation_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id),
-    CONSTRAINT capability_invocation_owner_id_grant_id_fkey FOREIGN KEY (owner_id, grant_id) REFERENCES permission_grant(owner_id, id)
+    CONSTRAINT capability_invocation_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES account(id)
 );
 
 CREATE TABLE gateway_publication (
@@ -524,7 +503,7 @@ CREATE TABLE plan_definition (
     body JSONB NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
-    CONSTRAINT plan_definition_kind_check CHECK (kind IN ('workflows', 'teams')),
+    CONSTRAINT plan_definition_kind_check CHECK (kind = 'workflows'),
     CONSTRAINT plan_definition_owner_id_id_key UNIQUE (owner_id, id),
     CONSTRAINT plan_definition_owner_id_kind_name_key UNIQUE (owner_id, kind, name),
     CONSTRAINT plan_definition_task_id_key UNIQUE (task_id),
@@ -535,15 +514,13 @@ CREATE TABLE plan_version (
     id BIGINT PRIMARY KEY,
     owner_id BIGINT NOT NULL,
     definition_id BIGINT NOT NULL,
-    grant_id BIGINT,
     revision INTEGER NOT NULL,
     body JSONB NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     CONSTRAINT plan_version_revision_check CHECK (revision > 0),
     CONSTRAINT plan_version_definition_id_revision_key UNIQUE (definition_id, revision),
-    CONSTRAINT plan_version_owner_id_definition_id_fkey FOREIGN KEY (owner_id, definition_id) REFERENCES plan_definition(owner_id, id),
-    CONSTRAINT plan_version_owner_id_grant_id_fkey FOREIGN KEY (owner_id, grant_id) REFERENCES permission_grant(owner_id, id)
+    CONSTRAINT plan_version_owner_id_definition_id_fkey FOREIGN KEY (owner_id, definition_id) REFERENCES plan_definition(owner_id, id)
 );
 
 CREATE TABLE task_proposal (
@@ -612,7 +589,6 @@ CREATE TABLE task_step (
     executor_ref TEXT NOT NULL,
     status TEXT NOT NULL,
     due_at TIMESTAMPTZ DEFAULT statement_timestamp() NOT NULL,
-    priority INTEGER DEFAULT 0 NOT NULL,
     lease_owner TEXT,
     lease_until TIMESTAMPTZ,
     fence_token BIGINT DEFAULT 0 NOT NULL,
@@ -678,8 +654,6 @@ CREATE TABLE checkpoint (
     run_id BIGINT NOT NULL,
     step_id BIGINT NOT NULL,
     attempt_no INTEGER,
-    framework_key TEXT,
-    payload_ref TEXT NOT NULL,
     committed_at TIMESTAMPTZ NOT NULL,
     create_at TIMESTAMPTZ DEFAULT now() NOT NULL,
     update_at TIMESTAMPTZ DEFAULT now() NOT NULL,
@@ -787,21 +761,6 @@ CREATE TABLE task_progress (
 );
 
 -- 每条命令追加不可变快照。用户键与会话消息键分域，旧版本可用于回放和审计。
-CREATE TABLE configuration_event (
-    id BIGINT PRIMARY KEY,
-    owner_id BIGINT NOT NULL REFERENCES account(id),
-    kind TEXT NOT NULL,
-    name TEXT NOT NULL,
-    revision BIGINT NOT NULL,
-    source_key TEXT NOT NULL,
-    operation TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    snapshot JSONB NOT NULL,
-    create_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    update_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (owner_id, kind, name, revision),
-    UNIQUE (owner_id, source_key)
-);
 CREATE INDEX agent_connector_sources ON agent_connector(owner_id,source_id);
 CREATE UNIQUE INDEX gateway_call_trace ON gateway_call(trace_id) WHERE trace_id IS NOT NULL;
 
@@ -826,8 +785,6 @@ CREATE TABLE resource_health (
 
 ALTER TABLE model_connector
     ADD CONSTRAINT model_connector_owner_id_id_revision_id_fkey FOREIGN KEY (owner_id, id, revision_id) REFERENCES model_connector_revision(owner_id, connector_id, id);
-ALTER TABLE device_capability
-    ADD CONSTRAINT device_capability_owner_id_grant_id_fkey FOREIGN KEY (owner_id, grant_id) REFERENCES permission_grant(owner_id, id);
 ALTER TABLE agent_definition
     ADD CONSTRAINT agent_definition_owner_id_id_current_version_id_fkey FOREIGN KEY (owner_id, id, current_version_id) REFERENCES agent_version(owner_id, agent_id, id);
 ALTER TABLE gateway_call
@@ -889,7 +846,6 @@ BEGIN
 END;
 $$;
 
--- 步骤版本延迟到提交时校验，以允许同一事务推进动态计划。
 
 CREATE TRIGGER attempt_event AFTER INSERT OR UPDATE OF status ON step_attempt
     FOR EACH ROW EXECUTE FUNCTION emit_task_event();
@@ -931,9 +887,7 @@ CREATE TRIGGER protect_step_history BEFORE UPDATE ON task_step FOR EACH ROW
     EXECUTE FUNCTION protect_execution_history();
 
 CREATE TRIGGER guard_run_revision BEFORE UPDATE OF plan_version ON task_run FOR EACH ROW
-    WHEN (NEW.plan_version <> OLD.plan_version AND
-         (NOT jsonb_exists(OLD.version_snapshot, 'dynamic') OR NEW.plan_version <> OLD.plan_version + 1
-          OR OLD.state IN ('SUCCEEDED','FAILED','CANCELLED')))
+    WHEN (NEW.plan_version <> OLD.plan_version)
     EXECUTE FUNCTION protect_execution_history();
 
 CREATE TRIGGER guard_step_revision BEFORE UPDATE OF plan_version ON task_step FOR EACH ROW

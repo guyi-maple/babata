@@ -27,8 +27,7 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                   AND s.due_at <= statement_timestamp()
                   AND s.status = 'QUEUED' AND ((r.graph_ready IS NULL AND r.state = 'QUEUED')
                     OR (r.graph_ready IS NOT NULL AND r.state = 'RUNNING')) AND r.deadline > statement_timestamp()
-                  AND NOT EXISTS (SELECT 1 FROM task_step f WHERE f.run_id = r.id AND f.status = 'FAILED'
-                      AND (r.version_snapshot->'dynamic' IS NULL OR f.logical_step_id !~ '^v[1-4]_work_'))
+                  AND NOT EXISTS (SELECT 1 FROM task_step f WHERE f.run_id = r.id AND f.status = 'FAILED')
                   AND NOT EXISTS (SELECT 1 FROM task_step w WHERE w.run_id=r.id AND w.status='WAITING_EVENT'
                       AND w.reason IN ('RECONCILE','AUTHORIZATION_CHANGED'))
                   AND (SELECT count(*) FROM task_step a JOIN task_run t ON t.id = a.run_id
@@ -37,7 +36,7 @@ public interface TaskStepRepository extends JpaRepository<TaskStepEntity, Long> 
                       < COALESCE((r.version_snapshot ->> 'maxParallel')::integer, 1)
                   AND NOT EXISTS (SELECT 1 FROM step_dependency d JOIN task_step p ON p.id=d.predecessor_id
                                   WHERE d.step_id=s.id AND p.status <> 'SUCCEEDED')
-                ORDER BY s.priority DESC, s.due_at, s.id
+                ORDER BY s.due_at, s.id
                 LIMIT 1 FOR UPDATE OF s, r SKIP LOCKED
             )
             UPDATE task_step s SET status = 'RUNNING', lease_owner = :worker,

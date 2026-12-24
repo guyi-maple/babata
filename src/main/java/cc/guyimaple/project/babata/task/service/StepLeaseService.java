@@ -6,7 +6,7 @@ import java.util.Optional;
 
 /** 将领取、续租和结果提交划分为独立短事务。 */
 public interface StepLeaseService {
-    /** 按优先级和到期时间领取一步，记录本次尝试及递增的隔离令牌。 */
+    /** 按到期时间和步骤编号领取一步，记录本次尝试及递增的隔离令牌。 */
     Optional<StepAttempt> claim(String worker, int seconds);
 
     /** 仅为未过期且未取消的当前持有者延长租约。 */

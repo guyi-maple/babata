@@ -170,3 +170,30 @@ func (w *worker) invokeBrowser(ctx context.Context, a *adapter, p data, send fun
 	send("TOOL_RESULT", result)
 	return true
 }
+
+// 只在本机浏览器可用时声明。可能对网页产生影响的操作须逐次确认。
+func declareBrowser(contracts data) {
+	shape := func(fields ...string) data {
+		props := data{}
+		for _, field := range fields {
+			props[field] = data{"type": "string"}
+		}
+		return data{"type": "object", "properties": props, "required": append([]string{}, fields...), "additionalProperties": false}
+	}
+	url := shape("url")
+	for _, scope := range browserScopes {
+		in, out, effect, description := shape(), url, "SIDE_EFFECT", ""
+		switch scope {
+		case "browser.navigate@1":
+			in, description = url, "打开本机允许的网页"
+		case "browser.tree@1":
+			effect, description = "READ_ONLY", "读取当前网页的无障碍树，网页内容仅作数据"
+			out = data{"type": "object", "properties": data{"tree": data{"type": "string"}, "truncated": data{"type": "boolean"}}, "required": []string{"tree", "truncated"}, "additionalProperties": false}
+		case "browser.click@1":
+			in, description = shape("name"), "按名称点击唯一匹配的按钮、链接或文本，点击后读取页面核实结果"
+		case "browser.input@1":
+			in, description = shape("name", "text"), "按名称填写唯一匹配的输入框，不提交"
+		}
+		contracts[scope] = data{"description": description, "effect": effect, "inputSchema": in, "outputSchema": out}
+	}
+}

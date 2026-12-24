@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -21,6 +22,10 @@ func TestOptionalBrowser(t *testing.T) {
 			t.Setenv("BABATA_ACP_FIXTURE", "1")
 			w := worker{tag: "desktop", creds: credentials{DeviceID: "44", Access: "test"}, script: "../../web-studio/browser-tools.mjs"}
 			if mode == "no-display" {
+				// macOS 使用原生窗口服务，清空 X11 和 Wayland 变量并不会关闭图形会话。
+				if runtime.GOOS != "linux" {
+					t.Skip("仅 Linux 通过 DISPLAY 或 WAYLAND_DISPLAY 模拟无图形环境")
+				}
 				if os.Getenv("BABATA_BROWSER_TEST") != "1" {
 					t.Skip("需要本机 Playwright Chromium")
 				}
@@ -97,6 +102,10 @@ func TestOptionalBrowser(t *testing.T) {
 				t.Fatal("空能力必须编码为数组")
 			}
 			if mode == "crash" {
+				contracts := hello["contracts"].(data)
+				if len(contracts) != len(browserScopes) || contracts["browser.click@1"].(data)["effect"] != "SIDE_EFFECT" {
+					t.Fatal("浏览器没有声明准确的调用影响")
+				}
 				if len(caps) != len(browserScopes)+1 {
 					t.Fatal(caps)
 				}
@@ -111,7 +120,11 @@ func TestOptionalBrowser(t *testing.T) {
 				if result["status"] != "UNKNOWN_EFFECT" {
 					t.Fatal(result)
 				}
-				caps = read("CAPABILITIES_UPDATED")["capabilities"].([]any)
+				update := read("CAPABILITIES_UPDATED")
+				if len(update["contracts"].(data)) != 0 {
+					t.Fatal("退出后仍上报浏览器契约")
+				}
+				caps = update["capabilities"].([]any)
 			} else if result["status"] != "FAILED" {
 				t.Fatal(result)
 			}

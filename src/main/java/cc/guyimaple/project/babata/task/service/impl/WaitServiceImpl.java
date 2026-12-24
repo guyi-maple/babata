@@ -184,7 +184,7 @@ public class WaitServiceImpl implements WaitService, RunControl {
             step.setStatus(RUNNING);
             step.setStatus(SUCCEEDED);
             var text = "REVIEW".equals(wait.getKind()) ? step.getInput().get("text")
-                    : step.getInput().getOrDefault("confirmedOutput", wait.getCorrelation());
+                    : wait.getCorrelation();
             step.setOutput(Map.of("text", text));
         }
         checkpoints.save(CheckpointEntity.snapshot(run, step));

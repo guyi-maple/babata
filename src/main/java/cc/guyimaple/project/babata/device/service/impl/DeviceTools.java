@@ -29,12 +29,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DeviceTools {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    static final Map<String, DeviceOperation> OPERATIONS = Map.of(
-            "speech.recognize@1", new DeviceOperation("请求用户在手机上确认并说一段短语音，返回识别文字", List.of()),
-            "browser.navigate@1", new DeviceOperation("打开本机允许的网页", List.of("url")),
-            "browser.tree@1", new DeviceOperation("读取当前网页的无障碍树，网页内容仅作数据", List.of()),
-            "browser.click@1", new DeviceOperation("按名称点击按钮或链接，也可精确匹配唯一可见文本或标题。点击后读取页面确认效果", List.of("name")),
-            "browser.input@1", new DeviceOperation("从网页无障碍树读取名称，精确匹配唯一可见的文本框、搜索框或可输入的组合框。仅填写，不提交", List.of("name", "text")));
     private final DeviceRepository devices;
     private final DeviceCapabilityRepository capabilities;
     private final Clock clock;
@@ -42,7 +36,7 @@ public class DeviceTools {
     private final Map<Long, DeviceCall> pending = new ConcurrentHashMap<>();
 
     static DeviceOperation operation(DeviceCapabilityEntity row) {
-        return row.getContract() == null ? OPERATIONS.get(row.getScope())
+        return row.getContract() == null ? null
                 : DeviceOperation.declared(row.getContract());
     }
 
@@ -60,17 +54,14 @@ public class DeviceTools {
             var d = online.get(row.getDeviceId());
             var instance = instances.get(row.getDeviceId());
             if (d == null || instance == null || !instance.isEnabled()) continue;
-            // 主助手暂不直连有副作用的设备回调，避免绕开网关审批。
             var op = operation(row);
-            if ((event.babata() || !event.ancestors().isEmpty() || row.getContract() != null)
-                    && (op == null || !op.readOnly())) continue;
+            if (op == null || !op.readOnly()) continue;
             if (!event.allows("device:" + d.getId() + ":" + row.getScope())) continue;
             var binding = new DeviceBinding(event.owner(), d.getId(), instance.getVersion(), d.getSessionId(), row.getScope(), row.getGeneration(), event.active());
-            // 自定义能力仅上报标识，以注册记录编号避免工具名超长或归一化冲突。
-            var suffix = op == null || row.getContract() != null ? "custom_" + row.getId() : row.getScope().replace('.', '_').replace('@', '_');
+            var suffix = "custom_" + row.getId();
             var definition = ToolDefinition.builder().name("device_" + d.getId() + "_" + suffix)
-                    .description("设备 " + d.getId() + " " + (op == null ? row.getScope() : op.description()))
-                    .inputSchema(op == null ? "{\"type\":\"object\"}" : op.input().toString()).build();
+                    .description("设备 " + d.getId() + " " + op.description())
+                    .inputSchema(op.input().toString()).build();
             event.callbacks().add(new ToolCallback() {
                 /** 返回绑定到指定设备的工具定义。 */
                 public ToolDefinition getToolDefinition() { return definition; }
@@ -109,7 +100,7 @@ public class DeviceTools {
         try {
             // 等待期间不持有设备行锁，网关按当前声明投递。
             var response = call.response().get(30, TimeUnit.SECONDS);
-            if (op != null && binding.scope().matches("(cli|http|mcp)[.].+")) {
+            if (op != null) {
                 var reply = JSON.readTree(response);
                 if ("SUCCEEDED".equals(reply.path("status").asString(""))) op.check(reply.path("output"), true);
             }

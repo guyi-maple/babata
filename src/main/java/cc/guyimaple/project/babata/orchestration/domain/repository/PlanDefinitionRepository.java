@@ -7,7 +7,7 @@ import org.springframework.data.domain.Pageable;
 import java.util.List;
 import java.util.Optional;
 
-/** 访问账户内可修订的工作流或团队草稿。 */
+/** 访问账户内可修订的工作流草稿。 */
 public interface PlanDefinitionRepository extends JpaRepository<PlanDefinitionEntity, Long> {
     /** 按账户和类型锁定草稿，串行发布和启动。 */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
@@ -19,7 +19,7 @@ public interface PlanDefinitionRepository extends JpaRepository<PlanDefinitionEn
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<PlanDefinitionEntity> findLockedByOwnerIdAndKindAndTaskId(Long owner, String kind, Long task);
 
-    /** 批量读取当前账户已发布的团队和工作流。 */
+    /** 批量读取当前账户已发布的工作流。 */
     List<PlanDefinitionEntity> findByOwnerIdAndPublishedGreaterThan(Long owner, int revision);
 
 }

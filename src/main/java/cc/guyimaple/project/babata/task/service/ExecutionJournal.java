@@ -14,7 +14,7 @@ public interface ExecutionJournal {
     void progress(StepAttempt attempt, String text);
 
     /** 在同一逻辑步骤下保存已完成的框架工具轮次。 */
-    void save(StepAttempt attempt, String key, String state);
+    void save(StepAttempt attempt, String state);
 
     /** 恢复同一账户、运行和步骤的最新框架状态。 */
     String restore(StepAttempt attempt);

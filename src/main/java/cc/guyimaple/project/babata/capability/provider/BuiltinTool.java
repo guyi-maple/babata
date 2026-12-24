@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 /** 统一工作台与命令行的内置工具清单和参数校验。 */
 public final class BuiltinTool implements CapabilityProvider {
     private static final Map<String, BuiltinTool> TOOLS = List.of(
-            new BuiltinTool(new CurrentTimeProvider(Clock.systemUTC())), new BuiltinTool(new WebSearchProvider()))
+            new BuiltinTool(new CurrentTimeProvider(Clock.systemUTC())))
             .stream().collect(Collectors.toUnmodifiableMap(tool -> tool.descriptor().code(), Function.identity()));
     private final CapabilityProvider provider;
     private final Schema input;

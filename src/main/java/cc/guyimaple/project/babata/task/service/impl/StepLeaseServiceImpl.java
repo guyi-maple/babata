@@ -17,7 +17,7 @@ import cc.guyimaple.project.babata.task.service.StepLeaseService;
 import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -42,7 +42,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
     private final TaskRunRepository runs;
     private final StepAttemptRepository attempts;
 
-    /** 在单个领取事务中回收一条到期记录并按优先级领取下一步。 */
+    /** 在单个领取事务中回收一条到期记录并按到期时间领取下一步。 */
     @Override
     public Optional<StepAttempt> claim(String worker, int seconds) {
         if (worker == null || worker.isBlank() || seconds < 1) throw new IllegalArgumentException();
@@ -105,7 +105,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
     }
 
     private boolean safe(TaskRunEntity run, TaskStepEntity step) {
-        // 本地工具可能已经产生外部效果。即便团队未声明其他能力，也不能自动重放。
+        // 本地工具可能已经产生外部效果。不能自动重放。
         var snapshot = run.getGraphReady() == null ? run.getVersionSnapshot() : step.getInput();
         // 网关使用步骤级持久操作键，失租后可安全查找原调用。
         if ("capability".equals(snapshot.get("kind"))) return true;
@@ -126,9 +126,7 @@ public class StepLeaseServiceImpl implements StepLeaseService {
     private boolean retry(TaskRunEntity run, TaskStepEntity step, String reason, Instant now) {
         if (reason == null || !Set.of("NETWORK", "TIMEOUT", "THROTTLED").contains(reason)
                 || !safe(run, step) || step.getAttemptNo() >= tasks.getMaxAttempts()) return false;
-        // 在指数退避上限的后半区间随机取值，下一次不得跨越原始截止时间。
-        long ceiling = Math.min(60000L, 1000L << Math.min(step.getAttemptNo() - 1, 6));
-        var due = now.plusMillis(ThreadLocalRandom.current().nextLong(ceiling / 2, ceiling + 1));
+        var due = now.plusSeconds(1);
         if (!due.isBefore(run.getDeadline())) return false;
         step.setDueAt(due);
         return true;

@@ -52,6 +52,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     private final CapabilitySearch search;
     private final List<CapabilityProvider> providers;
     private final DeviceTools devices;
+    private final cc.guyimaple.project.babata.device.service.DeviceService deviceService;
     private final ManualTaskService tasks;
     private final TaskStepRepository steps;
     private final TaskRunRepository history;
@@ -133,7 +134,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
     public long preflight(String ref, String binding, JsonNode input) {
         var candidate = target(ref,binding);
         validate(candidate,input,"INPUT");
-        if (Set.of("TEAM","WORKFLOW").contains(candidate.kind())) return 0;
+        if ("WORKFLOW".equals(candidate.kind())) return 0;
         if (!Set.of("TOOL","PROVIDER","DEVICE","RESOURCE").contains(candidate.kind())) throw new TaskConflict();
         return revision(owners.currentId(), ref, binding);
     }
@@ -151,9 +152,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             throw new TaskConflict();
         var policy = (Map<?,?>) snapshot.get("policy");
         // 写入必须单独向账户展示实际参数，模型和后台执行身份不能代签。
-        boolean manual = attempt.executorRef().startsWith("resource/")
-                ? !Boolean.FALSE.equals(policy.get("requiresApproval"))
-                : graph && !"READ_ONLY".equals(policy.get("effect"));
+        boolean manual = !Boolean.FALSE.equals(policy.get("requiresApproval"));
         var key = graph ? (manual ? "plan/" : "reserved/graph/")+run.getId()+"/"+policy.get("operation")
                 : manual ? "plan/" + run.getId() + "/" + attempt.stepId() : "reserved/"+attempt.idempotencyKey();
         var receipt = transactions.execute(tx -> {
@@ -247,7 +246,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                 return null;
             }
             var c = target(row.getRef(),row.getBinding());
-            if (c.resourceTarget() != null && c.requiresApproval()
+            if (c.requiresApproval()
                     && !(SecurityContextHolder.getContext().getAuthentication() instanceof
                     org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken))
                 throw new TaskConflict();
@@ -261,13 +260,13 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             row.setDeadline(clock.instant().plusSeconds(c.policy().timeoutSeconds()));
             // 本地持久任务的回执与运行同事务落库。
             switch (c.kind()) {
-                case "AGENT","LOCAL_ACP","TEAM","WORKFLOW" -> {
+                case "AGENT","WORKFLOW" -> {
                     // 这里只处理经网关确认的后台运行。即时助手由 AgentTools 在原会话内完成。
                     row.setRunId(startBackgroundRun(row,c,input));
                     row.setStatus("ACCEPTED");
                     return null;
                 }
-                case "TOOL","PROVIDER","DEVICE","RESOURCE" -> {
+                case "TOOL","PROVIDER","DEVICE","RESOURCE","LOCAL_ACP" -> {
                     row.setStatus("DISPATCHING");
                     return row;
                 }
@@ -282,8 +281,8 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         var parts = c.ref().split("[:@]");
         long id = Long.parseLong(parts[1]);
         var key = operation(row).operationKey();
-        if (c.kind().equals("TEAM") || c.kind().equals("WORKFLOW")) {
-            var kind = c.kind().equals("TEAM") ? "teams" : "workflows";
+        if (c.kind().equals("WORKFLOW")) {
+            var kind = "workflows";
             var revision = (Integer) plans.get(kind,id,null).get("published");
             if (!parts[2].equals(plans.get(kind,id,revision).get("id"))) throw new TaskConflict();
             long run = plans.invoke(kind,id,key,JSON.convertValue(input,Map.class));
@@ -293,12 +292,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
         long task = tasks.create(id,"能力调用 "+c.ref(),null);
         var policy = records.findByOwnerIdAndId(row.getOwnerId(),task).orElseThrow().getPolicySnapshot();
         policy.put("gatewayCall",row.getId().toString());
-        if ("AGENT".equals(c.kind())) policy.put("textOnly",true);
-        else if ("LOCAL_ACP".equals(c.kind())) {
-            policy.put("acpDevice",c.deviceId());
-            policy.put("acpVersion",c.deviceVersion());
-            policy.put("acpTrigger","MANUAL:"+key);
-        } else throw new TaskConflict();
+        policy.put("textOnly", true);
         return tasks.start(task,key,input.asString());
     }
 
@@ -388,6 +382,7 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
             var input = JSON.readTree(row.getPayload());
             receipt = switch (candidate.kind()) {
                 case "TOOL" -> ProviderReceipt.success(BuiltinTool.catalog().get(candidate.name()).invoke(input));
+                case "LOCAL_ACP" -> invokeAcp(row, candidate, input.asString());
                 case "DEVICE" -> devices.invokeBound(row.getOwnerId(),candidate,input,() -> active(row));
                 case "PROVIDER" -> {
                     var source = providers.stream().filter(p -> p.visibleTo(row.getOwnerId())
@@ -407,6 +402,20 @@ public class CapabilityGatewayImpl implements CapabilityGateway {
                     : null;
         }
         return store(row,receipt);
+    }
+
+    // 会话审批后在原调用内等待 ACP 终态。绑定会话后复核指纹，断线或丢失结果时禁止重发。
+    private ProviderReceipt invokeAcp(GatewayCallEntity row, CapabilityCandidate candidate, String text) {
+        var agent = deviceService.bind(row.getOwnerId(), Long.parseLong(candidate.deviceId()), candidate.toolId());
+        target(row.getRef(), row.getBinding());
+        if (!active(row)) throw new TaskConflict();
+        var key = operation(row).operationKey();
+        var context = new cc.guyimaple.project.babata.common.domain.RunContext(row.getOwnerId(), UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), row.getBinding(), key, row.getDeadline(), key);
+        var handle = agent.start(new cc.guyimaple.project.babata.common.domain.AgentInput(key, text), context);
+        var last = reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(handle.events()).blockLast();
+        if (last == null || !"run.completed".equals(last.type())) throw new TaskConflict();
+        return ProviderReceipt.success(JSON.valueToTree(last.payload()));
     }
 
     private ProviderReceipt contact(CapabilityProvider source, GatewayCallEntity row, JsonNode input,

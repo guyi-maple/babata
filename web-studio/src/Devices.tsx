@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Input, Modal, Popconfirm, QRCode, Spin, Tag } from 'antd'
+import { Alert, Button, Input, Modal, Popconfirm, Spin, Tag } from 'antd'
 import { Monitor, Plus } from 'lucide-react'
 import { api, refresh, request, useList } from './api'
 import { CopyText, Fail, Header, time, useAction } from './ui'
@@ -179,8 +179,7 @@ export function Devices() {
       >
         {ticket && (
           <div className="pairCode">
-            <QRCode value={ticket.ticket} />
-            <p>手机端输入服务地址和配对码。桌面端输入设备名、配对码并确认 YES。</p>
+            <p>在桌面客户端依次输入设备名和配对码，再输入 YES 确认。</p>
             <code>{ticket.ticket}</code>
             <CopyText text={ticket.ticket} />
             <p>仅限本人使用一次，{time(ticket.expiresAt)} 失效。</p>

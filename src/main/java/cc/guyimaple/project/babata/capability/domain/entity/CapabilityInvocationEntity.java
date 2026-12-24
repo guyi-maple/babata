@@ -19,7 +19,6 @@ public class CapabilityInvocationEntity extends SuperEntity {
 
     private Long capabilityId;
 
-    private Long grantId;
 
     private String idempotencyKey;
 

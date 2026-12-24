@@ -19,7 +19,6 @@ import java.util.Map;
 public class PlanVersionEntity extends SuperEntity {
     private Long ownerId;
     private Long definitionId;
-    private Long grantId;
     private int revision;
 
     @JdbcTypeCode(SqlTypes.JSON)

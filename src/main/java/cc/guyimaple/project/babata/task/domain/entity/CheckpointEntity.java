@@ -26,8 +26,6 @@ public class CheckpointEntity extends SuperEntity {
     private Long runId;
     private Long stepId;
     private Integer attemptNo;
-    private String frameworkKey;
-    private String payloadRef;
     private Instant committedAt;
 
     /** 记录图节点和单步任务共用的输入输出引用及用量快照。 */
@@ -43,7 +41,6 @@ public class CheckpointEntity extends SuperEntity {
         row.setInputRef(ref + ":input");
         if (step.getOutput() != null) row.setOutputRef(ref + ":output");
         else if (step.getPartialText() != null) row.setOutputRef(ref + ":partial");
-        row.setPayloadRef(row.getOutputRef() == null ? row.getInputRef() : row.getOutputRef());
         row.setReason(step.getReason());
         row.setUsedTokens(run.getUsedTokens());
         row.setCommittedAt(Instant.now());

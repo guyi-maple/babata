@@ -1,8 +1,6 @@
 package cc.guyimaple.project.babata.conversation.service.impl;
 
 import cc.guyimaple.project.babata.delegation.web.response.Choice;
-import cc.guyimaple.project.babata.delegation.domain.dto.ConfigurationCommand;
-import cc.guyimaple.project.babata.delegation.domain.dto.ConfigurationTurn;
 import cc.guyimaple.project.babata.delegation.domain.dto.Delegation;
 import cc.guyimaple.project.babata.delegation.web.request.DiscoveryRequest;
 import cc.guyimaple.project.babata.delegation.domain.dto.Management;
@@ -24,14 +22,14 @@ class BabataPlanner implements ToolCallback {
     /** 任务工具只接收操作参数，用户身份、消息及确认决定均由服务端提供。 */
     @Override
     public ToolDefinition getToolDefinition() {
-        return ToolDefinition.builder().name("task_request").description("查询或管理任务，预览委派与配置。不能代替用户批准。")
+        return ToolDefinition.builder().name("task_request").description("查询或管理任务，预览任务委派。不能代替用户批准。")
                 .inputSchema("""
                         {"type":"object","required":["action"],"additionalProperties":false,"properties":{
-                        "action":{"type":"string","enum":["recent","propose","configure","configuration","delegate","acp","plan","dynamic","manage"]},
+                        "action":{"type":"string","enum":["recent","propose","configure","delegate","acp","plan","manage"]},
                         "ref":{"type":"string"},"objective":{"type":"string"},"input":{"type":["object","string"]},
                         "trigger":{"type":"object"},"steps":{"type":"array","items":{"type":"string"}},
                         "deviceId":{"type":"string"},"task":{"type":"string"},"operation":{"type":"string"},
-                        "plan":{"type":"object"},"command":{"type":"object"},"text":{"type":"string"},
+                        "plan":{"type":"object"},"text":{"type":"string"},
                         "requirements":{"type":"object"},"patch":{"type":"object"},"cursorMode":{"type":"string"},
                         "runId":{"type":"string"},"cron":{"type":"string"},"timezone":{"type":"string"},
                         "misfire":{"type":"string"},"reentry":{"type":"string"}}}
@@ -68,31 +66,22 @@ class BabataPlanner implements ToolCallback {
                 根据用户目标检索本轮目录。缺少目标、必填输入、定时任务的时区或唯一目标时直接提问。
                 如果用户现在需要结果，直接调用可用工具。资源先用 capability_search 检索，再用 capability_invoke 调用。
                 可通过 agent_ 开头的工具即时委派文本分析，只传递必要内容。多个目标须先澄清。可连续调用并直接汇总真实结果，等待审批不表示成功。不要为了即时查询创建任务。
-                用户要求定时、重复或后台执行时才提案。工具、扩展、团队或工作流按名称和用途选择，无需用户提供编号。返回
+                用户要求定时、重复或后台执行时才提案。工具、扩展或工作流按名称和用途选择，无需用户提供编号。返回
                 {"action":"propose","ref":"目录完整引用","objective":"用户目标","input":{},"trigger":{"type":"IMMEDIATE"}}。
-                input 必须符合 inputSchema，使用用户提供的数据。工作流和团队仅单次。重复任务仅限只读。
+                input 必须符合 inputSchema，使用用户提供的数据。工作流仅单次。重复任务仅限只读。
                 AVAILABLE 且 publication 为 DEFAULT 的内置工具无需发布，按当前工具列表使用。
                 其他工具和扩展须已发布。定时任务缺少时区时只澄清缺少的信息。
                 未配置、未发布或缺授权时返回 {"action":"configure","ref":"候选引用","text":"所缺条件"}，只说明缺口。
-                优先复用已发布能力或组合计划。用户确需长期配置时使用 action=configuration，command 为配置意图。
-                例如 {"action":"configuration","command":{"kind":"SKILL","name":"名称","operation":"DRAFT","expected":0,"body":{"text":"纯文本"}}}。
-                其他 kind 和 body 为 AGENT {instructions:文本,skill:可选已发布技能引用}、
-                WORKFLOW {steps:内置文本助手引用数组}、CONNECTOR {implementation:builtin或local-acp,source:已有连接器引用}。
-                LIST 获取配置引用。新建 expected 为 0，变更用当前修订。CHECK、TRIAL 只做隔离预检。
-                用户逐项授权后才可建议 PUBLISH、BIND、DISABLE、ROLLBACK（附 rollbackTo），操作不附正文。
-                发布后用 BIND 返回的实际 ref 在后续委派中使用，必须另行确认执行。不可批准、授予权限、安装插件或接收密钥。
                 文本助手可用 {"action":"delegate","ref":"完整引用","objective":"目标","input":"任务和原文"}。
-                deviceId 非空的候选仅限明确指定设备的 ACP 单次委派。使用 action=acp，附准确 deviceId、
-                ref、objective 和 input（原样保留工程需求、文件范围和验收命令）。设备或工作区不明确先澄清。
-                本轮用户输入必须包含完整设备名或 #设备编号。禁止改投其他设备，不保证有写权限，不能擅自提交、推送或部署。
+                即时咨询设备 ACP 使用 approve_device_ 工具，参数 text，须明确设备和助手。仅明确要求后台运行才创建 ACP 委派提案。使用 action=acp，附准确 deviceId、
+                ref、objective 和 input（只传必要资料）。设备或工作区不明确先澄清。
+                本轮用户输入必须包含完整设备名或 #设备编号。禁止改投其他设备，不得推定已取得操作许可。
                 按目标自动选择最小可行方案，单个能力或已发布流程能满足时优先 propose，不要求用户指定助手或绘图。
                 已知依赖时返回 {"action":"plan","objective":"目标","input":{},"plan":{"schemaVersion":1,
                 "entry":"a","nodes":[{"id":"a","type":"CALL","ref":"目录完整引用","input":{}}],
-                "edges":[],"policy":{"timeoutSeconds":600,"maxSteps":20}}}。
+                "edges":[],"policy":{"timeoutSeconds":600}}}。
                 按输入模式使用常量、${input.字段} 或 ${steps.a.output.字段}，依赖用 {"from":"a","to":"b"}。
-                文本节点用 AGENT 和 {"text":"${input.text}"}。需根据中间证据修订时改用 action=dynamic，
-                input 为 {"text":"目标及原文"}，plan 以 planner、evaluator（可用文本助手引用）和 candidates（引用数组）
-                代替 entry、nodes、edges。仅使用本轮可用的默认工具、已发布能力或文本助手。写操作另行核对实际参数。
+                文本节点用 AGENT 和 {"text":"${input.text}"}。
                 多步或重复文本委派在 delegate 中增加 steps（按顺序的完整 ref 数组，首项等于 ref，后一步接收前一步输出），
                 trigger 支持 IMMEDIATE、MANUAL、AT（仅一次，executeAt 为带偏移的 ISO 时间）、CRON（六字段 cron 和明确 timezone）、
                 EVENT（明确 event），默认立即。文本流程的定时任务也可附加 event。
@@ -131,10 +120,6 @@ class BabataPlanner implements ToolCallback {
             var data = request;
             if (data == null) return new PlannerReply(output, null);
             String action = data.path("action").asString("");
-            if ("configuration".equals(action)) {
-                var command = JSON.convertValue(data.get("command"), ConfigurationCommand.class);
-                return new PlannerReply(tasks.configure(new ConfigurationTurn(conversationId,messageId,command)),null);
-            }
             if ("recent".equals(action)) return new PlannerReply(tasks.recent(), null);
             if ("configure".equals(action) || "propose".equals(action)) {
                 var ref = data.path("ref").asString("");
@@ -143,7 +128,7 @@ class BabataPlanner implements ToolCallback {
                 var c = target.get();
                 var status = c.path("status").asString();
                 var kind = c.path("kind").asString();
-                boolean plan = "TEAM".equals(kind) || "WORKFLOW".equals(kind);
+                boolean plan = "WORKFLOW".equals(kind);
                 if ("configure".equals(action) || !"AVAILABLE".equals(status)
                         || !plan && !callable(c))
                     return new PlannerReply("请核对能力配置与授权 " + ref + " · " + status + " · "
@@ -164,10 +149,10 @@ class BabataPlanner implements ToolCallback {
                         data.path("misfire").asString(null),data.path("reentry").asString(null), JSON.convertValue(data.get("requirements"), java.util.Map.class)));
                 return new PlannerReply("已生成能力提案，请核对目标版本、输入与触发条件。",Long.valueOf(card.id()));
             }
-            if ("plan".equals(action) || "dynamic".equals(action)) {
+            if ("plan".equals(action)) {
                 var plan = data.path("plan");
                 if (!data.path("input").isObject() || !plan.isObject() || data.has("trigger")
-                        || plan.has("planner")!="dynamic".equals(action)) throw new IllegalArgumentException();
+                        || plan.has("planner")) throw new IllegalArgumentException();
                 var available = new java.util.HashSet<String>();
                 choices.stream().filter(c -> c.deviceId()==null).forEach(c -> available.add(c.ref()));
                 for (var c : catalog) {
@@ -178,11 +163,6 @@ class BabataPlanner implements ToolCallback {
                 var refs = new java.util.ArrayList<String>();
                 for (var node : plan.path("nodes")) if (node.has("ref") && !"WAIT_EVENT".equals(node.path("type").asString("")))
                     refs.add(node.path("ref").asString(""));
-                if (plan.has("planner")) {
-                    refs.add(plan.path("planner").asString(""));
-                    refs.add(plan.path("evaluator").asString(""));
-                    for (var c : plan.path("candidates")) refs.add(c.asString(""));
-                }
                 if (refs.isEmpty() || !available.containsAll(refs))
                     return new PlannerReply("计划包含本轮未授权的能力，请先核对配置。",null);
                 var payload = JSON.writeValueAsString(java.util.Map.of("plan",plan,"input",data.get("input")));

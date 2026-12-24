@@ -17,12 +17,8 @@ func TestACPChild(t *testing.T) {
 	dec := json.NewDecoder(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)
 	methods := []string{"initialize", "session/new", "session/prompt"}
-	engineering := os.Getenv("B3_FIXTURE") != ""
 	if os.Getenv("ACP_MODELS") == "1" {
 		methods = []string{"initialize", "session/new", "session/set_config_option", "session/prompt"}
-	}
-	if engineering {
-		methods = []string{"initialize", "session/new", "session/set_mode", "session/prompt"}
 	}
 	for i, method := range methods {
 		var req data
@@ -30,13 +26,7 @@ func TestACPChild(t *testing.T) {
 			os.Exit(2)
 		}
 		if i == 0 {
-			enc.Encode(data{"jsonrpc": "2.0", "id": 1, "result": data{"protocolVersion": 1, "agentInfo": data{"name": "@agentclientprotocol/codex-acp"}}})
-		}
-		if method == "session/set_mode" {
-			if req["params"].(data)["modeId"] != "read-only" {
-				os.Exit(4)
-			}
-			enc.Encode(data{"jsonrpc": "2.0", "id": 3, "result": data{}})
+			enc.Encode(data{"jsonrpc": "2.0", "id": 1, "result": data{"protocolVersion": 1, "agentInfo": data{"name": "test-agent"}}})
 		}
 		if method == "session/set_config_option" {
 			params := req["params"].(data)
@@ -60,9 +50,6 @@ func TestACPChild(t *testing.T) {
 	}
 	for _, id := range []string{"other", "one"} {
 		text := id
-		if engineering {
-			text = `{"content":"new"}`
-		}
 		enc.Encode(data{"jsonrpc": "2.0", "method": "session/update", "params": data{"sessionId": id, "update": data{"sessionUpdate": "agent_message_chunk", "content": data{"type": "text", "text": text}}}})
 	}
 	if os.Getenv("BABATA_ACP_WAIT") == "1" {
@@ -126,5 +113,19 @@ func TestACPModelSelection(t *testing.T) {
 	tool.model = "removed"
 	if result := tool.run(ctx, "test", func(string) {}); result != "failed" {
 		t.Fatal(result)
+	}
+}
+
+func TestRejectUnknownACPSettings(t *testing.T) {
+	// 未识别的权限字段不能被忽略后按普通 ACP 启动。
+	for _, input := range []string{
+		`{"local":{"command":"/bin/tool","cwd":"/work","approval":"/tmp/permit"}}`,
+		`{"local":{"command":"/bin/tool","cwd":"/work","unsupported":true}}`,
+		`{"local":{"command":"/bin/tool","cwd":"/work"}}{}`,
+	} {
+		tools := map[string]acpTool{}
+		if decodeTools([]byte(input), &tools) == nil {
+			t.Fatal("unexpected ACP settings accepted")
+		}
 	}
 }

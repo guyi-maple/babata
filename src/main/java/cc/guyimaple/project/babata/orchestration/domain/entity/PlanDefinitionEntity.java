@@ -10,7 +10,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.util.Map;
 
-/** 保存账户内可修订的工作流或团队草稿。 */
+/** 保存账户内可修订的工作流草稿。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Entity

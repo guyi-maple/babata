@@ -84,10 +84,6 @@ func (w *worker) exchange(path string, body data) error {
 
 func main() {
 	var w worker
-	var reconcile string
-	if engineeringEnabled {
-		flag.StringVar(&reconcile, "reconcile", "", "仅核对指定工具的本地回执，不连接平台")
-	}
 	readFile := flag.String("reads", "", "本地只读 CLI、MCP 与 HTTP 配置")
 	acpFile := flag.String("acp", "", "本机允许的 ACP 工具 JSON 文件")
 	flag.BoolVar(&w.acpOnly, "acp-only", false, "不启动浏览器，保留已配置的本地工具")
@@ -106,15 +102,6 @@ func main() {
 	w.reads, err = loadReads(*readFile)
 	if err != nil || w.acpOnly && len(tools) == 0 && len(w.reads) == 0 {
 		panic("无效的本地只读配置或未指定可用操作")
-	}
-	if reconcile != "" {
-		report, err := tools["acp."+reconcile+"@1"].reconcile()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "结果未知，请人工核对原工作区，未重试")
-			os.Exit(1)
-		}
-		fmt.Println(report)
-		return
 	}
 	w.acp = tools
 	if !regexp.MustCompile("^[a-zA-Z0-9_-]{1,32}$").MatchString(w.tag) {
@@ -242,6 +229,7 @@ func (w *worker) connect(parent context.Context) {
 	caps := w.capabilities(browser)
 	helloData := data{"contracts": w.contracts(), "acpModels": models, "access": w.creds.Access, "tag": w.tag, "capabilities": caps, "version": "1.1"}
 	if browser != nil {
+		declareBrowser(helloData["contracts"].(data))
 		helloData["allowedSites"] = w.sites
 		helloData["sitesLocked"] = w.locked
 	}

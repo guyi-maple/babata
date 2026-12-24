@@ -9,7 +9,8 @@
     "callId": "cb9baf07-5245-4326-bd51-61c0af7bea18",
     "status": "SUCCEEDED",
     "output": {
-      "tree": "- button Search"
+      "tree": "- button Search",
+      "truncated": false
     }
   }
 }

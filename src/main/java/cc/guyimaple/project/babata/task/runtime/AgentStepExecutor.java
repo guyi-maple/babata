@@ -102,9 +102,8 @@ final class AgentStepExecutor implements StepExecutor {
         if (!ref.equals("agent-connector:" + connectorId + "@1")) throw new IllegalStateException();
         var model = (Map<?, ?>) snapshot.get("model");
         if (!Boolean.TRUE.equals(model.get("localAcp"))) verifyModel(a.ownerId(), model);
-        // 动态计划及文本委派均不继承普通助手的设备和网络工具。
-        var restricted = run.getVersionSnapshot().containsKey("dynamic")
-                || run.getVersionSnapshot().get("policy") instanceof Map<?, ?> policy && Boolean.TRUE.equals(policy.get("textOnly"));
+        // 文本委派不继承普通助手的设备和网络工具。
+        var restricted = run.getVersionSnapshot().get("policy") instanceof Map<?, ?> policy && Boolean.TRUE.equals(policy.get("textOnly"));
         var external = Boolean.TRUE.equals(model.get("localAcp"));
         var agent = external ? instances.external(connectorId)
                 : instances.internal(connectorId, Long.valueOf((String) model.get("modelRevisionId")), restricted, run.getGraphReady() != null);

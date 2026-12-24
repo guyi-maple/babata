@@ -89,13 +89,11 @@ public class ExecutionCatalogImpl implements ExecutionCatalog {
         for (var version : planVersions.currentVersions(owner)) {
             var def = current.get(version.getDefinitionId());
             if (def == null || def.getPublished() != version.getRevision()) continue;
-            boolean team = "teams".equals(def.getKind());
-            var ref = (team ? "team:" : "workflow:") + def.getId() + "@" + version.getId();
+            var ref = "workflow:" + def.getId() + "@" + version.getId();
             var body = version.getBody();
             if (!Integer.valueOf(1).equals(body.get("schemaVersion"))) continue;
             var fields = new TreeMap<String,Object>();
-            if (team || body.containsKey("planner")) fields.put("text", TEXT);
-            else if (body.get("nodes") instanceof List<?> nodes) {
+            if (body.get("nodes") instanceof List<?> nodes) {
                 for (var item : nodes) {
                     if (item instanceof Map<?,?> node && node.get("input") instanceof Map<?,?> input)
                         for (var value : input.values())
@@ -109,9 +107,9 @@ public class ExecutionCatalogImpl implements ExecutionCatalog {
             schema.set("required",JSON.valueToTree(fields.keySet()));
             var status = states.get(def.getTaskId()) == TaskState.ACTIVE ? "AVAILABLE" : "DISABLED";
             var policy = new CapabilityPolicy("plan", ref, List.of(), "SIDE_EFFECT", "HIGH",
-                    List.of(team ? "team.invoke" : "workflow.invoke"), "ASYNC", 3600, true,true,true,"QUERY_RUN");
-            results.add(candidate(owner,ref,team ? "TEAM" : "WORKFLOW",def.getName(),
-                    team ? "已发布团队" : "已发布工作流",schema,OBJECT,status,null,null,null,null,policy,version.getRevision()));
+                    List.of("workflow.invoke"), "ASYNC", 3600, true,true,true,"QUERY_RUN");
+            results.add(candidate(owner,ref,"WORKFLOW",def.getName(),
+                    "已发布工作流",schema,OBJECT,status,null,null,null,null,policy,version.getRevision()));
         }
     }
 

@@ -5,7 +5,6 @@ import cc.guyimaple.project.babata.task.domain.entity.CheckpointEntity;
 import cc.guyimaple.project.babata.task.domain.entity.StepDependencyEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskRunEntity;
 import cc.guyimaple.project.babata.task.domain.entity.TaskStepEntity;
-import cc.guyimaple.project.babata.orchestration.planner.DynamicPlan;
 import cc.guyimaple.project.babata.orchestration.planner.PlanCompiler;
 import cc.guyimaple.project.babata.task.domain.repository.CheckpointRepository;
 import cc.guyimaple.project.babata.task.domain.repository.StepDependencyRepository;
@@ -49,9 +48,7 @@ public class GraphServiceImpl implements GraphService {
             return true;
         }
         run.setState(RUNNING);
-        boolean dynamic = run.getVersionSnapshot().containsKey("dynamic");
-        if (rows.values().stream().anyMatch(s -> s.getStatus() == FAILED
-                && !(dynamic && s.getLogicalStepId().matches("v[1-4]_work_.+"))) || !Instant.now().isBefore(run.getDeadline())) {
+        if (rows.values().stream().anyMatch(s -> s.getStatus() == FAILED) || !Instant.now().isBefore(run.getDeadline())) {
             // 失败后禁止继续派发新调用，保留已完成结果并等待有效租约收尾。
             for (var sibling : rows.values()) {
                 if (sibling.getStatus() == QUEUED || sibling.getStatus() == RETRY_WAIT || sibling.getStatus() == WAITING_EVENT) {
@@ -70,23 +67,9 @@ public class GraphServiceImpl implements GraphService {
             return true;
         }
         var plan = ((List<?>) run.getVersionSnapshot().get("plan")).stream().map(PlanCompiler::object).toList();
-        if (run.getVersionSnapshot().containsKey("dynamic")) {
-            try {
-                plan = DynamicPlan.build(run.getVersionSnapshot(),rows);
-                // 历史版本保持原样，新轮次只在首次创建时增加版本。
-                if (!rows.containsKey(plan.getLast().get("id")) && plan.getLast().get("id").toString().endsWith("_planner")
-                        && !rows.isEmpty()) run.setPlanVersion(run.getPlanVersion()+1);
-            } catch (IllegalArgumentException | IllegalStateException | tools.jackson.core.JacksonException invalid) {
-                fail(run,rows,Map.of("id","evaluation","type","EVALUATOR","parents",Map.of()),
-                        invalid instanceof IllegalStateException ? "EVALUATION_FAILED" : "INVALID_PLAN");
-                run.setState(FAILED);
-                run.setGraphReady(false);
-                return true;
-            }
-        }
         // 只在调用线程内推进事务，外部工作由已提交的任务步骤承担。
         var graph = PlanServiceImpl.executionGraph(plan, node -> ready(rows, node),
-                node -> selected(rows, node, dynamic), node -> execute(run, rows, node), node -> {
+                node -> selected(rows, node), node -> execute(run, rows, node), node -> {
                     var skipped = add(run, rows, node, Map.of(), CANCELLED);
                     skipped.setReason("NOT_SELECTED");
                     checkpoint(run, skipped);
@@ -106,17 +89,13 @@ public class GraphServiceImpl implements GraphService {
                 && object(node.get("parents")).keySet().stream().map(rows::get).allMatch(this::finished);
     }
 
-    private boolean selected(Map<String, TaskStepEntity> rows, Map<String, Object> node, boolean dynamic) {
-        var id = (String) node.get("id");
+    private boolean selected(Map<String, TaskStepEntity> rows, Map<String, Object> node) {
         var parents = object(node.get("parents"));
         var selected = parents.isEmpty() || parents.entrySet().stream().anyMatch(edge -> {
             var parent = rows.get(edge.getKey());
             return parent.getStatus() == SUCCEEDED && ("".equals(edge.getValue())
                     || edge.getValue().equals(parent.getOutput().get("text")));
         });
-        if (dynamic && id.matches("v[1-4]_evaluate")) selected = true;
-        if (dynamic && id.matches("v[1-4]_work_.+"))
-            selected = parents.keySet().stream().allMatch(p -> rows.get(p).getStatus()==SUCCEEDED);
         return selected;
     }
 
@@ -152,9 +131,6 @@ public class GraphServiceImpl implements GraphService {
         if (type.equals("WAIT_EVENT") || type.equals("APPROVAL")) {
             boolean approval = type.equals("APPROVAL");
             if (!approval) {
-                // 没有剩余汇合名额时，确认节点自身交付已完成的成果。
-                if ("result".equals(node.get("id")) && node.containsKey("confirmedOutput"))
-                    input.put("confirmedOutput", node.get("confirmedOutput"));
                 input.put("waitType", node.get("ref"));
                 input.put("correlation", text);
             }
@@ -221,7 +197,6 @@ public class GraphServiceImpl implements GraphService {
         rows.put(row.getLogicalStepId(), row);
         for (var parent : object(node.get("parents")).keySet()) {
             // 评估器记录失败证据，不把已终止的失败行作为可执行依赖。
-            if (run.getVersionSnapshot().containsKey("dynamic") && row.getLogicalStepId().matches("v[1-4]_evaluate") && rows.get(parent).getStatus()!=SUCCEEDED) continue;
             var link = new StepDependencyEntity();
             link.setOwnerId(run.getOwnerId());
             link.setRunId(run.getId());

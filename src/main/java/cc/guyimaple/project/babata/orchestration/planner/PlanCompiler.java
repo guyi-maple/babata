@@ -11,46 +11,22 @@ public final class PlanCompiler {
     private static final Set<String> FORKS = Set.of("PARALLEL", "CONDITION");
     private PlanCompiler() {}
 
-    /** 编译工作流或按关键词选择团队成员，发布阶段检查全部候选。 */
-    public static List<Map<String, Object>> compile(Map<String, Object> body, boolean team, String request) {
+    /** 编译工作流，发布阶段检查全部候选。 */
+    public static List<Map<String, Object>> compile(Map<String, Object> body) {
         require(Integer.valueOf(1).equals(body.get("schemaVersion")));
         var policy = object(body.get("policy"));
-        keys(policy, "timeoutSeconds", "maxSteps", "maxParallel", "maxDepth", "allow", "target");
+        keys(policy, "timeoutSeconds", "maxParallel", "allow", "target");
         limit(policy, "timeoutSeconds", 3600, 3600);
         limit(policy, "maxParallel", 2, 8);
-        var max = limit(policy, "maxSteps", 20, 64);
         var allow = policy.getOrDefault("allow", List.of());
         require(allow instanceof List<?> list && list.stream().allMatch(ref -> ref instanceof String name && BuiltinTool.isDefault(name)));
-        if (team) return supervisor(body, policy, request, max);
-        if (body.containsKey("planner")) {
-            require(((List<?>) allow).isEmpty());
-            keys(body, "schemaVersion", "planner", "evaluator", "candidates", "policy");
-            require(policy.containsKey("timeoutSeconds") && max >= 4);
-            var pool = new LinkedHashSet<String>();
-            pool.add(agent(Map.of("ref", string(body,"planner"))));
-            pool.add(agent(Map.of("ref", string(body,"evaluator"))));
-            var candidates = array(body.get("candidates"),16);
-            require(!candidates.isEmpty());
-            for (var ref : candidates) {
-                require(ref instanceof String s && !s.isBlank());
-                pool.add((String)ref);
-            }
-            return pool.stream().map(ref -> {
-                var node = new HashMap<String,Object>(Map.of("id",ref,"ref",ref,"path","input.text","parents",Map.of()));
-                if (ref.startsWith("agent-connector:")) {
-                    agent(node);
-                    node.put("type","AGENT");
-                } else node.put("type","CALL");
-                return (Map<String,Object>)node;
-            }).toList();
-        }
         keys(body, "schemaVersion", "id", "version", "entry", "nodes", "edges", "policy", "layout");
         if (body.containsKey("id")) string(body, "id");
         if (body.containsKey("version")) limit(body, "version", 1, Integer.MAX_VALUE);
         var nodes = new LinkedHashMap<String, Map<String, Object>>();
         var parents = new HashMap<String, Map<String, String>>();
         var children = new HashMap<String, Set<String>>();
-        for (var raw : array(body.get("nodes"), max)) {
+        for (var raw : array(body.get("nodes"), 64)) {
             var node = object(raw);
             var id = string(node, "id");
             require(id.matches("[a-zA-Z][a-zA-Z0-9_-]{0,63}") && !nodes.containsKey(id));
@@ -68,7 +44,7 @@ public final class PlanCompiler {
                         .allMatch(v -> v instanceof Number n && Math.abs(n.doubleValue())<=100000));
             }
         }
-        for (var raw : array(body.get("edges"), max * 2)) {
+        for (var raw : array(body.get("edges"), 128)) {
             var edge = object(raw);
             keys(edge, "from", "to", "when");
             var from = string(edge, "from");
@@ -204,35 +180,6 @@ public final class PlanCompiler {
             default -> throw new IllegalArgumentException();
         }
         return node;
-    }
-
-    private static List<Map<String, Object>> supervisor(Map<String, Object> body, Map<String, Object> policy,
-                                                         String request, int max) {
-        keys(body, "schemaVersion", "members", "policy");
-        int depth = limit(policy, "maxDepth", 1, 4);
-        require(!policy.containsKey("target"));
-        var selected = new ArrayList<Map<String, Object>>();
-        var seen = new HashSet<String>();
-        var parents = new LinkedHashMap<String, String>();
-        selected.add(Map.of("id", "supervisor", "type", "PARALLEL", "parents", Map.of()));
-        for (var item : array(body.get("members"), 16)) {
-            var member = object(item);
-            keys(member, "ref", "keyword");
-            var ref = string(member,"ref");
-            boolean nested = ref.matches("team:[1-9][0-9]{0,18}@[1-9][0-9]{0,18}");
-            if (nested) require(depth > 1);
-            else agent(member);
-            require(seen.add(ref.split("@")[0]));
-            var keyword = string(member, "keyword");
-            if (request != null && !request.contains(keyword)) continue;
-            var id = "delegate" + seen.size();
-            selected.add(Map.of("id", id, "type", nested ? "TEAM" : "AGENT", "ref", ref, "path", "input.text",
-                    "parents", Map.of("supervisor", "")));
-            parents.put(id, "");
-        }
-        require(!parents.isEmpty());
-        selected.add(Map.of("id", "result", "type", "JOIN", "parents", parents));
-        return selected;
     }
 
     private static String agent(Map<String, Object> raw) {

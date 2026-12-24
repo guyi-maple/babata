@@ -23,13 +23,13 @@ type Run = History & {
   write: boolean; retryable: boolean
 }
 type Step = { logicalStepId: string; state: string; reason?: string; partialText?: string; text?: string; attemptNo: number; retryAt?: string }
-type Node = { confirmation?: string; id: string; type: string; parents: string[]; executor: string; state: string }
+type Node = { id: string; type: string; parents: string[]; executor: string; state: string }
 type Approval = {
   id: string; runId: string; status: string; operation: string; target: string; expiresAt: string
   version: number; payloadHash: string; text: string;
 }
 const kind = (t: Task) => t.policy.cron ? '定时任务' : t.policy.event ? '事件任务' :
-  t.executor === 'teams' ? '团队' : t.executor === 'workflows' ? '工作流' : '手动任务'
+  t.executor === 'workflows' ? '工作流' : '手动任务'
 const detail = (id: string) => 'task-' + id
 const runRoute = (id: string) => 'run-' + id
 function State({ value }: { value: string }) {
@@ -48,7 +48,7 @@ function Back({ go, id }: { go: Go; id?: string }) {
 
 export function Tasks({ route, go }: { route: string; go: Go }) {
   const [page, id] = route.split('-')
-  if (page === 'catalog' || page === 'config') return <Workbench config={page==='config'} go={go}/>
+  if (page === 'catalog') return <Workbench go={go}/>
   if (id && page === 'call') return <CallView id={id} go={go}/>
   if (id && page === 'run') return <RunView id={id} go={go}/>
   if (id && page === 'task') return <TaskView id={id} go={go}/>
@@ -65,7 +65,6 @@ function TaskList({ go }: { go: Go }) {
   return <>
     <Header title="任务中心" sub="向 Babata 描述目标，确认任务提案后在这里查看进度和结果。">
       <div className="row" style={{flexWrap:'wrap'}}>
-        <Button onClick={()=>go('tasks','config')}>配置提案</Button>
         <Button onClick={()=>go('tasks','catalog')}>按能力执行</Button>
         <Button icon={<Plus size={16}/>} onClick={() => setCreating(true)}>新建任务</Button>
         <Button type="primary" icon={<MessageCircle size={16}/>} onClick={() => go('chat')}>对话创建任务</Button>
@@ -212,7 +211,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
       const status = await api<Run>(path, { signal })
       const [steps, tree] = await Promise.all([
         api<Step[]>(path + '/steps', { signal }),
-        ['teams','workflows'].includes(status.kind) ? api<Node[]>(path + '/tree', { signal }) : undefined,
+        status.kind === 'workflows' ? api<Node[]>(path + '/tree', { signal }) : undefined,
       ])
       const audit = status.write && (!tree || tree.some(n => n.type === 'APPROVAL' && n.state !== 'BLOCKED'))
       const receipt = audit ? await api<Approval>(path + '/audit', { signal }).catch(error => {
@@ -259,7 +258,7 @@ function RunView({ id, go }: { id: string; go: Go }) {
     </section>}
     {r.state==='SUCCEEDED' && r.text && !steps.some(s=>s.text===r.text) && <section className="panel taskNote"><strong>最终结果</strong><Delivery value={r.text}/></section>}
     <h3>执行计划 <small>{r.kind === 'agent' ? (r.agentVersionId ? 'Agent 版本 ' + r.agentVersionId : '本地 ACP') :
-      r.kind === 'device' ? '设备任务' : r.kind==='capability' ? '能力调用' : (r.kind === 'teams' ? '团队' : '工作流') + ' V' + r.planVersion}</small></h3>
+      r.kind === 'device' ? '设备任务' : r.kind==='capability' ? '能力调用' : '工作流' + ' V' + r.planVersion}</small></h3>
     <div className="panel list">{nodes.map((n, index) => {
       const step = steps.find(s => s.logicalStepId === n.id)
       const reason = step?.reason
@@ -270,10 +269,6 @@ function RunView({ id, go }: { id: string; go: Go }) {
             <State value={reason === 'NOT_SELECTED' ? reason : step?.state || n.state}/></div>
           {n.parents.length > 0 && <p>前序 · {n.parents.join('、')}</p>}
           {tree && <p>{n.executor}</p>}
-          {'confirmation' in n && n.confirmation && <Button disabled={!!busy} onClick={()=>run('confirm',async()=>{
-            await api('signals',{body:{correlation:n.confirmation}})
-            await q.refetch()
-          })}>确认采用本轮结果</Button>}
           {!!step?.attemptNo && <p>第 {step.attemptNo} 次执行</p>}
           {reason && reason !== 'NOT_SELECTED' && <p>{labels[reason] || reason} {step?.retryAt && time(step.retryAt)}</p>}
           {step?.partialText && <><small>部分结果</small><pre>{step.partialText}</pre></>}

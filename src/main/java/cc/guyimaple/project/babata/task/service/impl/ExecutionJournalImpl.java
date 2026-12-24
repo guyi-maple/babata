@@ -74,12 +74,11 @@ public class ExecutionJournalImpl implements ExecutionJournal {
 
     /** 持久化框架序列化状态，与平台运行、步骤与尝试绑定。 */
     @Override
-    public void save(StepAttempt a, String key, String state) {
+    public void save(StepAttempt a, String state) {
         var step = locked(a);
         if (step == null || step.getStatus() != ExecutionState.RUNNING) throw new IllegalStateException("Lease lost");
         var run = runs.findByOwnerIdAndId(a.ownerId(), a.runId()).orElseThrow();
         var checkpoint = CheckpointEntity.snapshot(run, step);
-        checkpoint.setFrameworkKey(key);
         checkpoint.setFrameworkState(state);
         checkpoints.save(checkpoint);
     }

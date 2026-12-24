@@ -21,7 +21,7 @@ final class TaskCheckpointStore implements CheckpointStore {
         var data = JSON.createObjectNode();
         data.put("toolSequence", identity.toolSequence());
         data.put("state", JSON.writerFor(ResumeState.class).writeValueAsString(state));
-        journal.save(identity.attempt(), id.runId(), data.toString());
+        journal.save(identity.attempt(), data.toString());
     }
 
     /** 新尝试使用独立的框架运行标识，按持久步骤读取上一轮次的状态。 */

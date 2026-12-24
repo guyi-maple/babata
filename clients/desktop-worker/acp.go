@@ -19,11 +19,18 @@ type acpTool struct {
 	Command string
 	Args    []string
 	Cwd     string
-	// Codex 只在隔离的空目录生成候选，文件写入由本地一次性许可控制。
-	Codex    bool
-	Approval string
-	model    string
-	probe    func([]string)
+	model   string
+	probe   func([]string)
+}
+
+// 拒绝未知配置，避免把旧的受限写入配置当作普通 ACP 运行。
+func decodeTools(raw []byte, tools *map[string]acpTool) error {
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	if !json.Valid(raw) {
+		return invalid
+	}
+	return decoder.Decode(tools)
 }
 
 func loadACP(path string) (map[string]acpTool, error) {
@@ -32,22 +39,12 @@ func loadACP(path string) (map[string]acpTool, error) {
 		return tools, nil
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(raw, &tools) != nil || len(tools) == 0 || len(tools)+len(browserScopes) > 16 {
+	if err != nil || decodeTools(raw, &tools) != nil || len(tools) == 0 || len(tools)+len(browserScopes) > 16 {
 		return nil, invalid
 	}
 	scopes := map[string]acpTool{}
 	for id, t := range tools {
 		if !regexp.MustCompile("^[a-z][a-z0-9_-]{0,47}$").MatchString(id) || !filepath.IsAbs(t.Command) || !filepath.IsAbs(t.Cwd) {
-			return nil, invalid
-		}
-		if filepath.Base(t.Command) == "codex-acp" {
-			t.Codex = true
-		}
-		// 缺少选装适配器时拒绝整个配置，避免降级到普通 ACP 直接接触工作区。
-		if t.Codex && !engineeringEnabled {
-			return nil, invalid
-		}
-		if t.Approval != "" && (!t.Codex || !filepath.IsAbs(t.Approval)) {
 			return nil, invalid
 		}
 		if _, err := exec.LookPath(t.Command); err != nil {
@@ -124,10 +121,8 @@ func (a *acpSlot) handle(ctx context.Context, w *worker, f frame, send func(stri
 			}
 			send("ACP_EVENT", p)
 		}
-		// 工程写入仅供持久任务使用，交互轮次没有步骤业务键。
-		key, _ := in["conversationId"].(string)
 		tool.model, _ = in["acpModelId"].(string)
-		result := tool.execute(run, key, text, func(s string) { emit("delta", s) })
+		result := tool.run(run, text, func(s string) { emit("delta", s) })
 		a.Lock()
 		defer a.Unlock()
 		a.id = ""
@@ -177,14 +172,6 @@ func modelChoices(options []modelOption) (string, []string) {
 
 // 只建立新会话，探测阶段不提交提示或授予权限。
 func (t acpTool) discover(ctx context.Context) (ids []string) {
-	if t.Codex {
-		dir, err := os.MkdirTemp("", "babata-probe-")
-		if err != nil {
-			return nil
-		}
-		defer os.RemoveAll(dir)
-		t.Cwd = dir
-	}
 	t.probe = func(values []string) { ids = values }
 	t.run(ctx, "", func(string) {})
 	return ids
@@ -215,7 +202,6 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 		ID     any
 		Method string
 		Result struct {
-			AgentInfo       struct{ Name string }
 			SessionID       string
 			ProtocolVersion int
 			StopReason      string
@@ -311,7 +297,7 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 			}
 			switch expected {
 			case 1:
-				if !t.acceptAgent(m.Result.AgentInfo.Name) || m.Result.ProtocolVersion != 1 || request(2, "session/new", data{"cwd": t.Cwd, "mcpServers": []data{}}) != nil {
+				if m.Result.ProtocolVersion != 1 || request(2, "session/new", data{"cwd": t.Cwd, "mcpServers": []data{}}) != nil {
 					return "failed"
 				}
 			case 2:
@@ -337,16 +323,7 @@ func (t acpTool) run(ctx context.Context, text string, delta func(string)) strin
 				}
 				fallthrough
 			case 5:
-				expected = 2
-				if mode := t.sessionMode(); mode != "" {
-					if request(3, "session/set_mode", data{"sessionId": session, "modeId": mode}) != nil {
-						return "failed"
-					}
-					break
-				}
-				expected++
-				fallthrough
-			case 3:
+				expected = 3
 				if request(4, "session/prompt", data{"sessionId": session, "prompt": []data{{"type": "text", "text": text}}}) != nil {
 					return "failed"
 				}

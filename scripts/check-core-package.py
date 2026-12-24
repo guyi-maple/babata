@@ -48,7 +48,7 @@ print(f'已检查 {jar.name} 及其打包资源')
 
 # 明确限定默认输入，不读取本机凭据、数据库卷和选装扩展。
 patterns = ('web-studio/src/**/*', 'web-studio/public/**/*', 'web-studio/index.html',
-            'web-studio/browser-*.mjs', 'clients/android-worker/src/main/**/*',
+            'web-studio/browser-*.mjs',
             'clients/desktop-worker/*.go', 'deploy/compose/*.*',
             'Dockerfile*', 'deploy/*/Dockerfile*', 'deploy/*/Containerfile*')
 for pattern in patterns:
@@ -56,8 +56,6 @@ for pattern in patterns:
         if not path.is_file() or path.name.endswith(('_test.go', '.test.mjs')):
             continue
         content = path.read_bytes()
-        if path.name == 'engineering.go' and content.startswith(b'//go:build engineering\n'):
-            continue
         if any(token.encode() in content for token in (*markers, 'clients/creative', 'recruitment',
                                                        'BABATA_CREATIVE_', 'babata-acp-', 'fix-add.json')):
             raise SystemExit(f'默认安装输入含专用行为 {path}')

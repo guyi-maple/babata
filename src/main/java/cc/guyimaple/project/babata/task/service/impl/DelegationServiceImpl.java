@@ -5,7 +5,6 @@ import cc.guyimaple.project.babata.task.domain.ProposalContent;
 import cc.guyimaple.project.babata.task.domain.ProposalTrigger;
 import cc.guyimaple.project.babata.task.domain.enums.TaskState;
 import cc.guyimaple.project.babata.delegation.web.response.Choice;
-import cc.guyimaple.project.babata.delegation.domain.dto.ConfigurationTurn;
 import cc.guyimaple.project.babata.delegation.web.request.Decision;
 import cc.guyimaple.project.babata.delegation.domain.dto.Delegation;
 import cc.guyimaple.project.babata.delegation.web.request.DiscoveryRequest;
@@ -50,17 +49,16 @@ public class DelegationServiceImpl implements DelegationService {
     private final cc.guyimaple.project.babata.orchestration.domain.repository.PlanVersionRepository versions;
     private final cc.guyimaple.project.babata.task.service.TaskProgress progress;
     private final RevisionLog log;
-    private final cc.guyimaple.project.babata.task.service.ConfigurationService configurations;
     private final CapabilitySearch search;
     private final AgentConnectorService connectors;
     private final ModelConnectorService models;
 
     /** 列出内置文本助手和显式绑定的在线 ACP，保留设备身份供核对。 */
     public List<Choice> choices() {
-        return search.search("agent-connector:", 50).stream()
-                .filter(c -> Set.of("AGENT", "LOCAL_ACP").contains(c.kind()) && c.status().equals("AVAILABLE"))
+        return search.assistants().stream()
+                .filter(c -> c.status().equals("AVAILABLE"))
                 .sorted(Comparator.comparing(c -> c.deviceId() != null))
-                .limit(20).map(c -> new Choice(c.ref(), c.name(), c.description(), c.deviceId(),
+                .map(c -> new Choice(c.ref(), c.name(), c.description(), c.deviceId(),
                         c.deviceName(), c.toolId(), c.deviceVersion())).toList();
     }
 
@@ -78,7 +76,7 @@ public class DelegationServiceImpl implements DelegationService {
             if (command.requirements()!=null || command.trigger()!=null || command.steps()!=null) throw new IllegalArgumentException();
             var value = request(command.input());
             var binding = plans.preview(value.get("plan"),value.get("input"));
-            var label = value.get("plan").containsKey("planner") ? "动态计划" : "固定工作流";
+            var label = "固定工作流";
             return draft(command.conversationId(),command.messageId(),new ProposalContent(command.objective(),
                     List.of("核对步骤输出及交付回执"),Map.of("scope","GENERATED","executorName",label,"binding",binding),
                     new ProposalTrigger("IMMEDIATE",null,null,null),command.executorRef(),command.input(),List.of()));
@@ -93,7 +91,7 @@ public class DelegationServiceImpl implements DelegationService {
             var constraints = Map.of("scope", "ACP", "executorName", choice.deviceName() + " #" + choice.deviceId()
                     + " / " + choice.toolId() + " · " + choice.name(), "device", choice.deviceId(), "generation", choice.deviceVersion());
             return draft(command.conversationId(), command.messageId(), new ProposalContent(command.objective(),
-                    List.of("返回分析或可核对的差异与测试回执"), constraints,
+                    List.of("返回设备助手的实际结果"), constraints,
                     new ProposalTrigger("IMMEDIATE", null, null, null), choice.ref(), command.input(), List.of()));
         }
         var content = new ProposalContent(command.objective(), List.of("交付文本结果"),
@@ -139,7 +137,7 @@ public class DelegationServiceImpl implements DelegationService {
         if (command.steps()!=null) throw new IllegalArgumentException();
         var ref = command.executorRef();
         var target = search.resolve(ref);
-        boolean plan = Set.of("WORKFLOW","TEAM").contains(target.kind());
+        boolean plan = "WORKFLOW".equals(target.kind());
         var timing = command.trigger();
         var trigger = timing == null ? new ProposalTrigger("IMMEDIATE",null,null,null)
                 : new ProposalTrigger(timing.type(),timing.cron(),timing.timezone(),timing.event(), timing.executeAt());
@@ -222,7 +220,7 @@ public class DelegationServiceImpl implements DelegationService {
             long task;
             if ("PUBLISHED".equals(scope)) {
                 var target = search.resolve(ref);
-                var kind = "TEAM".equals(target.kind()) ? "teams" : "workflows";
+                var kind = "workflows";
                 var parts = ref.split("[:@]");
                 long definition = Long.parseLong(parts[1]);
                 var current = plans.get(kind,definition,null);
@@ -239,7 +237,7 @@ public class DelegationServiceImpl implements DelegationService {
                 created.setState(TaskState.ACTIVE);
                 var selected = search.resolve(ref);
                 if (!binding.equals(selected.binding())) throw new TaskConflict();
-                boolean manual = selected.resourceTarget() != null && selected.requiresApproval();
+                boolean manual = selected.requiresApproval();
                 // 审批等待与实际请求分别计时，重领时仅使用原快照决定操作键。
                 created.setPolicySnapshot(Map.of("binding",binding,"publication",Long.toString(revision),
                         "requiresApproval",manual,"timeoutSeconds",selected.policy().timeoutSeconds() + (manual ? 600 : 0),
@@ -329,7 +327,7 @@ public class DelegationServiceImpl implements DelegationService {
 
     private String schedule(ProposalContent content) {
         if ("PUBLISHED".equals(content.constraints().get("scope"))) return "单次运行 · 使用已发布版本";
-        if ("ACP".equals(content.constraints().get("scope"))) return "指定设备 ACP · 使用本机权限，工程写入需本机许可";
+        if ("ACP".equals(content.constraints().get("scope"))) return "指定设备 ACP · 使用本机权限，操作需本机许可";
         if ("CONTROL".equals(content.constraints().get("scope"))) return "变更任务";
         boolean capability = "CAPABILITY".equals(content.constraints().get("scope"));
         if (!capability && !"WORKFLOW".equals(content.constraints().get("scope"))) return null;
@@ -536,12 +534,6 @@ public class DelegationServiceImpl implements DelegationService {
         return result + "\n步骤及阻塞 " + steps + " · 待审批 " + pending + " · 用量 " + latest.usedTokens()
                 + " · 审计 /api/v1/runs/" + latest.runId() + "/audit · 结果 " + delivered.runId()
                 + " " + Objects.toString(delivered.text(),"暂无确认文本");
-    }
-
-    /** 沿用已验证的来源和用户身份，在独立的配置服务内检查权限。 */
-    @Transactional
-    public String configure(ConfigurationTurn turn) {
-        return configurations.suggest(turn);
     }
 
     private final cc.guyimaple.project.babata.task.service.ResourceInvocations resourceInvocations;

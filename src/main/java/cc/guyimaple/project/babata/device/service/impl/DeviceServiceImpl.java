@@ -207,7 +207,7 @@ public class DeviceServiceImpl implements DeviceService {
     }
 
     private void reportSites(DeviceEntity d, Map<String, Object> data) {
-        // 旧客户端和手机不参与配置同步，不得收到未知指令。
+        // 未启用浏览器的客户端不参与配置同步，不得收到未知指令。
         if (!data.containsKey("allowedSites") && !data.containsKey("sitesLocked")) {
             d.setAllowedSites(null);
             d.setSitesLocked(false);
@@ -242,13 +242,12 @@ public class DeviceServiceImpl implements DeviceService {
             if (!(entry instanceof String scope) || !scope.matches("[a-z][a-z0-9_.-]{0,63}@[1-9][0-9]{0,8}")
                     || !added.add(scope)) throw new IllegalArgumentException();
         }
-        // 设备不能通过自定义契约替换平台保留的浏览器、语音或 ACP 语义。
+        // 一般工具由桌面客户端声明，ACP 保留独立的会话协议。
         var contracts = new HashMap<String, String>();
         if (declarations != null) {
             if (!(declarations instanceof Map<?, ?> map)) throw new IllegalArgumentException();
             for (var item : map.entrySet()) {
-                if (!(item.getKey() instanceof String key) || !added.contains(key)
-                        || !key.matches("(cli|http|mcp)[.][a-z][a-z0-9_-]{0,47}@[1-9][0-9]{0,8}"))
+                if (!(item.getKey() instanceof String key) || !added.contains(key) || key.startsWith("acp."))
                     throw new IllegalArgumentException();
                 contracts.put(key, DeviceOperation.validate(item.getValue()));
             }

@@ -67,7 +67,7 @@ public class DeviceCatalog {
                 results.add(candidate(owner,ref,"LOCAL_ACP",binding.getName(),"本地 ACP 文本对话，仅支持文本轮次",
                         MESSAGE,TEXT,status,id,device.getName(),revision,binding.getToolId(),
                         new CapabilityPolicy("acp","device:"+id+":"+scope,List.of(),"SIDE_EFFECT","HIGH",
-                                List.of("agent.run","device.invoke",scope),"ASYNC",3600,false,true,true,"QUERY_RUN"),
+                                List.of("agent.run","device.invoke",scope),"SYNC",120,false,false,false,"MANUAL"),
                         device.getSessionId(),scopes.contains(scope) ? entries.get(scope).getGeneration() : null,binding.getUpdateAt()));
             }
         }

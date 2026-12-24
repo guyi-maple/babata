@@ -48,7 +48,6 @@ class TaskMigrationTest {
                 assertTrue(db.listUnrunChangeSets(contexts, labels).isEmpty());
             }
             try (var factory = mapping(postgres)
-                    .managedClass(cc.guyimaple.project.babata.task.domain.entity.ConfigurationEventEntity.class)
                     .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.CapabilityDefinitionEntity.class)
                     .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceAccessBindingEntity.class)
                     .managedClass(cc.guyimaple.project.babata.capability.domain.entity.resource.ResourceCapabilityBindingEntity.class)

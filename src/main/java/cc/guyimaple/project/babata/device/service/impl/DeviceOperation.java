@@ -1,25 +1,17 @@
 package cc.guyimaple.project.babata.device.service.impl;
 
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import tools.jackson.databind.JsonNode;
+import java.util.List;
 import java.util.Set;
 
-/** 平台内置工具和设备声明共用参数与回执校验。只允许无外部引用的扁平契约。 */
+/** 设备声明共用参数与回执校验。只允许无外部引用的扁平契约。 */
 record DeviceOperation(String description, JsonNode input, JsonNode output, boolean readOnly) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final SchemaRegistry SCHEMAS = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
-
-    DeviceOperation(String description, List<String> fields) {
-        this(description, JSON.valueToTree(Map.of("type", "object", "required", fields, "additionalProperties", false,
-                "properties", fields.stream().collect(Collectors.toMap(f -> f,
-                        f -> Map.of("type", "string", "maxLength", 2048))))), JSON.valueToTree(Map.of("type", "object")), false);
-    }
 
     static String validate(Object declaration) {
         JsonNode body = JSON.valueToTree(declaration);

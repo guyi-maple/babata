@@ -14,7 +14,4 @@ public interface CapabilityInvocationRepository extends JpaRepository<Capability
 
     /** 按账户和幂等键查询可重放的调用。 */
     Optional<CapabilityInvocationEntity> findByOwnerIdAndIdempotencyKey(Long ownerId, String key);
-
-    /** 按授权标识核验调用记录。 */
-    List<CapabilityInvocationEntity> findByGrantId(Long grantId);
 }

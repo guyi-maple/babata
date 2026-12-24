@@ -151,8 +151,6 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
       assert.equal(params.get('key'), 'a&b')
       return route.fulfill({ body: 'ok', contentType: 'application/octet-stream' })
     }
-    if (path === 'configurations' && body?.operation === 'TRIAL')
-      return json({ status: 'READY', revision: 1, impact: { tasks: ['affected-task'] }, trial: ['verified'] })
     if (path === 'capabilities/search') return json(targets)
     if (path === 'capabilities/calls') {
       const id = String(calls.length + 1)
@@ -197,15 +195,6 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
           logicalStepId: 'work',
           state: 'SUCCEEDED',
           text: '{unknown-format',
-        },
-      ])
-    if (path === 'configurations')
-      return json([
-        {
-          kind: 'SKILL',
-          name: 'demo',
-          revision: 1,
-          state: { draft: { text: injected }, published: { text: 'original' } },
         },
       ])
     return json([])
@@ -279,12 +268,6 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     [{ query: 'hello' }, { count: 7, enabled: false }],
   )
   await button('任务中心').click()
-  await button('配置提案').click()
-  await expect(page.getByText('original')).toBeVisible()
-  await expect(page.getByText(injected)).toBeVisible()
-  await button('核对影响并试运行').click()
-  await expect(page.getByText(/affected-task/)).toBeVisible()
-  await expect(button('发布此修订')).toBeVisible()
   await button('审批中心').click()
   await expect(button('批准运行')).toBeVisible()
   await expect(button('批准运行')).toHaveCount(0)
@@ -307,7 +290,6 @@ test('通用工作台从预览到交付，刷新和重连不重复提交', async
     'capabilities/calls/1/decision',
     'capabilities/calls',
     'capabilities/calls/2/decision',
-    'configurations',
   ])
   assert.deepEqual(errors, [])
 })

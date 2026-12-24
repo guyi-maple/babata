@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Input, Popconfirm, Spin } from 'antd'
-import { api, cache, refresh } from './api'
+import { api, cache } from './api'
 import { Delivery, useExpired } from './DeliveryView'
 import { inputs, parseInput, expired, type Schema } from './delivery'
 import { Fail, Header, time, useAction } from './ui'
@@ -242,112 +242,14 @@ export function CallView({ id, go }: { id: string; go: Go }) {
   )
 }
 
-type Config = {
-  kind: string
-  name: string
-  revision: number
-  source: string
-  operation: string
-  enabled: boolean
-  ref: string
-  state: { draft?: unknown; published?: unknown; check?: unknown; permit?: string }
-}
-function Proposal({ item }: { item: Config }) {
-  const { kind, name, revision, state } = item
-  const [check, set] = useState<{ status: string; revision: number; impact: unknown; trial: unknown }>()
-  const { busy, run } = useAction()
-  const keys = useRef(new Map<string, string>())
-  const apply = (operation: string) =>
-    run(operation, async () => {
-      if (!keys.current.has(operation)) keys.current.set(operation, crypto.randomUUID())
-      try {
-        const result = await api<NonNullable<typeof check>>('configurations', {
-          key: keys.current.get(operation),
-          body: { kind, name, expected: revision, operation },
-        })
-        if (operation === 'TRIAL') set(result)
-        if (result.status && result.status !== 'READY') throw Error('操作未完成 · ' + result.status)
-      } finally {
-        await refresh('configurations')
-      }
-    })
-  const publish = !!state.draft
-  return (
-    <article className="panel taskNote">
-      <strong>
-        {kind} · {name} · 修订 {revision}
-      </strong>
-      <small>
-        {item.source} · {item.operation} · {item.ref || '未绑定'} {state.permit && ' · 已授权 ' + state.permit}
-      </small>
-      <div className="comparison">
-        <section>
-          当前发布内容
-          <Delivery value={state.published ?? '尚未发布'} />
-        </section>
-        {publish && (
-          <section>
-            待发布草稿
-            <Delivery value={state.draft} />
-          </section>
-        )}
-      </div>
-      {state.check != null && <Delivery value={state.check} />}
-      {check && (
-        <>
-          <strong>预检、影响范围与隔离试运行</strong>
-          <Delivery value={check} />
-        </>
-      )}
-      <div className="row">
-        <Button disabled={!!busy} onClick={() => apply('TRIAL')}>
-          核对影响并试运行
-        </Button>
-        {check?.status === 'READY' &&
-          check.revision === revision &&
-          (publish || (item.enabled && kind !== 'SKILL' && !item.ref)) && (
-            <Popconfirm
-              title={publish ? '发布将停用旧执行绑定，新版本需单独绑定。' : '允许使用已发布版本执行任务？'}
-              okText="确认"
-              cancelText="返回"
-              onConfirm={() => apply(publish ? 'PUBLISH' : 'BIND')}
-            >
-              <Button disabled={!!busy}>{publish ? '发布此修订' : '授权执行绑定'}</Button>
-            </Popconfirm>
-          )}
-      </div>
-    </article>
-  )
-}
-
-export function Workbench({ go, config }: { go: Go; config: boolean }) {
+export function Workbench({ go }: { go: Go }) {
   const [term, search] = useState('')
   const [selected, select] = useState('')
   const [receipt, lookup] = useState('')
-  const catalog = useCatalog(term, !config)
-  const configs = useQuery({
-    queryKey: ['configurations'],
-    queryFn: ({ signal }) => api<Config[]>('configurations', { signal }),
-    enabled: config,
-    staleTime: 0,
-  })
+  const catalog = useCatalog(term)
   return (
     <>
       <Button onClick={() => go('tasks')}>返回任务中心</Button>
-      {config ? (
-        <>
-          <Header title="配置提案" sub="在 Babata 对话中提出配置要求。发布与执行绑定分开确认。" />
-          {configs.isError ? (
-            <Fail query={configs} />
-          ) : !configs.data ? (
-            <Spin />
-          ) : !configs.data.length ? (
-            <Button onClick={() => go('chat')}>向 Babata 描述需求</Button>
-          ) : (
-            configs.data.map((c) => <Proposal key={JSON.stringify([c.kind, c.name, c.revision])} item={c} />)
-          )}
-        </>
-      ) : (
         <>
           <Header title="按能力执行" sub="选择默认工具或本账户已发布的版本。预览后核对目标、参数和风险，再决定是否调用。" />
           <div className="row">
@@ -395,7 +297,6 @@ export function Workbench({ go, config }: { go: Go; config: boolean }) {
             ))
           )}
         </>
-      )}
     </>
   )
 }

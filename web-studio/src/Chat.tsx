@@ -207,7 +207,6 @@ export function ChatView({
           )}
           {version && <span className="version">V{version.versionNo}</span>}
         </div>
-        {main && <Button size="small" onClick={()=>go('tasks','config')}>配置提案</Button>}
         {usage && (
           <Popover
             placement="bottomRight"

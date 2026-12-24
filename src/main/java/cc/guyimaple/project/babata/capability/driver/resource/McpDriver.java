@@ -3,7 +3,6 @@ package cc.guyimaple.project.babata.capability.driver.resource;
 import cc.guyimaple.project.babata.capability.exception.resource.ResourceFailure;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
-import org.springframework.ai.mcp.SyncMcpToolCallback;
 import java.util.function.BiFunction;
 import io.modelcontextprotocol.spec.McpSchema.*;
 import org.springframework.stereotype.Component;
@@ -28,7 +27,7 @@ public final class McpDriver implements DirectDriver {
     /** 初始化后只枚举工具名称，候选不自动成为绑定。 */
     public List<String> probe(DirectConnection connection) {
         return withClient(connection, (client, tools) -> tools.stream()
-                .map(tool -> SyncMcpToolCallback.builder().mcpClient(client).tool(tool).build().getOriginalToolName())
+                .map(Tool::name)
                 .toList());
     }
 

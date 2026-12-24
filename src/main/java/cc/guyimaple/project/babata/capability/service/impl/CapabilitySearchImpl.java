@@ -23,6 +23,13 @@ public class CapabilitySearchImpl implements CapabilitySearch {
     private final cc.guyimaple.project.babata.capability.service.resource.ResourceCatalog resources;
     private final List<CapabilityProvider> providers;
 
+    /** 仅筛选助手类型，执行时仍须独立检查可用状态和授权。 */
+    @Override
+    @Transactional(readOnly = true)
+    public List<CapabilityCandidate> assistants() {
+        return catalog().stream().filter(c -> Set.of("AGENT", "LOCAL_ACP").contains(c.kind())).toList();
+    }
+
     /** 先按认证账户筛选，再匹配关键词并稳定截断。状态仅供规划参考。 */
     @Override
     @Transactional(readOnly = true)

@@ -1,7 +1,6 @@
 package cc.guyimaple.project.babata.delegation.service;
 
 import cc.guyimaple.project.babata.delegation.web.response.Choice;
-import cc.guyimaple.project.babata.delegation.domain.dto.ConfigurationTurn;
 import cc.guyimaple.project.babata.delegation.web.request.Decision;
 import cc.guyimaple.project.babata.delegation.domain.dto.Delegation;
 import cc.guyimaple.project.babata.delegation.web.request.DiscoveryRequest;
@@ -33,8 +32,6 @@ public interface DelegationService {
     /** 在当前账户检索目标相关的能力描述与可用状态，不授予执行权。 */
     tools.jackson.databind.JsonNode discover(DiscoveryRequest request);
 
-    /** 通过可信会话提交配置建议，不允许模型自行签发许可。 */
-    String configure(ConfigurationTurn turn);
 
     /** 在可信会话内搜索资源或提交已经绑定的调用，不允许签发授权。 */
     tools.jackson.databind.JsonNode resourceTool(tools.jackson.databind.JsonNode request, java.util.function.Predicate<String> allowed);

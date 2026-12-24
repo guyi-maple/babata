@@ -52,47 +52,6 @@ paths:
                       acceptance: {type: array, items: {type: string}}
                       missing: {type: array, items: {type: string}}
         '404': {description: 提案不存在或不属于当前账户}
-  /configurations:
-    get:
-      summary: 返回本人每项配置的当前修订、草稿、发布内容和绑定
-      responses:
-        '200':
-          description: 当前账户配置，未绑定时 ref 为空
-          content:
-            application/json:
-              schema: {type: array, items: {$ref: '#/components/schemas/ConfigurationReceipt'}}
-    post:
-      summary: 本人操作配置或对指定修订签发一次助手许可
-      parameters:
-        - {$ref: '#/components/parameters/PlanKey'}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/ConfigurationCommand'}
-      responses:
-        '200':
-          description: 操作回执、预检或复用结果。CONFLICT 返回当前修订和请求差异，BLOCKED 说明未满足的依赖
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ConfigurationReceipt'}
-        '400': {description: 配置字段或引用格式非法}
-        '403': {description: 无用户权限}
-        '409': {description: 幂等键冲突、执行绑定失效或授权不适用}
-  /configurations/{kind}/{name}/history:
-    get:
-      summary: 按修订倒序查询本人配置事件及操作来源
-      parameters:
-        - {name: kind, in: path, required: true, schema: {type: string}}
-        - {name: name, in: path, required: true, schema: {type: string}}
-        - {$ref: '#/components/parameters/Cursor'}
-        - {$ref: '#/components/parameters/Limit'}
-      responses:
-        '200':
-          description: 本人历史版本，下一页见 X-Next-Cursor
-          content:
-            application/json:
-              schema: {type: array, items: {$ref: '#/components/schemas/ConfigurationReceipt'}}
   /delegations/{id}/decision:
     post:
       summary: 确认或拒绝本账户的提案，重放同一决定返回原回执
@@ -164,7 +123,7 @@ paths:
   /capabilities/calls:
     post:
       summary: 申请调用或读取同一操作的回执
-      description: reserved/ 与 plan/ 为后台任务保留的操作键前缀。图内非只读步骤通过 APPROVE_ 后的编号查询调用，核对后使用 decision 接口确认。
+      description: reserved/ 与 plan/ 为后台任务保留的操作键前缀。固定任务与图内需审批的步骤通过 APPROVE_ 后的编号查询调用，核对后使用 decision 接口确认。
       parameters:
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
       requestBody:
@@ -285,7 +244,7 @@ paths:
     parameters:
       - {$ref: '#/components/parameters/Kind'}
     get:
-      summary: 分页列出工作流或团队定义
+      summary: 分页列出工作流定义
       parameters:
         - {$ref: '#/components/parameters/Cursor'}
         - {$ref: '#/components/parameters/Limit'}
@@ -365,26 +324,6 @@ paths:
       responses:
         '202': {description: 返回 runId 和 statusUrl}
         '409': {description: 同键异参、任务暂停、重入或尚未发布}
-  /capabilities/teams/{id}/invoke:
-    post:
-      summary: 通过版本授权和关键词路由委派专业 Agent
-      parameters:
-        - {$ref: '#/components/parameters/Id'}
-        - {$ref: '#/components/parameters/PlanKey'}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [text]
-              properties:
-                text: {type: string, minLength: 1, maxLength: 32000}
-      responses:
-        '202': {description: 返回 runId 和 statusUrl}
-        '400': {description: 输入非法或未匹配成员}
-        '403': {description: 授权失效}
   /runs/{id}/tree:
     get:
       summary: 查询已冻结的调用关系、步骤状态与尝试次数
@@ -523,7 +462,7 @@ paths:
                   taskId:
                     $ref: '#/components/schemas/Id'
                   deadline: {type: string, format: date-time}
-                  kind: {type: string, enum: [agent, workflows, teams]}
+                  kind: {type: string, enum: [agent, workflows]}
                   agentVersionId: {type: string, nullable: true}
                   planVersion: {type: integer, format: int64}
                   write: {type: boolean, description: 运行需要人工审批}
@@ -790,61 +729,6 @@ components:
               retryable: {type: boolean}
               usage: {type: object}
   schemas:
-    ConfigurationCommand:
-      type: object
-      required: [kind, name, operation, expected]
-      properties:
-        kind: {type: string, enum: [AGENT, SKILL, CONNECTOR, WORKFLOW]}
-        name: {type: string, minLength: 1, maxLength: 64}
-        expected: {type: integer, format: int64, minimum: 0, description: 首次创建传 0，其余操作使用当前事件修订}
-        operation: {type: string, enum: [DRAFT, CHECK, TRIAL, PUBLISH, BIND, DISABLE, ROLLBACK, AUTHORIZE, REVOKE]}
-        permit: {type: string, enum: [PUBLISH, BIND, DISABLE, ROLLBACK], description: 仅本人 AUTHORIZE 使用}
-        rollbackTo: {type: integer, format: int64, description: 回退及其许可必须指向同一历史发布修订}
-        body:
-          description: 仅 DRAFT 提交完整正文，不接受凭据或可执行插件
-          oneOf:
-            - type: object
-              required: [text]
-              additionalProperties: false
-              properties:
-                text: {type: string, maxLength: 15000}
-            - type: object
-              required: [instructions]
-              additionalProperties: false
-              properties:
-                instructions: {type: string, maxLength: 16000}
-                model: {type: string, description: 已有模型版本引用，缺失时仅保存草稿}
-                skill: {type: string, description: 已发布文本技能的 release}
-            - type: object
-              required: [implementation]
-              additionalProperties: false
-              properties:
-                implementation: {type: string, description: builtin 或 local-acp，未知实现仅保存草稿}
-                source: {type: string, description: 本人已启用的原始连接器引用}
-            - type: object
-              required: [steps]
-              additionalProperties: false
-              properties:
-                steps: {type: array, minItems: 1, maxItems: 20, items: {type: string}}
-    ConfigurationReceipt:
-      type: object
-      properties:
-        id: {type: string}
-        kind: {type: string}
-        name: {type: string}
-        revision: {type: integer, format: int64}
-        operation: {type: string}
-        source: {type: string}
-        createdAt: {type: string, format: date-time}
-        enabled: {type: boolean}
-        release: {type: string}
-        ref: {type: string}
-        state: {type: object, additionalProperties: true}
-        status: {type: string, enum: [READY, BLOCKED, REUSE, CONFLICT, NEEDS_PERMISSION]}
-        impact: {type: object}
-        trial: {type: object}
-        before: {type: object}
-        after: {type: object}
     TaskSpec:
       type: object
       required: [schemaVersion, objective, executor, input, failurePolicy, requirements]
@@ -899,7 +783,7 @@ components:
         binding: {type: string}
         name: {type: string}
         description: {type: string}
-        kind: {type: string, enum: [TOOL, PROVIDER, AGENT, MODEL, DEVICE, LOCAL_ACP, TEAM, WORKFLOW]}
+        kind: {type: string, enum: [TOOL, PROVIDER, AGENT, MODEL, DEVICE, LOCAL_ACP, WORKFLOW]}
         inputSchema: {type: object}
         outputSchema: {type: object}
         status: {type: string}
@@ -939,13 +823,10 @@ components:
         toolId: {type: string, nullable: true}
     PlanBody:
       type: object
-      description: 草稿发布时校验。固定图使用 entry、nodes、edges，动态计划使用 planner、evaluator、candidates，团队使用 members。动态计划必须提供 timeoutSeconds。
-      required: [schemaVersion, policy]
+      description: 草稿发布时校验。工作流使用 entry、nodes、edges。
+      required: [schemaVersion, entry, nodes, edges, policy]
       properties:
         schemaVersion: {type: integer, enum: [1]}
-        planner: {type: string}
-        evaluator: {type: string}
-        candidates: {type: array, minItems: 1, maxItems: 16, items: {type: string}}
         entry: {type: string}
         nodes:
           type: array
@@ -971,22 +852,11 @@ components:
               from: {type: string}
               to: {type: string}
               when: {type: string, enum: ['true', 'false']}
-        members:
-          type: array
-          maxItems: 16
-          items:
-            type: object
-            required: [ref, keyword]
-            properties:
-              ref: {type: string, example: 'agent-connector:401@1'}
-              keyword: {type: string}
         policy:
           type: object
           properties:
             allow: {type: array, items: {type: string}}
             target: {type: string}
-            maxDepth: {type: integer, minimum: 1, maximum: 4}
-            maxSteps: {type: integer, minimum: 1, maximum: 64, default: 20}
             maxParallel: {type: integer, minimum: 1, maximum: 8, default: 2}
             timeoutSeconds: {type: integer, minimum: 1, maximum: 3600, default: 3600}
     Id:
@@ -994,7 +864,7 @@ components:
       description: 规范十进制正整数，最大值为 9223372036854775807
       pattern: '^[1-9][0-9]{0,18}$'
   parameters:
-    Kind: {name: kind, in: path, required: true, schema: {type: string, enum: [workflows, teams]}}
+    Kind: {name: kind, in: path, required: true, schema: {type: string, enum: [workflows]}}
     PlanKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
     Revision: {name: If-Match, in: header, required: true, schema: {type: string}}
     Cursor: {name: cursor, in: query, schema: {type: integer, minimum: 0}}

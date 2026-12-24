@@ -9,7 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-/** 以统一的版本契约管理工作流和团队，调用仅返回持久运行地址。 */
+/** 以统一的版本契约管理工作流，调用仅返回持久运行地址。 */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
@@ -17,7 +17,7 @@ public class PlanController {
     private final PlanService plans;
 
     /** 保存首次编辑的定义，校验名称并绑定当前账户。 */
-    @PostMapping("/{kind:workflows|teams}")
+    @PostMapping("/{kind:workflows}")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> create(@PathVariable("kind") String kind, @RequestBody Map<String, Object> body) {
         if (!(body.remove("name") instanceof String name)) throw new IllegalArgumentException();
@@ -25,14 +25,14 @@ public class PlanController {
     }
 
     /** 对当前草稿执行有版本约束的整体替换。 */
-    @PutMapping("/{kind:workflows|teams}/{id}")
+    @PutMapping("/{kind:workflows}/{id}")
     public Map<String, Object> save(@PathVariable("kind") String kind, @PathVariable("id") long id,
             @RequestHeader("If-Match") String revision, @RequestBody Map<String, Object> body) {
         return plans.save(kind, id, revision(revision), body);
     }
 
     /** 校验草稿并追加不可变版本。 */
-    @PostMapping("/{kind:workflows|teams}/{id}/publish")
+    @PostMapping("/{kind:workflows}/{id}/publish")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> publish(@PathVariable("kind") String kind, @PathVariable("id") long id,
                                         @RequestHeader("If-Match") String revision) {
@@ -40,14 +40,14 @@ public class PlanController {
     }
 
     /** 查询指定版本或当前草稿。 */
-    @GetMapping({"/{kind:workflows|teams}/{id}", "/{kind:workflows|teams}/{id}/versions/{revision}"})
+    @GetMapping({"/{kind:workflows}/{id}", "/{kind:workflows}/{id}/versions/{revision}"})
     public Map<String, Object> get(@PathVariable("kind") String kind, @PathVariable("id") long id,
             @PathVariable(value = "revision", required = false) Integer revision) {
         return plans.get(kind, id, revision);
     }
 
-    /** 稳定分页返回团队或工作流。 */
-    @GetMapping("/{kind:workflows|teams}")
+    /** 稳定分页返回工作流。 */
+    @GetMapping("/{kind:workflows}")
     public ResponseEntity<List<Map<String, Object>>> list(@PathVariable("kind") String kind,
                                                          @RequestParam Map<String, String> params) {
         return ApiPage.read(params, (limit, offset) -> plans.list(kind, limit, offset));
@@ -59,14 +59,6 @@ public class PlanController {
     public Map<String, String> start(@PathVariable("id") long id, @RequestHeader("Idempotency-Key") String key,
                                      @RequestBody Map<String, Object> input) {
         return accepted(plans.invoke("workflows", id, key, input));
-    }
-
-    /** 经团队能力网关委派授权成员，不向客户端开放任意成员选择。 */
-    @PostMapping("/capabilities/teams/{id}/invoke")
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    public Map<String, String> invoke(@PathVariable("id") long id, @RequestHeader("Idempotency-Key") String key,
-                                      @RequestBody Map<String, Object> input) {
-        return accepted(plans.invoke("teams", id, key, input));
     }
 
     /** 返回脱敏节点与父节点标识。 */

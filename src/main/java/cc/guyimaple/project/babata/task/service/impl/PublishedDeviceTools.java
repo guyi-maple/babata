@@ -35,22 +35,23 @@ final class PublishedDeviceTools {
         if (!event.ancestors().isEmpty() ||
                 !(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt)) return;
         var grants = publications.findByOwnerId(event.owner()).stream()
-                .filter(g -> g.isEnabled() && g.getRef().startsWith("device:") && event.allows(g.getRef()))
+                .filter(g -> g.isEnabled() && (g.getRef().startsWith("device:") || g.getRef().startsWith("agent-connector:")) && event.allows(g.getRef()))
                 .collect(Collectors.toMap(GatewayPublicationEntity::getRef, GatewayPublicationEntity::getRevision));
         if (grants.isEmpty()) return;
         for (var target : catalog.resolveAll(grants.keySet())) {
             if (!target.requiresApproval() || !"PUBLISHED".equals(target.publication())
-                    || !"AVAILABLE".equals(target.status()) || !"DEVICE".equals(target.kind())) continue;
-            // 普通助手的内置浏览器和语音已有单独的本机权限流程。
-            if (!event.babata() && !target.toolId().matches("(cli|http|mcp)[.].+")) continue;
+                    || !"AVAILABLE".equals(target.status()) || !java.util.Set.of("DEVICE", "LOCAL_ACP").contains(target.kind())) continue;
             event.callbacks().add(request(event, jwt, target, grants.get(target.ref())));
         }
     }
 
     private ToolCallback request(InteractiveTools event, JwtAuthenticationToken jwt, CapabilityCandidate target, long version) {
+        boolean acp = "LOCAL_ACP".equals(target.kind());
         var definition = ToolDefinition.builder().name("approve_device_" + target.binding().substring(0, 24))
-                .description("需确认：" + target.deviceName() + " " + target.toolId() + " " + target.description())
-                .inputSchema(target.inputSchema().toString()).build();
+                .description("需确认：" + target.deviceName() + " " + target.toolId() + " " + target.name() + " " + target.description())
+                .inputSchema(acp ? """
+                        {"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":32000}},"required":["text"],"additionalProperties":false}
+                        """ : target.inputSchema().toString()).build();
         return new ToolCallback() {
             /** 模型只能提交契约中的输入。 */
             public ToolDefinition getToolDefinition() { return definition; }
@@ -66,14 +67,16 @@ final class PublishedDeviceTools {
                 try {
                     SecurityContextHolder.setContext(security);
                     var body = JSON.createObjectNode().put("ref", target.ref()).put("binding", target.binding());
-                    body.set("input", JSON.readTree(arguments));
+                    var input = JSON.readTree(arguments);
+                    if (acp && !input.propertyNames().equals(java.util.Set.of("text"))) throw new IllegalArgumentException();
+                    body.set("input", acp ? input.get("text") : input);
                     return transactions.execute(tx -> {
                         var receipt = gateway.prepare("interactive-" + UUID.randomUUID(), body);
                         if (((Number) receipt.get("revision")).longValue() != version)
                             throw new AccessDeniedException("Publication changed");
                         var card = JSON.createObjectNode().put("callId", receipt.get("id").toString())
                                 .put("resourceName", target.deviceName()).put("resourceId", target.deviceId())
-                                .put("status", "WAITING_USER").put("capability", target.toolId())
+                                .put("status", "WAITING_USER").put("capability", acp ? target.name() + " · " + target.toolId() : target.toolId())
                                 .put("risk", target.policy().risk()).put("effect", target.policy().effect())
                                 .put("publicationRevision", version);
                         card.set("input", body.get("input"));

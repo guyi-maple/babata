@@ -205,3 +205,14 @@ func TestSiteSync(t *testing.T) {
 	}
 	navigate(other.URL, "SUCCEEDED")
 }
+
+func TestBrowserContracts(t *testing.T) {
+	contracts := data{}
+	declareBrowser(contracts)
+	for _, scope := range browserScopes {
+		op := contracts[scope].(data)
+		if (op["effect"] == "READ_ONLY") != (scope == "browser.tree@1") || op["description"] == "" {
+			t.Fatal(scope)
+		}
+	}
+}

@@ -5,6 +5,9 @@ import java.util.List;
 
 /** 查询当前账户用于任务规划的候选，不执行工具或写入连接器。 */
 public interface CapabilitySearch {
+    /** 返回当前账户的全部助手候选，供固定引用绑定和委派核对。 */
+    List<CapabilityCandidate> assistants();
+
     /** 按用途、名称和绑定检索，优先返回可用候选。 */
     List<CapabilityCandidate> search(String query, int limit);
     /** 按当前目标为对话选择候选，不把目录诊断当作调用授权。 */
